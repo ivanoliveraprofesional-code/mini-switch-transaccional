@@ -1,0 +1,100 @@
+# Reglas de alerta del switch. Nombres de metricas verificados por SwitchEndToEndIT (target/metrics/*.prom).
+groups:
+  - name: mini-switch-negocio
+    rules:
+      - alert: AuthorizationLatencyP99High
+        expr: histogram_quantile(0.99, sum by (le) (rate(switch_gateway_message_seconds_bucket{mti=~"020."}[5m]))) > 0.3
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "p99 de autorizacion > 300 ms (objetivo de diseno)"
+      - alert: ApprovalRateDrop
+        expr: |
+          sum(rate(switch_gateway_message_seconds_count{mti=~"020.",outcome="approved"}[10m]))
+            / clamp_min(sum(rate(switch_gateway_message_seconds_count{mti=~"020."}[10m])), 1e-9) < 0.7
+          and sum(rate(switch_gateway_message_seconds_count{mti=~"020."}[10m])) > 0.1
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Tasa de aprobacion < 70 %: revisar codigos de respuesta en el dashboard"
+
+  - name: mini-switch-seguridad
+    rules:
+      - alert: MacFailuresSpike
+        expr: sum(rate(switch_gateway_message_seconds_count{response_code="63"}[5m])) > 0.05
+        for: 2m
+        labels: { severity: critical, team: security }
+        annotations:
+          summary: "MAC invalidos en aumento: posible terminal comprometida o ataque (runbook key-compromise)"
+      - alert: DetokenizationAbuse
+        expr: sum(rate(switch_vault_detokenize_total{outcome=~"rate_limited|bad_request"}[5m])) > 0 or sum(rate(switch_vault_detokenize_total{caller="other"}[5m])) > 0
+        for: 1m
+        labels: { severity: critical, team: security }
+        annotations:
+          summary: "Destokenizaciones rechazadas o de un llamador desconocido (PCI DSS 10)"
+      - alert: IdempotencyConflicts
+        expr: sum(rate(switch_gateway_message_seconds_count{response_code="94"}[10m])) > 0.01
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Duplicados con distinto contenido (94): replay o terminal con STAN defectuoso"
+
+  - name: mini-switch-dependencias
+    rules:
+      - alert: IssuerUnavailable
+        expr: sum(rate(switch_gateway_message_seconds_count{response_code="91"}[2m])) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Respuestas 91: emisor caido o lento (en M2 dispara reversos y STIP)"
+      - alert: TokenVaultUnavailable
+        expr: sum(rate(switch_gateway_message_seconds_count{response_code="96"}[2m])) > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Respuestas 96: token-vault no responde"
+      - alert: OutboxStuck
+        expr: max(switch_outbox_oldest_age_seconds) > 60
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Eventos del ledger sin publicar hace mas de 1 minuto (Kafka caido o relay detenido)"
+      - alert: RouterConsumerLag
+        expr: max(kafka_consumer_fetch_manager_records_lag{application="switch-router"}) > 1000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "El router acumula lag en auth.requests"
+      - alert: ServiceDown
+        expr: up{job=~"mini-switch.*"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} no responde al scrape"
+
+  - name: mini-switch-reversos
+    rules:
+      - alert: ReversalSafBacklog
+        expr: max(switch_gateway_saf_pending_reversals) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Reversos retenidos en memoria del gateway: Kafka no los acepta y se pierden si el gateway reinicia"
+      - alert: ReversalRetriesSustained
+        expr: sum(rate(switch_router_reversal_seconds_count{outcome="retry"}[5m])) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "El router lleva 10 min reintentando reversos: emisor caido, holds sin liberar"
+      - alert: ReversalDeadLetters
+        expr: sum(rate(switch_router_reversal_seconds_count{outcome="dead_letter"}[10m])) > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Reversos en auth.reversals.DLT: revision manual (dinero retenido sin reverso aplicado)"
+      - alert: ReversalsBeforeOriginalSpike
+        expr: sum(rate(switch_issuer_reversal_seconds_count{effect="tombstone"}[10m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Muchos reversos llegan antes que su original: latencia anormal entre gateway y emisor"

@@ -1,0 +1,65 @@
+package dev.miniswitch.router.adapter;
+
+import dev.miniswitch.api.AuthorizationMessages;
+import dev.miniswitch.api.issuer.v1.IssuerAuthorizationGrpc;
+import dev.miniswitch.common.auth.AuthorizationRequest;
+import dev.miniswitch.common.auth.AuthorizationResponse;
+import dev.miniswitch.router.routing.IssuerGateway;
+import io.grpc.ManagedChannel;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Cliente gRPC a los emisores. Un canal por emisor (multiplexado HTTP/2). Reintentar es seguro porque
+ * el emisor es idempotente, pero dentro del deadline no se reintenta: lo hace la terminal.
+ * PENDIENTE (ADR 0018): canales con mTLS y certificado de cliente del router.
+ */
+public class GrpcIssuerGateway implements IssuerGateway, AutoCloseable {
+
+    private final Map<String, ManagedChannel> channels;
+
+    public GrpcIssuerGateway(Map<String, ManagedChannel> channels) {
+        this.channels = Map.copyOf(channels);
+    }
+
+    @Override
+    public AuthorizationResponse authorize(String issuerId, AuthorizationRequest request, Duration deadline)
+            throws IssuerUnavailableException, IssuerRejectedRequestException {
+        return call(issuerId, deadline, stub -> stub.authorize(AuthorizationMessages.toProto(request)));
+    }
+
+    @Override
+    public AuthorizationResponse reverse(String issuerId, AuthorizationRequest reversal, Duration deadline)
+            throws IssuerUnavailableException, IssuerRejectedRequestException {
+        return call(issuerId, deadline, stub -> stub.reverse(AuthorizationMessages.toProto(reversal)));
+    }
+
+    private AuthorizationResponse call(String issuerId, Duration deadline,
+            java.util.function.Function<IssuerAuthorizationGrpc.IssuerAuthorizationBlockingStub,
+                    dev.miniswitch.api.issuer.v1.AuthorizeResponse> rpc)
+            throws IssuerUnavailableException, IssuerRejectedRequestException {
+        ManagedChannel channel = channels.get(issuerId);
+        if (channel == null) {
+            throw new IssuerUnavailableException("emisor sin canal configurado: " + issuerId);
+        }
+        try {
+            var stub = IssuerAuthorizationGrpc.newBlockingStub(channel)
+                    .withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS);
+            return AuthorizationMessages.fromProto(rpc.apply(stub));
+        } catch (StatusRuntimeException e) {
+            if (e.getStatus().getCode() == Status.Code.INVALID_ARGUMENT) {
+                throw new IssuerRejectedRequestException(e.getStatus().getCode().name());
+            }
+            throw new IssuerUnavailableException(e.getStatus().getCode().name());
+        }
+    }
+
+    @Override
+    public void close() {
+        channels.values().forEach(ManagedChannel::shutdownNow);
+    }
+}

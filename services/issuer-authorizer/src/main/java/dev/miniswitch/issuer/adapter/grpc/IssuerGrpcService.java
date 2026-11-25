@@ -1,0 +1,119 @@
+package dev.miniswitch.issuer.adapter.grpc;
+
+import dev.miniswitch.api.AuthorizationMessages;
+import dev.miniswitch.api.issuer.v1.AuthorizeRequest;
+import dev.miniswitch.api.issuer.v1.AuthorizeResponse;
+import dev.miniswitch.api.issuer.v1.IssuerAuthorizationGrpc;
+import dev.miniswitch.common.auth.AuthorizationRequest;
+import dev.miniswitch.common.auth.AuthorizationResponse;
+import dev.miniswitch.issuer.domain.AuthorizationEngine;
+import dev.miniswitch.observability.SwitchTelemetry;
+import io.grpc.Status;
+import io.grpc.stub.StreamObserver;
+import io.micrometer.core.instrument.DistributionSummary;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+
+/**
+ * Endpoint gRPC del emisor. Un request invalido es INVALID_ARGUMENT (el router responde 30);
+ * un error interno es INTERNAL sin detalles (el router decide STIP o 96).
+ *
+ * <p>Telemetria: span/timer {@code switch.issuer.authorization} (tags {@code transaction_type},
+ * {@code response_code}, {@code outcome}) y distribucion {@code switch.issuer.approved.amount} (unidades menores,
+ * tag {@code currency}) para el volumen aprobado.
+ */
+public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizationImplBase {
+
+    private static final Logger log = LoggerFactory.getLogger(IssuerGrpcService.class);
+
+    private final AuthorizationEngine engine;
+    private final SwitchTelemetry telemetry;
+    private final MeterRegistry meters;
+
+    public IssuerGrpcService(AuthorizationEngine engine) {
+        this(engine, SwitchTelemetry.noop(), new SimpleMeterRegistry());
+    }
+
+    public IssuerGrpcService(AuthorizationEngine engine, SwitchTelemetry telemetry, MeterRegistry meters) {
+        this.engine = engine;
+        this.telemetry = telemetry;
+        this.meters = meters;
+    }
+
+    @Override
+    public void authorize(AuthorizeRequest request, StreamObserver<AuthorizeResponse> out) {
+        MDC.put("rrn", request.getRrn());
+        try (var u = telemetry.start("issuer.authorization", request.getRrn())) {
+            u.high("rrn", request.getRrn()).high("terminal_id", request.getTerminalId());
+            try {
+                AuthorizationRequest req;
+                try {
+                    req = AuthorizationMessages.fromProto(request);
+                } catch (IllegalArgumentException | NullPointerException e) {
+                    u.low("outcome", "invalid");
+                    out.onError(Status.INVALID_ARGUMENT.withDescription("solicitud invalida").asRuntimeException());
+                    return;
+                }
+                u.low("transaction_type", req.transactionType().name().toLowerCase());
+                AuthorizationResponse resp = engine.authorize(req);
+                u.outcome(resp.responseCode().code());
+                if (resp.responseCode().isApproved() && req.amount().minorUnits() > 0) {
+                    DistributionSummary.builder("switch.issuer.approved.amount")
+                            .description("importe aprobado en unidades menores")
+                            .baseUnit("minor_units")
+                            .tag("currency", req.amount().currency())
+                            .register(meters)
+                            .record(req.amount().minorUnits());
+                }
+                out.onNext(AuthorizationMessages.toProto(resp));
+                out.onCompleted();
+            } catch (RuntimeException e) {
+                log.error("error autorizando rrn={}", request.getRrn(), e);
+                u.error(e);
+                out.onError(Status.INTERNAL.withDescription("error interno").asRuntimeException());
+            }
+        } finally {
+            MDC.remove("rrn");
+        }
+    }
+
+    /**
+     * Reverso 0420 (spec M2). Span/timer {@code switch.issuer.reversal} con tag {@code effect}
+     * (released / tombstone / no_effect / duplicate / collision): el dashboard muestra cuantos reversos llegan antes
+     * que su original y cuantos no encuentran que liberar.
+     */
+    @Override
+    public void reverse(AuthorizeRequest request, StreamObserver<AuthorizeResponse> out) {
+        MDC.put("rrn", request.getRrn());
+        try (var u = telemetry.start("issuer.reversal", request.getRrn())) {
+            u.high("rrn", request.getRrn()).high("terminal_id", request.getTerminalId());
+            try {
+                AuthorizationRequest req;
+                try {
+                    req = AuthorizationMessages.fromProto(request);
+                    if (!req.isReversal()) {
+                        throw new IllegalArgumentException("no es un reverso");
+                    }
+                } catch (IllegalArgumentException | NullPointerException e) {
+                    u.low("outcome", "invalid");
+                    out.onError(Status.INVALID_ARGUMENT.withDescription("reverso invalido").asRuntimeException());
+                    return;
+                }
+                AuthorizationEngine.ReversalResult result = engine.reverse(req);
+                u.outcome(result.response().responseCode().code())
+                        .low("effect", result.effect().name().toLowerCase());
+                out.onNext(AuthorizationMessages.toProto(result.response()));
+                out.onCompleted();
+            } catch (RuntimeException e) {
+                log.error("error procesando el reverso rrn={}", request.getRrn(), e);
+                u.error(e);
+                out.onError(Status.INTERNAL.withDescription("error interno").asRuntimeException());
+            }
+        } finally {
+            MDC.remove("rrn");
+        }
+    }
+}

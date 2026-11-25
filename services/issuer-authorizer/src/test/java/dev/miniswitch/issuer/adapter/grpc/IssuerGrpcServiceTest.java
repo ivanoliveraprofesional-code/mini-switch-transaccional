@@ -1,0 +1,164 @@
+package dev.miniswitch.issuer.adapter.grpc;
+
+import dev.miniswitch.api.AuthorizationMessages;
+import dev.miniswitch.api.issuer.v1.AuthorizeRequest;
+import dev.miniswitch.api.issuer.v1.AuthorizeResponse;
+import dev.miniswitch.api.issuer.v1.IssuerAuthorizationGrpc;
+import dev.miniswitch.common.auth.AuthorizationRequest;
+import dev.miniswitch.common.money.Money;
+import dev.miniswitch.common.pan.PanToken;
+import dev.miniswitch.issuer.config.IssuerProperties;
+import dev.miniswitch.issuer.domain.AuthorizationEngine;
+import dev.miniswitch.issuer.domain.FundingService;
+import dev.miniswitch.issuer.domain.InMemoryIssuerStore;
+import dev.miniswitch.issuer.domain.TransactionRunner;
+import dev.miniswitch.observability.SwitchTelemetry;
+import io.grpc.ManagedChannel;
+import io.grpc.Status;
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.stub.StreamObserver;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** Adaptador gRPC del emisor: mapeo de errores, metricas y ciclo de vida del servidor. */
+class IssuerGrpcServiceTest {
+
+    static final String TOKEN = "4111110000001112";
+    final Clock clock = Clock.fixed(Instant.parse("2026-11-25T13:49:00Z"), ZoneId.of("America/Argentina/Buenos_Aires"));
+    InMemoryIssuerStore store;
+    AuthorizationEngine engine;
+    SimpleMeterRegistry meters;
+
+    @BeforeEach
+    void setUp() {
+        store = new InMemoryIssuerStore();
+        engine = new AuthorizationEngine(store, store, clock);
+        store.addCard(TOKEN, "ACC-1", 50_000);
+        new FundingService(store, store, clock).fund("ACC-1", 30_000, "alta");
+        meters = new SimpleMeterRegistry();
+    }
+
+    static AuthorizationRequest withdrawal(String stan, long amount) {
+        return new AuthorizationRequest("0200", "011000", new PanToken(TOKEN), Money.of(amount, "032"),
+                "1125134900", stan, "104900", "1125", "533010" + stan, "ATM00001", null, null);
+    }
+
+    static final class Capture implements StreamObserver<AuthorizeResponse> {
+        final List<AuthorizeResponse> values = new ArrayList<>();
+        Throwable error;
+        boolean completed;
+
+        @Override
+        public void onNext(AuthorizeResponse v) {
+            values.add(v);
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            error = t;
+        }
+
+        @Override
+        public void onCompleted() {
+            completed = true;
+        }
+    }
+
+    private GrpcServerLifecycle lifecycle(int port) {
+        return new GrpcServerLifecycle(new IssuerProperties("America/Argentina/Buenos_Aires", port,
+                new IssuerProperties.Outbox(false, 500, 100)), engine, SwitchTelemetry.noop(), meters,
+                new StaticListableBeanFactory().getBeanProvider(ObservationRegistry.class));
+    }
+
+    @Test
+    void autorizaYRegistraElImporteAprobado() {
+        var svc = new IssuerGrpcService(engine, SwitchTelemetry.noop(), meters);
+        Capture out = new Capture();
+        svc.authorize(AuthorizationMessages.toProto(withdrawal("000001", 10_000)), out);
+        assertThat(out.completed).isTrue();
+        assertThat(out.values).singleElement().satisfies(r -> assertThat(r.getResponseCode()).isEqualTo("00"));
+        assertThat(meters.find("switch.issuer.approved.amount").tag("currency", "032").summary().totalAmount())
+                .isEqualTo(10_000);
+
+        Capture rechazo = new Capture();
+        svc.authorize(AuthorizationMessages.toProto(withdrawal("000002", 25_000)), rechazo);
+        assertThat(rechazo.values.get(0).getResponseCode()).isEqualTo("51");
+        assertThat(meters.find("switch.issuer.approved.amount").summary().count())
+                .as("solo los aprobados suman volumen").isEqualTo(1);
+    }
+
+    @Test
+    void solicitudInvalidaEsInvalidArgument() {
+        Capture out = new Capture();
+        new IssuerGrpcService(engine).authorize(AuthorizeRequest.newBuilder().setRrn("X").build(), out);
+        assertThat(Status.fromThrowable(out.error).getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+        assertThat(out.values).isEmpty();
+    }
+
+    @Test
+    void errorInternoEsInternalSinDetalles() {
+        TransactionRunner caida = new TransactionRunner() {
+            @Override
+            public <T> T inTransaction(Supplier<T> work) {
+                throw new IllegalStateException("base caida");
+            }
+        };
+        Capture out = new Capture();
+        new IssuerGrpcService(new AuthorizationEngine(store, caida, clock))
+                .authorize(AuthorizationMessages.toProto(withdrawal("000003", 1_000)), out);
+        Status s = Status.fromThrowable(out.error);
+        assertThat(s.getCode()).isEqualTo(Status.Code.INTERNAL);
+        assertThat(s.getDescription()).isEqualTo("error interno");
+    }
+
+    @Test
+    void elServidorGrpcArrancaAtiendeYSeDetiene() throws Exception {
+        int port;
+        try (ServerSocket s = new ServerSocket(0)) {
+            port = s.getLocalPort();
+        }
+        GrpcServerLifecycle server = lifecycle(port);
+        server.start();
+        assertThat(server.isRunning()).isTrue();
+        ManagedChannel ch = NettyChannelBuilder.forAddress("127.0.0.1", port).usePlaintext().build();
+        try {
+            var resp = IssuerAuthorizationGrpc.newBlockingStub(ch)
+                    .authorize(AuthorizationMessages.toProto(withdrawal("000004", 1_000)));
+            assertThat(resp.getResponseCode()).isEqualTo("00");
+        } finally {
+            ch.shutdownNow();
+        }
+        server.stop();
+        assertThat(server.isRunning()).isFalse();
+        server.stop();
+    }
+
+    @Test
+    void conPuertoCeroElServidorQuedaDeshabilitado() {
+        GrpcServerLifecycle server = lifecycle(0);
+        server.start();
+        assertThat(server.isRunning()).isFalse();
+    }
+
+    @Test
+    void puertoOcupadoFallaAlArrancar() throws Exception {
+        try (ServerSocket ocupado = new ServerSocket(0)) {
+            assertThatThrownBy(lifecycle(ocupado.getLocalPort())::start).isInstanceOf(UncheckedIOException.class);
+        }
+    }
+}

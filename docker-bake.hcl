@@ -1,0 +1,48 @@
+// Build de todas las imagenes: `docker buildx bake` (o `docker buildx bake acquirer-gateway`).
+// Variables: VERSION, REVISION (git sha), REGISTRY.
+variable "REGISTRY" { default = "mini-switch" }
+variable "VERSION"  { default = "0.1.0-SNAPSHOT" }
+variable "REVISION" { default = "unknown" }
+
+group "default" {
+  targets = ["acquirer-gateway", "token-vault", "switch-router", "issuer-authorizer", "qr-service", "clearing-recon"]
+}
+
+target "_base" {
+  context    = "."
+  dockerfile = "Dockerfile"
+  platforms  = ["linux/amd64"]
+  attest     = ["type=provenance,mode=max", "type=sbom"]
+  args       = { VERSION = VERSION, REVISION = REVISION }
+}
+
+target "acquirer-gateway" {
+  inherits = ["_base"]
+  args     = { SERVICE = "acquirer-gateway", PORTS = "8583 8081" }
+  tags     = ["${REGISTRY}/acquirer-gateway:${VERSION}"]
+}
+target "token-vault" {
+  inherits = ["_base"]
+  args     = { SERVICE = "token-vault", PORTS = "8091 8081" }
+  tags     = ["${REGISTRY}/token-vault:${VERSION}"]
+}
+target "switch-router" {
+  inherits = ["_base"]
+  args     = { SERVICE = "switch-router", PORTS = "8081" }
+  tags     = ["${REGISTRY}/switch-router:${VERSION}"]
+}
+target "issuer-authorizer" {
+  inherits = ["_base"]
+  args     = { SERVICE = "issuer-authorizer", PORTS = "9090 8081" }
+  tags     = ["${REGISTRY}/issuer-authorizer:${VERSION}"]
+}
+target "qr-service" {
+  inherits = ["_base"]
+  args     = { SERVICE = "qr-service", PORTS = "8081" }
+  tags     = ["${REGISTRY}/qr-service:${VERSION}"]
+}
+target "clearing-recon" {
+  inherits = ["_base"]
+  args     = { SERVICE = "clearing-recon", PORTS = "8081" }
+  tags     = ["${REGISTRY}/clearing-recon:${VERSION}"]
+}

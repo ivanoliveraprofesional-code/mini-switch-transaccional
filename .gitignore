@@ -1,0 +1,71 @@
+# --- Build -------------------------------------------------------------------
+target/
+**/target/
+*.class
+*.jar
+.mvn/wrapper/maven-wrapper.jar
+.mvn/timing.properties
+.flattened-pom.xml
+dependency-reduced-pom.xml
+*.jsa
+
+# --- Lean ---------------------------------------------------------------------
+formal/.lake/
+formal/build/
+
+# --- Tests y reportes ---------------------------------------------------------
+**/.jqwik-database
+*.dumpstream
+*.dump
+hs_err_pid*.log
+replay_pid*.log
+*.hprof
+*.jfr
+
+# --- IDEs y SO ----------------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Logs ---------------------------------------------------------------------
+*.log
+logs/
+
+# --- Secretos: NUNCA al repo (gitleaks lo verifica en CI) ---------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.truststore
+secrets/
+**/secrets/
+*.secret
+credentials*.json
+.claude/settings.local.json
+
+# --- Contenedores e infraestructura local ------------------------------------
+docker-compose.override.yml
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# --- Claude Code / agentes ----------------------------------------------------
+.claude/worktrees/

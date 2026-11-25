@@ -1,0 +1,11 @@
+name = "switch-formal"
+version = "0.1.0"
+defaultTargets = ["Switch", "switch-model"]
+
+[[lean_lib]]
+name = "Switch"
+
+# Modelo ejecutable: lo invocan los tests basados en modelo de Java (jqwik) por stdin/stdout.
+[[lean_exe]]
+name = "switch-model"
+root = "Main"

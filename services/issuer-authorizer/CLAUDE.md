@@ -1,0 +1,19 @@
+# issuer-authorizer
+
+Autoriza contra cuentas. Fuera del CDE: solo ve tokens.
+
+- Núcleo: `domain/AuthorizationEngine` (sin Spring). Se corresponde 1:1 con `formal/Switch/Authorizer.lean`;
+  cambiar el orden de chequeos o los efectos rompe `LeanModelProperties` a propósito.
+- Una transacción por autorización, READ COMMITTED + locks explícitos en este orden (no cambiarlo: deadlocks):
+  1. fila de `processed_message` (INSERT ... ON CONFLICT), 2. advisory lock de la cuenta, 3. `ledger_chain_head` FOR UPDATE.
+- `issuer_app` no tiene UPDATE sobre `account` ni UPDATE/DELETE sobre el ledger: no "arreglar" un test agregando grants.
+- Hash chain: `ledger/HashChain.canonical` es un formato versionado ("v1"). Cambiarlo invalida toda cadena existente:
+  requiere ADR y un "v2" nuevo, nunca editar v1.
+- Timestamps a la base siempre como `OffsetDateTime` UTC truncado a microsegundos (el hash depende del round-trip exacto).
+- Reversos (M2, `AuthorizationEngine.reverse` ↔ `Switch.reverse`): orden de locks fila del reverso → fila de la original
+  (`tombstoneOrFind`, espera a un 0200 en vuelo) → cuenta → cabeza. La huella del reverso se calcula con
+  `asOriginal()`. Una lápida es una fila normal de `processed_message` con 12: la original tardía la rechaza la regla de
+  idempotencia. Siempre se acusa 00 (advice) salvo colisión (94).
+- Tests: `AuthorizationEngineTest` + `ReversalTest` (aceptación, en memoria), `LedgerTest`, `LeanModelProperties` (Java vs Lean,
+  con cobertura obligatoria de los 5 efectos del reverso),
+  `JdbcIssuerStoreIT` (Postgres real: concurrencia, permisos, triggers, manipulación, original vs reverso concurrentes).

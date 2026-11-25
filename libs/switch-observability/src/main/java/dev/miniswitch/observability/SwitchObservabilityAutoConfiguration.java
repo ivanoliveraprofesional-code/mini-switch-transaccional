@@ -1,0 +1,23 @@
+package dev.miniswitch.observability;
+
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Tracer;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.context.annotation.Bean;
+
+/** Expone {@link SwitchTelemetry} con el registry de observaciones y el tracer de Spring Boot. */
+@AutoConfiguration(afterName = {
+        "org.springframework.boot.actuate.autoconfigure.observation.ObservationAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.tracing.OpenTelemetryTracingAutoConfiguration"})
+public class SwitchObservabilityAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    SwitchTelemetry switchTelemetry(ObjectProvider<ObservationRegistry> registry, ObjectProvider<Tracer> tracer) {
+        return new SwitchTelemetry(registry.getIfAvailable(() -> ObservationRegistry.NOOP),
+                tracer.getIfAvailable(() -> Tracer.NOOP));
+    }
+}

@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: clearing-recon
+  threads:
+    virtual:
+      enabled: true
+
+# Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).
+server:
+  port: ${MANAGEMENT_PORT:8081}

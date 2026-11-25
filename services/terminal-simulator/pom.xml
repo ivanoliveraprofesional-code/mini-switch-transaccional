@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>dev.miniswitch</groupId>
+    <artifactId>mini-switch-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+  <artifactId>terminal-simulator</artifactId>
+  <name>terminal-simulator</name>
+  <description>Simulador de ATM/POS: genera 0200 con STAN, RRN, PIN block y MAC; perfiles de carga en M4</description>
+
+  <properties>
+    <!-- se ejercita desde los E2E (87 % en el agregado) -->
+    <coverage.line.min>0.0</coverage.line.min>
+    <coverage.branch.min>0.0</coverage.branch.min>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>iso8583</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>hsm-mock</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

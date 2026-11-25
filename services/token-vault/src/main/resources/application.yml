@@ -1,0 +1,27 @@
+server:
+  port: ${VAULT_PORT:8091}
+  # Nunca devolver detalles de excepciones (podrian incluir datos de la solicitud).
+  error:
+    include-message: never
+    include-stacktrace: never
+
+spring:
+  application:
+    name: token-vault
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${VAULT_DB_URL:jdbc:postgresql://localhost:5433/vault}
+    username: ${VAULT_DB_USER:vault_app}
+    password: ${VAULT_DB_PASSWORD:}
+  flyway:
+    locations: classpath:db/migration/vault
+    enabled: ${VAULT_FLYWAY_ENABLED:false}
+
+vault:
+  kek-id: ${VAULT_KEK_ID:local-kek-1}
+  kek-base64: ${VAULT_KEK:}
+  index-key-base64: ${VAULT_INDEX_KEY:}
+  detokenize-per-second: 50
+

@@ -1,0 +1,18 @@
+# Finales de linea normalizados: LF en el repo; los scripts de Windows conservan CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+mvnw text eol=lf
+*.sh text eol=lf
+.mvn/wrapper/maven-wrapper.properties text eol=lf
+
+# Binarios
+*.png binary
+*.jpg binary
+*.jar binary
+*.vhdx binary
+*.drawio text eol=lf
+
+# Archivos generados: diffs colapsados en las revisiones
+observability/grafana/dashboards/*.json linguist-generated=true

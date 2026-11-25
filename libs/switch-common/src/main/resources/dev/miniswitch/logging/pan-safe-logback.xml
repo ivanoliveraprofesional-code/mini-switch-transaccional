@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Logs estructurados (JSON, una linea por evento, campos ECS) compartidos por todos los servicios.
+  Incluir desde logback-spring.xml (ver cualquier servicio). Campos: @timestamp, log.level, service.name,
+  trace.id, span.id, rrn y demas MDC, key-values de SLF4J, log.logger, message, error.*.
+  Invariante: todo valor pasa por PanMasker (PanSafeJsonEncoder). Nunca usar %msg / %ex crudos.
+-->
+<included>
+  <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="dev.miniswitch.common.logging.PanSafeJsonEncoder">
+      <serviceName>${serviceName:-unknown}</serviceName>
+      <serviceVersion>${SERVICE_VERSION:-}</serviceVersion>
+      <environment>${DEPLOY_ENV:-}</environment>
+    </encoder>
+  </appender>
+
+  <!-- Asincrono para no bloquear el camino de autorizacion en E/S de consola.
+       discardingThreshold=0 y neverBlock=false: no se pierden eventos (auditoria); bajo presion extrema bloquea. -->
+  <appender name="CONSOLE" class="ch.qos.logback.classic.AsyncAppender">
+    <queueSize>8192</queueSize>
+    <discardingThreshold>0</discardingThreshold>
+    <neverBlock>false</neverBlock>
+    <includeCallerData>false</includeCallerData>
+    <appender-ref ref="JSON_CONSOLE"/>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+  </root>
+</included>

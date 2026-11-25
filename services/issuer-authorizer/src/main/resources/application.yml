@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: issuer-authorizer
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # Credenciales por variables de entorno (Secrets Manager / secretos de Compose). Nunca en el repo.
+    url: ${ISSUER_DB_URL:jdbc:postgresql://localhost:5432/issuer}
+    username: ${ISSUER_DB_USER:issuer_app}
+    password: ${ISSUER_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+  flyway:
+    # Carpeta propia por servicio: dos servicios en el mismo classpath (tests E2E) no mezclan migraciones.
+    locations: classpath:db/migration/issuer
+    # Las migraciones corren con el usuario migrator, no con el de la aplicacion (7.5).
+    enabled: ${ISSUER_FLYWAY_ENABLED:false}
+    user: ${ISSUER_MIGRATOR_USER:}
+    password: ${ISSUER_MIGRATOR_PASSWORD:}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+
+issuer:
+  business-zone: America/Argentina/Buenos_Aires
+  grpc-port: ${ISSUER_GRPC_PORT:9090}
+  outbox:
+    relay-enabled: ${ISSUER_OUTBOX_RELAY:false}
+    poll-millis: 500
+    batch-size: 100
+
+
+# Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).
+server:
+  port: ${MANAGEMENT_PORT:8081}

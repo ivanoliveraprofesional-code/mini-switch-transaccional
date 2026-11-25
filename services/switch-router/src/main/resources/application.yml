@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: switch-router
+  threads:
+    virtual:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: switch-router
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    listener:
+      concurrency: 4
+
+router:
+  issuer-deadline: 8s
+  table-version: dev-1
+  # BIN de prueba (rangos publicos de test); los tokens preservan el BIN.
+  routes:
+    - prefix: "411111"
+      issuer: issuer-a
+    - prefix: "550000"
+      issuer: issuer-a
+  issuers:
+    issuer-a: ${ISSUER_A_TARGET:localhost:9090}
+
+
+# Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).
+server:
+  port: ${MANAGEMENT_PORT:8081}

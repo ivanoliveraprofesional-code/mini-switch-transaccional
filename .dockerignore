@@ -1,0 +1,13 @@
+# Contexto minimo: solo lo necesario para compilar con Maven. Menos contexto = builds mas rapidos y
+# imposible filtrar secretos o artefactos locales a la imagen.
+**
+!.mvn/wrapper/maven-wrapper.properties
+!mvnw
+!pom.xml
+!libs/*/pom.xml
+!libs/*/src/main/**
+!services/*/pom.xml
+!services/*/src/main/**
+# Maven lee los POM de todos los modulos del reactor aunque compile uno solo (sin tests ni fuentes de e2e).
+!e2e-tests/pom.xml
+!docker/HealthCheck.java

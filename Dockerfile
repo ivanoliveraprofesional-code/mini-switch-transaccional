@@ -1,0 +1,123 @@
+# syntax=docker/dockerfile:1.10
+#
+# Imagen de cualquier servicio Spring Boot del switch. Un solo Dockerfile, un build por servicio:
+#
+#   docker build --build-arg SERVICE=acquirer-gateway --build-arg PORTS="8583 8081" -t mini-switch/acquirer-gateway .
+#   docker buildx bake            # todos (docker-bake.hcl)
+#
+# Seguridad (CIS Docker 4.x, PCI DSS 2.2 / 6.3, NIST SP 800-190):
+#   * Runtime distroless: sin shell, sin gestor de paquetes, sin curl. Superficie de ataque minima.
+#   * Usuario no root (65532 "nonroot"); archivos de la app propiedad de root y de solo lectura.
+#   * Compatible con --read-only + tmpfs en /tmp, --cap-drop=ALL y no-new-privileges.
+#   * Imagenes base fijadas por digest (reproducible, inmune a re-tags). Renovar con Renovate/Dependabot.
+#   * Sin secretos en la imagen: todo por variables de entorno o secretos montados en runtime.
+#   * Las claves dummy del entrenamiento de CDS solo existen en el RUN del build, no en ninguna capa final.
+#
+# Optimizacion:
+#   * JRE minima con jlink (solo los modulos que usa el servicio, calculados con jdeps).
+#   * Capas de Spring Boot (dependencias / snapshots / aplicacion): un cambio de codigo solo invalida la ultima.
+#   * Cache de ~/.m2 entre builds (BuildKit), sin bajar dependencias en cada build.
+#   * AppCDS: archivo de clases pre-parseadas generado con una corrida de entrenamiento => arranque mas rapido.
+#   * Flags de JVM para contenedores: limites de memoria por cgroup, ZGC generacional, salir ante OOM.
+#     Sin heap dumps: un volcado de memoria del gateway o del vault contendria PAN en claro (PCI DSS 3.3).
+
+ARG JDK_IMAGE=eclipse-temurin:21-jdk-noble@sha256:dc333cdac241f073941f043792f2a2f9b790bfe7cd98ef2843c08880986708de
+ARG RUNTIME_IMAGE=gcr.io/distroless/java-base-debian12:nonroot@sha256:a9930cad62d02853d7f3dede7281c4b916cbf74493c2d8d38564121aad92bf6c
+
+# ---------------------------------------------------------------------------------------------------------------
+FROM ${JDK_IMAGE} AS build
+ARG SERVICE
+RUN test -n "${SERVICE}" || (echo "falta --build-arg SERVICE=<modulo en services/>" && exit 1)
+WORKDIR /src
+
+# 1) Fuentes (el .dockerignore deja solo POMs y src/main: ni tests, ni target/, ni secretos).
+COPY --link .mvn/wrapper/maven-wrapper.properties .mvn/wrapper/
+COPY --link mvnw pom.xml ./
+COPY --link libs/ libs/
+COPY --link services/ services/
+# Solo el POM: Maven tiene que poder leer todos los modulos del reactor (los tests E2E corren en CI, no aca).
+COPY --link e2e-tests/pom.xml e2e-tests/
+
+# 2) Compilacion del servicio y sus librerias. Los tests corren en CI (./mvnw verify), no en el build de la imagen.
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    sh ./mvnw -B -ntp -q -pl "services/${SERVICE}" -am package -DskipTests \
+ && cp "services/${SERVICE}/target/${SERVICE}-"*-exec.jar /tmp/app.jar
+
+# 3) Extraccion en capas (formato apto para CDS: app.jar + lib/).
+WORKDIR /layers
+RUN java -Djarmode=tools -jar /tmp/app.jar extract --layers --destination /layers
+
+# 4) JRE minima: modulos que realmente usa la app + los que se cargan por reflexion/ServiceLoader.
+RUN jdeps --ignore-missing-deps -q --recursive --multi-release 21 --print-module-deps \
+          --class-path "/layers/dependencies/lib/*:/layers/snapshot-dependencies/lib/*" \
+          /layers/application/app.jar > /tmp/modules \
+ && echo "modulos jdeps: $(cat /tmp/modules)" \
+ && jlink --add-modules "$(cat /tmp/modules),jdk.crypto.ec,jdk.management,jdk.management.agent,jdk.jfr,jdk.zipfs,jdk.naming.dns,jdk.localedata" \
+          --include-locales=en,es \
+          --strip-debug --no-man-pages --no-header-files --compress=zip-6 --generate-cds-archive \
+          --output /jre
+
+# 5) Health check (solo java.base).
+COPY --link docker/HealthCheck.java /tmp/health/
+RUN javac --release 21 -d /health /tmp/health/HealthCheck.java
+
+# 6) Layout final + entrenamiento de AppCDS con la misma JRE y las mismas rutas que en runtime.
+#    spring.context.exit=onRefresh: levanta el contexto y sale sin abrir puertos ni conectar a Kafka/Postgres.
+#    Las claves de VAULT_* son aleatorias y solo viven en este RUN (no quedan en la imagen).
+RUN mkdir -p /app \
+ && cp -a /layers/dependencies/. /layers/spring-boot-loader/. /layers/snapshot-dependencies/. /layers/application/. /app/
+WORKDIR /app
+RUN VAULT_KEK="$(head -c 32 /dev/urandom | base64)" VAULT_INDEX_KEY="$(head -c 32 /dev/urandom | base64)" \
+    /jre/bin/java -XX:ArchiveClassesAtExit=/app/app.jsa -XX:+UseZGC -XX:+ZGenerational \
+                  -Dspring.context.exit=onRefresh \
+                  -Dspring.main.banner-mode=off -Dlogging.level.root=WARN -jar /app/app.jar \
+ && test -s /app/app.jsa
+
+# ---------------------------------------------------------------------------------------------------------------
+FROM ${RUNTIME_IMAGE} AS runtime
+ARG SERVICE
+ARG PORTS=8081
+ARG VERSION=0.1.0-SNAPSHOT
+ARG REVISION=unknown
+
+LABEL org.opencontainers.image.title="mini-switch-${SERVICE}" \
+      org.opencontainers.image.description="Mini Switch Transaccional - ${SERVICE}" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.licenses="NOASSERTION" \
+      org.opencontainers.image.base.name="gcr.io/distroless/java-base-debian12:nonroot"
+
+ENV JAVA_HOME=/opt/java \
+    LANG=C.UTF-8 \
+    TZ=UTC \
+    SERVICE_VERSION=${VERSION} \
+    MANAGEMENT_PORT=8081
+
+# Todo propiedad de root, solo lectura para el usuario de la app (no puede modificar su propio codigo).
+COPY --link --from=build --chown=0:0 --chmod=0755 /jre /opt/java
+COPY --link --from=build --chown=0:0 --chmod=0755 /health /opt/health
+# Orden de capas de menos a mas cambiante: un cambio de codigo solo re-descarga las dos ultimas.
+COPY --link --from=build --chown=0:0 /layers/dependencies/ /app/
+COPY --link --from=build --chown=0:0 /layers/spring-boot-loader/ /app/
+COPY --link --from=build --chown=0:0 /layers/snapshot-dependencies/ /app/
+COPY --link --from=build --chown=0:0 /layers/application/ /app/
+COPY --link --from=build --chown=0:0 /app/app.jsa /app/app.jsa
+
+USER 65532:65532
+WORKDIR /app
+EXPOSE ${PORTS}
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["/opt/java/bin/java", "-Xshare:off", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-Xmx16m", \
+         "-cp", "/opt/health", "HealthCheck"]
+
+# Flags extra por JDK_JAVA_OPTIONS (p. ej. -XX:MaxRAMPercentage=60). Sin JAVA_TOOL_OPTIONS para no ensuciar los
+# logs JSON con "Picked up ...".
+ENTRYPOINT ["/opt/java/bin/java", \
+    "-XX:SharedArchiveFile=/app/app.jsa", "-Xshare:auto", \
+    "-XX:MaxRAMPercentage=75", "-XX:InitialRAMPercentage=50", \
+    "-XX:+UseZGC", "-XX:+ZGenerational", \
+    "-XX:+ExitOnOutOfMemoryError", \
+    "-Djava.io.tmpdir=/tmp", "-Dfile.encoding=UTF-8", "-Djava.security.egd=file:/dev/urandom", \
+    "-Dnetworkaddress.cache.ttl=30", \
+    "-jar", "/app/app.jar"]

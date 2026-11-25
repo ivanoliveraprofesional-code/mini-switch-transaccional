@@ -1,0 +1,10 @@
+<configuration>
+  <!-- service.name de cada linea JSON -->
+  <springProperty scope="context" name="serviceName" source="spring.application.name"/>
+  <springProfile name="local">
+    <include resource="dev/miniswitch/logging/pan-safe-logback-text.xml"/>
+  </springProfile>
+  <springProfile name="!local">
+    <include resource="dev/miniswitch/logging/pan-safe-logback.xml"/>
+  </springProfile>
+</configuration>

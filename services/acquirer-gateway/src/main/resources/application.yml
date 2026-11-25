@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: acquirer-gateway
+  threads:
+    virtual:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+gateway:
+  port: ${GATEWAY_PORT:8583}
+  max-connections: 500
+  idle-timeout: 120s
+  router-timeout: 12s
+  zone-pin-key: zpk/switch-issuer
+  token-vault-url: ${TOKEN_VAULT_URL:http://localhost:8091}
+
+
+# Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).
+server:
+  port: ${MANAGEMENT_PORT:8081}

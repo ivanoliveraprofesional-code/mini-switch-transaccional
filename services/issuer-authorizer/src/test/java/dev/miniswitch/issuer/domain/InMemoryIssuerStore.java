@@ -1,0 +1,184 @@
+package dev.miniswitch.issuer.domain;
+
+import dev.miniswitch.common.auth.AuthorizationResponse;
+import dev.miniswitch.common.auth.IdempotencyKey;
+import dev.miniswitch.issuer.ledger.HashChain;
+import dev.miniswitch.issuer.ledger.Journal;
+import dev.miniswitch.issuer.ledger.PostedJournal;
+import dev.miniswitch.issuer.ledger.Posting;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+/**
+ * Implementacion en memoria del puerto, mono-hilo, con rollback por snapshot. Solo para tests del
+ * dominio y para los tests basados en modelo; la semantica concurrente se prueba contra Postgres.
+ * Como en el modelo Lean, un hold liberado sale de la lista de holds activos.
+ */
+public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
+
+    record Processed(String fingerprint, AuthorizationResponse response, UUID holdId) {
+    }
+
+    private Map<String, CardAccount> cards = new LinkedHashMap<>();
+    private List<PostedJournal> journals = new ArrayList<>();
+    private List<Hold> holds = new ArrayList<>();
+    private List<Hold> released = new ArrayList<>();
+    private Map<IdempotencyKey, Processed> processed = new HashMap<>();
+    private Map<IdempotencyKey, String> pendingFingerprints = new HashMap<>();
+    private List<OutboxEvent> outbox = new ArrayList<>();
+
+    public void addCard(String token, String accountId, long dailyLimit) {
+        cards.put(token, new CardAccount(token, true, accountId, true, "032", dailyLimit, 0));
+    }
+
+    public void putCard(CardAccount ca) {
+        cards.put(ca.panToken(), ca);
+    }
+
+    @Override
+    public <T> T inTransaction(Supplier<T> work) {
+        var snapshot = new Object[] {new LinkedHashMap<>(cards), new ArrayList<>(journals), new ArrayList<>(holds),
+            new HashMap<>(processed), new HashMap<>(pendingFingerprints), new ArrayList<>(outbox),
+            new ArrayList<>(released)};
+        try {
+            return work.get();
+        } catch (RuntimeException e) {
+            rollback(snapshot);
+            throw e;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void rollback(Object[] s) {
+        cards = (Map<String, CardAccount>) s[0];
+        journals = (List<PostedJournal>) s[1];
+        holds = (List<Hold>) s[2];
+        processed = (Map<IdempotencyKey, Processed>) s[3];
+        pendingFingerprints = (Map<IdempotencyKey, String>) s[4];
+        outbox = (List<OutboxEvent>) s[5];
+        released = (List<Hold>) s[6];
+    }
+
+    @Override
+    public ClaimResult claim(IdempotencyKey key, String fingerprint, String rrn) {
+        Processed p = processed.get(key);
+        if (p != null) {
+            return new AlreadyProcessed(p.fingerprint(), p.response());
+        }
+        pendingFingerprints.put(key, fingerprint);
+        return new Claimed();
+    }
+
+    @Override
+    public void complete(IdempotencyKey key, AuthorizationResponse response, UUID holdId) {
+        String fp = pendingFingerprints.remove(key);
+        if (fp == null) {
+            throw new IllegalStateException("clave no reservada");
+        }
+        processed.put(key, new Processed(fp, response, holdId));
+    }
+
+    @Override
+    public OriginalLookup tombstoneOrFind(IdempotencyKey originalKey, String fingerprint, String rrn,
+                                          AuthorizationResponse tombstone) {
+        Processed p = processed.get(originalKey);
+        if (p == null) {
+            processed.put(originalKey, new Processed(fingerprint, tombstone, null));
+            return new Tombstoned();
+        }
+        return new OriginalFound(p.fingerprint(), p.response().responseCode(), Optional.ofNullable(p.holdId()));
+    }
+
+    @Override
+    public Optional<Hold> lockActiveHold(UUID holdId) {
+        return holds.stream().filter(h -> h.holdId().equals(holdId)).findFirst();
+    }
+
+    @Override
+    public void markHoldReleased(UUID holdId) {
+        Hold h = lockActiveHold(holdId).orElseThrow(() -> new IllegalStateException("hold no activo"));
+        holds.remove(h);
+        released.add(h);
+    }
+
+    @Override
+    public Optional<CardAccount> lockCardAccount(String panToken) {
+        return Optional.ofNullable(cards.get(panToken));
+    }
+
+    @Override
+    public long availableBalance(String accountId) {
+        return balanceOf(accountId);
+    }
+
+    public long balanceOf(String accountId) {
+        long sum = 0;
+        for (PostedJournal pj : journals) {
+            for (Posting p : pj.journal().postings()) {
+                if (p.accountId().equals(accountId)) {
+                    sum += p.amount();
+                }
+            }
+        }
+        return sum;
+    }
+
+    /** Holds activos (los liberados no cuentan), igual que {@code heldFor} en Lean. */
+    public long heldFor(String accountId) {
+        return holds.stream().filter(h -> h.accountId().equals(accountId)).mapToLong(Hold::amount).sum();
+    }
+
+    public long totalSum() {
+        return journals.stream().flatMap(j -> j.journal().postings().stream()).mapToLong(Posting::amount).sum();
+    }
+
+    @Override
+    public long usedToday(String accountId, LocalDate businessDate) {
+        return holds.stream()
+                .filter(h -> h.accountId().equals(accountId) && h.businessDate().equals(businessDate))
+                .mapToLong(Hold::amount).sum();
+    }
+
+    @Override
+    public PostedJournal append(Journal journal) {
+        PostedJournal last = journals.isEmpty() ? null : journals.get(journals.size() - 1);
+        PostedJournal posted = HashChain.link(last == null ? HashChain.GENESIS : last.entryHash(),
+                last == null ? 0 : last.seq(), journal);
+        journals.add(posted);
+        return posted;
+    }
+
+    @Override
+    public void createHold(Hold hold) {
+        holds.add(hold);
+    }
+
+    @Override
+    public void enqueue(OutboxEvent event) {
+        outbox.add(event);
+    }
+
+    public List<PostedJournal> journals() {
+        return List.copyOf(journals);
+    }
+
+    public List<Hold> holds() {
+        return List.copyOf(holds);
+    }
+
+    public List<Hold> released() {
+        return List.copyOf(released);
+    }
+
+    public List<OutboxEvent> outbox() {
+        return List.copyOf(outbox);
+    }
+}

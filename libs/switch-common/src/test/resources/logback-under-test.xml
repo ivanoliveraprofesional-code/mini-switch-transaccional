@@ -1,0 +1,14 @@
+<configuration>
+  <include resource="dev/miniswitch/logging/pan-safe-logback-text.xml"/>
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${LOG_FILE_UNDER_TEST}</file>
+    <encoder>
+      <pattern>%maskedMsg%n%maskedEx</pattern>
+    </encoder>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="FILE"/>
+  </root>
+</configuration>

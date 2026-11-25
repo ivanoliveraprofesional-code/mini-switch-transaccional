@@ -1,0 +1,110 @@
+package dev.miniswitch.common.auth;
+
+import dev.miniswitch.common.iso.Mti;
+import dev.miniswitch.common.money.Money;
+import dev.miniswitch.common.pan.PanToken;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Objects;
+
+/**
+ * Modelo canonico interno de una solicitud de autorizacion. Lo produce el acquirer-gateway a
+ * partir del ISO 8583 y viaja por Kafka y gRPC. <b>Nunca contiene el PAN</b>: solo el token.
+ *
+ * @param mti                  MTI original (0200, 0201...)
+ * @param processingCode       campo 3
+ * @param panToken             token del PAN (ADR 0009)
+ * @param amount               campo 4 + campo 49
+ * @param transmissionDateTime campo 7 (MMDDhhmmss, UTC)
+ * @param stan                 campo 11
+ * @param localTime            campo 12 (hhmmss)
+ * @param localDate            campo 13 (MMDD)
+ * @param rrn                  campo 37
+ * @param terminalId           campo 41
+ * @param cardAcceptorId       campo 42 (puede ser null)
+ * @param pinBlockUnderZpk     campo 52 traducido a la clave de zona, en hex (puede ser null)
+ */
+public record AuthorizationRequest(
+        String mti,
+        String processingCode,
+        PanToken panToken,
+        Money amount,
+        String transmissionDateTime,
+        String stan,
+        String localTime,
+        String localDate,
+        String rrn,
+        String terminalId,
+        String cardAcceptorId,
+        String pinBlockUnderZpk) {
+
+    public AuthorizationRequest {
+        new Mti(mti);
+        Objects.requireNonNull(panToken, "panToken");
+        Objects.requireNonNull(amount, "amount");
+        Objects.requireNonNull(rrn, "rrn");
+        Objects.requireNonNull(terminalId, "terminalId");
+        TransactionType.fromProcessingCode(processingCode);
+    }
+
+    public IdempotencyKey idempotencyKey() {
+        return new IdempotencyKey(terminalId, stan, localDate, new Mti(mti).base());
+    }
+
+    /** 0400/0401/0420/0421: reverso de una solicitud financiera (spec M2). */
+    public boolean isReversal() {
+        String base = new Mti(mti).base();
+        return base.equals("0400") || base.equals("0420");
+    }
+
+    /**
+     * La original que este reverso anula. El reverso repite los campos del 0200 (mismo STAN, RRN, fecha y hora
+     * local), asi que la original tiene la misma clave con MTI 0200 y, si los datos de negocio coinciden, la misma
+     * huella.
+     */
+    public AuthorizationRequest asOriginal() {
+        return new AuthorizationRequest("0200", processingCode, panToken, amount, transmissionDateTime, stan,
+                localTime, localDate, rrn, terminalId, cardAcceptorId, null);
+    }
+
+    /** Reverso 0420 de esta solicitud (lo origina el gateway ante un resultado incierto). Sin PIN block. */
+    public AuthorizationRequest asReversal() {
+        return new AuthorizationRequest("0420", processingCode, panToken, amount, transmissionDateTime, stan,
+                localTime, localDate, rrn, terminalId, cardAcceptorId, null);
+    }
+
+    public TransactionType transactionType() {
+        return TransactionType.fromProcessingCode(processingCode);
+    }
+
+    /**
+     * Huella de los campos de negocio. Dos mensajes con la misma clave de idempotencia y distinta
+     * huella NO son duplicados: son una colision y se rechazan (94) sin efecto.
+     * No incluye el PIN block ni el campo 7 (cambia en los reintentos de la terminal).
+     */
+    public String fingerprint() {
+        String canonical = String.join("|",
+                new Mti(mti).base(), processingCode, panToken.value(),
+                Long.toString(amount.minorUnits()), amount.currency(),
+                stan, String.valueOf(localTime), localDate, rrn, terminalId,
+                cardAcceptorId == null ? "" : cardAcceptorId);
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public String toString() {
+        // El PIN block (aun cifrado) no se imprime.
+        return "AuthorizationRequest[mti=" + mti + ", pc=" + processingCode + ", token=" + panToken.value()
+                + ", amount=" + amount.minorUnits() + "/" + amount.currency() + ", stan=" + stan
+                + ", rrn=" + rrn + ", terminal=" + terminalId + "]";
+    }
+}

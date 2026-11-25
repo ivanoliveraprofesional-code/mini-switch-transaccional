@@ -1,0 +1,90 @@
+package dev.miniswitch.issuer.adapter.grpc;
+
+import dev.miniswitch.issuer.config.IssuerProperties;
+import dev.miniswitch.issuer.domain.AuthorizationEngine;
+import dev.miniswitch.observability.SwitchTelemetry;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.grpc.ObservationGrpcServerInterceptor;
+import io.micrometer.observation.ObservationRegistry;
+import org.springframework.beans.factory.ObjectProvider;
+import io.grpc.Server;
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
+import io.grpc.protobuf.services.HealthStatusManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Levanta el servidor gRPC con virtual threads.
+ * PENDIENTE (ADR 0018): mTLS con allowlist de identidades (solo switch-router). Hoy escucha en texto plano
+ * y solo debe exponerse en la red interna net-app.
+ */
+@Component
+public class GrpcServerLifecycle implements SmartLifecycle {
+
+    private static final Logger log = LoggerFactory.getLogger(GrpcServerLifecycle.class);
+
+    private final IssuerProperties props;
+    private final AuthorizationEngine engine;
+    private final SwitchTelemetry telemetry;
+    private final MeterRegistry meters;
+    private final ObservationRegistry observations;
+    private Server server;
+
+    public GrpcServerLifecycle(IssuerProperties props, AuthorizationEngine engine, SwitchTelemetry telemetry,
+                               MeterRegistry meters, ObjectProvider<ObservationRegistry> observations) {
+        this.props = props;
+        this.engine = engine;
+        this.telemetry = telemetry;
+        this.meters = meters;
+        this.observations = observations.getIfAvailable(() -> ObservationRegistry.NOOP);
+    }
+
+    @Override
+    public void start() {
+        if (props.grpcPort() <= 0) {
+            log.info("servidor gRPC deshabilitado (issuer.grpc-port <= 0)");
+            return;
+        }
+        HealthStatusManager health = new HealthStatusManager();
+        server = NettyServerBuilder.forPort(props.grpcPort())
+                .executor(Executors.newVirtualThreadPerTaskExecutor())
+                .addService(new IssuerGrpcService(engine, telemetry, meters))
+                // span de servidor gRPC: continua la traza del router (traceparent/baggage en la metadata)
+                .intercept(new ObservationGrpcServerInterceptor(observations))
+                .addService(health.getHealthService())
+                .maxInboundMessageSize(16 * 1024)
+                .build();
+        try {
+            server.start();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        log.info("servidor gRPC escuchando en {}", props.grpcPort());
+    }
+
+    @Override
+    public void stop() {
+        if (server != null) {
+            server.shutdown();
+            try {
+                server.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            server.shutdownNow();
+            server = null;
+        }
+    }
+
+    @Override
+    public boolean isRunning() {
+        return server != null && !server.isShutdown();
+    }
+}
