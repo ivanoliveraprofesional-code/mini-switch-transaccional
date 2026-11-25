@@ -35,6 +35,13 @@ class ReversalListenerTest {
         }
 
         @Override
+        public AuthorizationResponse advise(String issuerId, AuthorizationRequest original, String auth,
+                                            Duration deadline)
+                throws IssuerUnavailableException, IssuerRejectedRequestException {
+            return reverse(issuerId, original, deadline);
+        }
+
+        @Override
         public AuthorizationResponse reverse(String issuerId, AuthorizationRequest reversal, Duration deadline)
                 throws IssuerUnavailableException, IssuerRejectedRequestException {
             switch (mode) {
@@ -84,6 +91,31 @@ class ReversalListenerTest {
         mode = "rejected";
         assertThatThrownBy(() -> listener.onReversal(json.writeValueAsString(reversal("4111110000001112"))))
                 .isInstanceOf(IssuerGateway.IssuerRejectedRequestException.class);
+    }
+
+    // ---- advices de STIP: mismo esquema de forward ----
+
+    final AdviceListener adviceListener = new AdviceListener(router, json, SwitchTelemetry.noop());
+
+    String advicePayload(String token) throws Exception {
+        return json.writeValueAsString(new dev.miniswitch.router.routing.AdviceSink.Advice(
+                reversal(token).asOriginal(), "S12345"));
+    }
+
+    @Test
+    void elAdviceSeReenviaYLasFallasPropaganParaReintentarODlt() throws Exception {
+        adviceListener.onAdvice(advicePayload("4111110000001112"));
+        assertThat(delivered).hasSize(1);
+        adviceListener.onAdvice(advicePayload("6011000000000005")); // sin ruta: se descarta
+        assertThat(delivered).hasSize(1);
+        mode = "down";
+        assertThatThrownBy(() -> adviceListener.onAdvice(advicePayload("4111110000001112")))
+                .isInstanceOf(IssuerGateway.IssuerUnavailableException.class);
+        mode = "rejected";
+        assertThatThrownBy(() -> adviceListener.onAdvice(advicePayload("4111110000001112")))
+                .isInstanceOf(IssuerGateway.IssuerRejectedRequestException.class);
+        assertThatThrownBy(() -> adviceListener.onAdvice("{\"authorizationId\":\"S1\"}"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

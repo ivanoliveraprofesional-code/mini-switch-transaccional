@@ -22,9 +22,9 @@ import java.util.concurrent.TimeUnit;
  * "Store" del store-and-forward de reversos: publica en {@code auth.reversals} (clave = token, {@code acks=all}).
  * Kafka es el almacenamiento durable; el router hace el "forward" hasta el acuse del emisor.
  *
- * <p>Si Kafka no acepta el mensaje, el reverso queda en un buffer FIFO en memoria (un solo publicador: se conserva
- * el orden) y se reintenta con backoff exponencial. <b>Limitacion conocida:</b> ese buffer no sobrevive a un reinicio
- * del gateway (pendiente: SAF local durable, spec M2).
+ * <p>Si Kafka no acepta el mensaje, el reverso queda en un buffer FIFO (un solo publicador: se conserva el orden) y se
+ * reintenta con backoff exponencial. Con {@link FileReversalJournal} configurado, el reverso se escribe a disco (fsync)
+ * ANTES de acusarlo a la terminal y se recupera al reiniciar: sobrevive a un reinicio del gateway con Kafka caido.
  *
  * <p>Metricas: {@code switch.gateway.saf.pending} (en buffer), {@code switch.gateway.reversals} (origen, resultado).
  */
@@ -32,7 +32,11 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaReversalSink.class);
 
-    record Pending(AuthorizationRequest reversal, Origin origin) {
+    record Pending(String id, AuthorizationRequest reversal, Origin origin) {
+    }
+
+    /** Lo que se guarda en el journal (sin PAN: el reverso ya esta tokenizado). */
+    record Stored(AuthorizationRequest reversal, Origin origin) {
     }
 
     private final KafkaTemplate<String, String> kafka;
@@ -43,15 +47,35 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
     private final Duration maxBackoff;
     private final Thread publisher;
     private volatile boolean running = true;
+    private final FileReversalJournal journal;
 
     public KafkaReversalSink(KafkaTemplate<String, String> kafka, ObjectMapper json, MeterRegistry meters,
                              int capacity, Duration sendTimeout, Duration maxBackoff) {
+        this(kafka, json, meters, capacity, sendTimeout, maxBackoff, null);
+    }
+
+    public KafkaReversalSink(KafkaTemplate<String, String> kafka, ObjectMapper json, MeterRegistry meters,
+                             int capacity, Duration sendTimeout, Duration maxBackoff, FileReversalJournal journal) {
+        this.journal = journal;
         this.kafka = kafka;
         this.json = json;
         this.meters = meters;
         this.buffer = new LinkedBlockingDeque<>(capacity);
         this.sendTimeout = sendTimeout;
         this.maxBackoff = maxBackoff;
+        if (journal != null) {
+            for (var e : journal.recovered()) {
+                try {
+                    Stored s = json.readValue(e.getValue(), Stored.class);
+                    if (!buffer.offerLast(new Pending(e.getKey(), s.reversal(), s.origin()))) {
+                        log.error("SAF: el buffer no alcanza para los pendientes recuperados");
+                    }
+                } catch (JsonProcessingException ex) {
+                    log.error("SAF: entrada ilegible en el journal: se descarta {}", e.getKey());
+                    journal.ack(e.getKey());
+                }
+            }
+        }
         Gauge.builder("switch.gateway.saf.pending", buffer, BlockingDeque::size)
                 .description("reversos esperando que Kafka los acepte").baseUnit("reversals").register(meters);
         this.publisher = Thread.ofVirtual().name("saf-reversals").start(this::publishLoop);
@@ -62,7 +86,17 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
         if (!reversal.isReversal()) {
             throw new IllegalArgumentException("no es un reverso: " + reversal.mti());
         }
-        boolean accepted = buffer.offerLast(new Pending(reversal, origin));
+        String id = java.util.UUID.randomUUID().toString();
+        boolean accepted = buffer.remainingCapacity() > 0;
+        if (accepted && journal != null) {
+            try {
+                journal.append(id, json.writeValueAsString(new Stored(reversal, origin)));
+            } catch (JsonProcessingException | RuntimeException e) {
+                log.error("SAF: no se pudo escribir el journal: se rechaza el reverso de rrn={}", reversal.rrn());
+                accepted = false;
+            }
+        }
+        accepted = accepted && buffer.offerLast(new Pending(id, reversal, origin));
         count(origin, accepted ? "queued" : "rejected_full");
         if (!accepted) {
             log.error("SAF de reversos lleno: se rechaza el reverso de rrn={}", reversal.rrn());
@@ -84,6 +118,9 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
                 continue;
             }
             if (publish(next)) {
+                if (journal != null) {
+                    journal.ack(next.id());
+                }
                 backoffMillis = 100;
                 count(next.origin(), "stored");
                 continue;
@@ -134,8 +171,13 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
     public void close() {
         running = false;
         publisher.interrupt();
-        if (!buffer.isEmpty()) {
-            log.error("el gateway se detiene con {} reversos sin almacenar en Kafka", buffer.size());
+        if (journal != null) {
+            if (journal.size() > 0) {
+                log.warn("el gateway se detiene con {} reversos en el journal: se recuperan al arrancar", journal.size());
+            }
+            journal.close();
+        } else if (!buffer.isEmpty()) {
+            log.error("el gateway se detiene con {} reversos sin almacenar en Kafka (SAF sin journal)", buffer.size());
         }
     }
 }

@@ -24,6 +24,8 @@ gateway:
   router-timeout: 12s
   zone-pin-key: zpk/switch-issuer
   token-vault-url: ${TOKEN_VAULT_URL:http://localhost:8091}
+  # Journal durable del SAF de reversos (volumen persistente en el contenedor). Vacio = solo memoria.
+  saf-dir: ${GATEWAY_SAF_DIR:}
 
 
 # Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).

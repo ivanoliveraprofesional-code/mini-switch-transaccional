@@ -43,13 +43,24 @@ public class RouterConfiguration {
         return new GrpcIssuerGateway(channels);
     }
 
+    /**
+     * STIP (spec M2): limites reducidos y nunca con PIN. El advice se guarda en Kafka antes de responder 00.
+     */
     @Bean
-    RouterService routerService(RoutingTable table, GrpcIssuerGateway issuers, RouterProperties p) {
-        return new RouterService(() -> table, issuers, p.issuerDeadline());
+    RouterService routerService(RoutingTable table, GrpcIssuerGateway issuers, RouterProperties p,
+            KafkaTemplate<Object, Object> template, com.fasterxml.jackson.databind.ObjectMapper json,
+            @Value("${router.stip.enabled:true}") boolean stipEnabled,
+            @Value("${router.stip.per-transaction-limit:20000}") long perTxn,
+            @Value("${router.stip.daily-limit:50000}") long daily,
+            @Value("${router.stip.business-zone:America/Argentina/Buenos_Aires}") String zone) {
+        var stip = new dev.miniswitch.router.routing.StandInProcessor(stipEnabled, perTxn, daily,
+                java.time.Clock.system(java.time.ZoneId.of(zone)));
+        var advices = new dev.miniswitch.router.adapter.KafkaAdviceSink(template, json, java.time.Duration.ofSeconds(2));
+        return new RouterService(() -> table, issuers, p.issuerDeadline(), stip, advices);
     }
 
     /**
-     * Factory del consumidor de reversos (SAF, ADR 0007): reintento infinito con backoff exponencial sin confirmar
+     * Factory de los consumidores SAF (reversos y advices de STIP, ADR 0007): reintento infinito con backoff exponencial sin confirmar
      * el offset; los errores que no se arreglan reintentando (formato, JSON invalido) van a la DLT.
      */
     @Bean
@@ -65,7 +76,7 @@ public class RouterConfiguration {
         backOff.setMaxElapsedTime(Long.MAX_VALUE);
         DefaultErrorHandler errors = new DefaultErrorHandler(
                 new DeadLetterPublishingRecoverer(template,
-                        (record, e) -> new org.apache.kafka.common.TopicPartition(Topics.AUTH_REVERSALS_DLT, -1)),
+                        (record, e) -> new org.apache.kafka.common.TopicPartition(record.topic() + ".DLT", -1)),
                 backOff);
         errors.addNotRetryableExceptions(IssuerGateway.IssuerRejectedRequestException.class,
                 com.fasterxml.jackson.core.JsonProcessingException.class, IllegalArgumentException.class);

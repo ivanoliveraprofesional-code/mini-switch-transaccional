@@ -8,7 +8,8 @@ import java.time.Duration;
 /**
  * Timeouts escalonados (ADR 0007): terminal (30 s) > gateway (12 s) > router (10 s) > issuer (8 s).
  * Asi el gateway es siempre la capa que se entera primero de un timeout que debe originar el reverso.
- * {@code safCapacity}: reversos que el gateway retiene en memoria mientras Kafka no los acepta (spec M2).
+ * {@code safCapacity}: reversos que el gateway retiene mientras Kafka no los acepta (spec M2).
+ * {@code safDir}: carpeta del journal durable del SAF (volumen persistente). Vacia = solo memoria (dev/tests).
  */
 @ConfigurationProperties("gateway")
 public record GatewayProperties(
@@ -20,5 +21,6 @@ public record GatewayProperties(
         @DefaultValue("12s") Duration routerTimeout,
         @DefaultValue("zpk/switch-issuer") String zonePinKey,
         @DefaultValue("http://localhost:8091") String tokenVaultUrl,
-        @DefaultValue("10000") int safCapacity) {
+        @DefaultValue("10000") int safCapacity,
+        @DefaultValue("") String safDir) {
 }

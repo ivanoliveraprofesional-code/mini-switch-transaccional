@@ -40,7 +40,8 @@ public class AuthRequestListener {
         try (var u = telemetry.start("router.route", req.rrn())) {
             u.low("mti", req.mti()).high("rrn", req.rrn()).high("terminal_id", req.terminalId());
             AuthorizationResponse resp = router.route(req);
-            u.outcome(resp.responseCode().code());
+            u.outcome(resp.responseCode().code())
+                    .low("stip", RouterService.lastStandInDecision().map(d -> d.name().toLowerCase()).orElse("none"));
             return json.writeValueAsString(resp);
         }
     }

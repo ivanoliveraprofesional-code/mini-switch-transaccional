@@ -318,6 +318,25 @@ public class MessageProcessorTest {
     }
 
     @Test
+    void g6_reversoParcialDeLaTerminalLlevaElImporteDispensado() throws Exception {
+        ISOMsg parcial = reversalOf("000029", "0420");
+        parcial.set(Fields.REPLACEMENT_AMOUNTS, dev.miniswitch.iso8583.FinancialRequest.replacementAmounts(4_000));
+        byte[] out = withSaf().process(macs.signAndPack(parcial, tak)).orElseThrow();
+        assertThat(IsoCodec.unpack(out).getString(Fields.RESPONSE_CODE)).isEqualTo("00");
+        assertThat(saf).singleElement().satisfies(s -> assertThat(s.reversal().replacementAmountMinor()).isEqualTo(4_000L));
+
+        ISOMsg invalido = reversalOf("000030", "0420");
+        invalido.set(Fields.REPLACEMENT_AMOUNTS, dev.miniswitch.iso8583.FinancialRequest.replacementAmounts(10_000));
+        assertThat(IsoCodec.unpack(withSaf().process(macs.signAndPack(invalido, tak)).orElseThrow())
+                .getString(Fields.RESPONSE_CODE)).as("dispensado >= autorizado").isEqualTo("30");
+
+        ISOMsg en0200 = request("000031");
+        en0200.set(Fields.REPLACEMENT_AMOUNTS, dev.miniswitch.iso8583.FinancialRequest.replacementAmounts(1));
+        assertThat(IsoCodec.unpack(withSaf().process(macs.signAndPack(en0200, tak)).orElseThrow())
+                .getString(Fields.RESPONSE_CODE)).as("campo 95 solo en reversos").isEqualTo("30");
+    }
+
+    @Test
     void reversoDeTerminalConSafLlenoResponde96ParaQueLaTerminalReintente() throws Exception {
         safFull = true;
         byte[] out = withSaf().process(macs.signAndPack(reversalOf("000025", "0420"), tak)).orElseThrow();

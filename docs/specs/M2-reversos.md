@@ -17,7 +17,12 @@ reverso, el cliente no recibe efectivo pero pierde disponible hasta que el hold 
 - **Reverso antes que la original**: el 0420 llega al emisor antes que un 0200 tardío.
 - Liberación del hold: journal `HOLD_RELEASE`, hold `RELEASED`, evento `HoldReleased`.
 
-Fuera de alcance: reversos parciales (campo 95, dispensado parcial), STIP y advices 0120, captura y clearing (M5).
+- **Reverso parcial (campo 95)**: la terminal dispenso menos de lo autorizado; se libera solo la diferencia.
+- **STIP + advices 0120** (ADR 0025): con el emisor caido, el router aprueba operaciones **sin PIN** con limites
+  reducidos y le avisa al emisor despues.
+- **SAF durable en el gateway**: journal local con fsync; un reverso acusado sobrevive a un reinicio con Kafka caido.
+
+Fuera de alcance: captura y clearing (M5).
 
 ## Perfil ISO 8583 del reverso
 **[DECISIÓN DEL AGENTE]** El 0420 es una **copia del 0200 original** (mismos campos 3, 4, 11, 12, 13, 37, 41, 42 y 49)
@@ -47,6 +52,7 @@ Consecuencias de usar el mismo STAN que la original:
 | 2 | La original **no** fue procesada | 00 | **lápida**: se registra la original con `12` y la huella del reverso; se registra el reverso |
 | 3 | Original aprobada, misma huella, hold activo | 00 | journal `HOLD_RELEASE` (SYS-HOLDS −x, cliente +x), hold `RELEASED`, evento `HoldReleased` |
 | 4 | Cualquier otro caso (original rechazada, huella distinta, hold ya liberado) | 00 | solo se registra el reverso (queda para conciliación) |
+| 3b | Como 3, con campo 95 = d (0 < d < importe) | 00 | journal `HOLD_RELEASE` por (importe − d); el hold queda activo por d |
 
 - Un reverso es un *advice*: se acusa siempre (00) para cortar el SAF, aunque no tenga efecto.
 - **Original tardía (después de la lápida):** el 0200 encuentra su clave ya procesada → devuelve `12` sin efecto (es la
@@ -74,8 +80,9 @@ gateway ── 0420 (token como clave) ──▶ Kafka auth.reversals ──▶ 
 ```
 - **El almacenamiento es Kafka** (`acks=all`, idempotente). El router no confirma el offset hasta el acuse del emisor:
   un reverso pendiente bloquea su partición, así que los reversos de una misma tarjeta (misma clave) no se adelantan.
-- Si Kafka no acepta el mensaje, el gateway lo mantiene en un buffer en memoria (máx. 10 000) y reintenta.
-  **Limitación:** ese buffer no sobrevive a un reinicio del gateway (ver Pendientes).
+- Si Kafka no acepta el mensaje, el gateway lo mantiene en un buffer (máx. 10 000) y reintenta. Con `gateway.saf-dir`
+  el reverso se escribe a un journal local con fsync **antes** de acusarlo, y se recupera al reiniciar.
+  Sin journal (dev/tests) el buffer no sobrevive a un reinicio.
 - Reintentar es seguro porque el emisor es idempotente por la clave del reverso (regla 1).
 
 ## Concurrencia
@@ -86,8 +93,9 @@ ciclo.
 ## Teoremas (Lean)
 - **3** `reversal_before_original`: si la original no fue procesada, después del reverso la original se rechaza con
   `12`, sin cambiar el estado, y el ledger y los holds quedan iguales que antes del reverso.
-- **3b** `reversal_restores_balances`: reverso de una original aprobada ⇒ todos los saldos vuelven a los de antes de
-  la original.
+- **3b** `reversal_restores_balances`: reverso total o parcial de una original aprobada ⇒ cada cliente queda como antes de
+  la original, menos lo efectivamente dispensado.
+- **STIP** `advice_then_late_original_no_double_debit` y `advise_idempotent`; **PIN** `pin_blocked_no_money`.
 - Se extienden 1 (suma cero), 2 (idempotencia del reverso), 5b (no negatividad) y 7 (MAC inválido) a la nueva operación.
 
 ## Criterios de aceptación → tests
@@ -105,7 +113,17 @@ ciclo.
 | G3–G5 | Gateway: 0420 automático en timeout y en 91, no en 92; 0420 de terminal → 0430 | `MessageProcessorTest` |
 | E2E | Reverso de terminal libera el hold; emisor caído → 91 + 0420 automático que crea la lápida al volver | `SwitchEndToEndIT` |
 
+## Advice 0120 de STIP (ADR 0025; igual a `Switch.advise` en Lean)
+| # | Condicion | Respuesta | Efecto |
+|---|---|---|---|
+| 1 | Clave del advice ya procesada | respuesta guardada o 94 | ninguno |
+| 2 | Tarjeta inexistente o importe <= 0 | 00 | solo se registra |
+| 3 | Original aprobada o reversada (lapida) | 00 | ninguno (ya decidida) |
+| 4 | Original no procesada | 00 | **hold forzado** + original registrada como aprobada por STIP (mismo codigo de autorizacion) |
+| 5 | Original rechazada por el emisor | 00 | **hold forzado** (la red ya entrego el dinero) vinculado a la original |
+
+Un reverso de una operacion de STIP libera el hold forzado como cualquier otro.
+
 ## Pendientes
-- SAF durable en el gateway (hoy el buffer es en memoria cuando Kafka no acepta).
-- Reversos parciales (campo 95) y STIP + 0120.
+- Contador diario de STIP compartido entre instancias del router (hoy en memoria de cada instancia).
 - Alerta de reversos con efecto nulo por huella distinta (posible fraude o terminal defectuosa).

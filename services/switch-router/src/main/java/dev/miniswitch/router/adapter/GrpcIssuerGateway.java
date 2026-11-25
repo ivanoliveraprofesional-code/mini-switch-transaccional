@@ -38,6 +38,15 @@ public class GrpcIssuerGateway implements IssuerGateway, AutoCloseable {
         return call(issuerId, deadline, stub -> stub.reverse(AuthorizationMessages.toProto(reversal)));
     }
 
+    @Override
+    public AuthorizationResponse advise(String issuerId, AuthorizationRequest original, String standInAuthorizationId,
+                                        Duration deadline) throws IssuerUnavailableException, IssuerRejectedRequestException {
+        return call(issuerId, deadline, stub -> stub.advise(dev.miniswitch.api.issuer.v1.AdviceRequest.newBuilder()
+                .setOriginal(AuthorizationMessages.toProto(original))
+                .setAuthorizationId(standInAuthorizationId)
+                .build()));
+    }
+
     private AuthorizationResponse call(String issuerId, Duration deadline,
             java.util.function.Function<IssuerAuthorizationGrpc.IssuerAuthorizationBlockingStub,
                     dev.miniswitch.api.issuer.v1.AuthorizeResponse> rpc)

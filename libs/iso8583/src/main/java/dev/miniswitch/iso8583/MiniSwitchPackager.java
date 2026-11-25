@@ -39,6 +39,7 @@ public final class MiniSwitchPackager extends ISOBasePackager {
         f[Fields.MAC] = new IFA_BINARY(8, "MAC");
         f[Fields.NETWORK_MGMT_CODE] = new IFA_NUMERIC(3, "NETWORK MANAGEMENT INFORMATION CODE");
         f[Fields.ORIGINAL_DATA_ELEMENTS] = new IFA_NUMERIC(42, "ORIGINAL DATA ELEMENTS");
+        f[Fields.REPLACEMENT_AMOUNTS] = new IFA_NUMERIC(42, "REPLACEMENT AMOUNTS");
         f[Fields.MAC_SECONDARY] = new IFA_BINARY(8, "MAC (SECONDARY)");
         setFieldPackager(f);
     }

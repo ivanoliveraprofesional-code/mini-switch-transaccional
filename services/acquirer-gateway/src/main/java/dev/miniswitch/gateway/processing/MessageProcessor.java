@@ -219,9 +219,10 @@ public final class MessageProcessor {
      */
     private Reply processTerminalReversal(ISOMsg msg, FinancialRequest fr, PanToken token, KeyAlias tak)
             throws IsoFormatException {
+        // Campo 95 (reverso parcial): lo dispensado; el emisor libera solo la diferencia.
         AuthorizationRequest rev = new AuthorizationRequest(fr.mti().value(), fr.processingCode(), token,
                 fr.amount(), fr.transmissionDateTime(), fr.stan(), fr.localTime(), fr.localDate(), fr.rrn(),
-                fr.terminalId(), fr.cardAcceptorId(), null);
+                fr.terminalId(), fr.cardAcceptorId(), null, fr.replacementAmount().orElse(null));
         ResponseCode rc = reversals.submit(rev, ReversalSink.Origin.TERMINAL)
                 ? ResponseCode.APPROVED : ResponseCode.SYSTEM_MALFUNCTION;
         log.info("reverso de la terminal {} rrn={} -> {}", fr.terminalId(), fr.rrn(), rc.code());

@@ -21,6 +21,8 @@ public final class Fields {
     public static final int MAC = 64;
     public static final int NETWORK_MGMT_CODE = 70;
     public static final int ORIGINAL_DATA_ELEMENTS = 90;
+    /** Importes de reemplazo (reverso parcial): los primeros 12 digitos son el importe efectivamente dispensado. */
+    public static final int REPLACEMENT_AMOUNTS = 95;
     public static final int MAC_SECONDARY = 128;
 
     private Fields() {

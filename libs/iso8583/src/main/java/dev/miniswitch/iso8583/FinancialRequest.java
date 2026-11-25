@@ -25,7 +25,8 @@ public record FinancialRequest(
         String rrn,
         String terminalId,
         String cardAcceptorId,
-        Optional<EncryptedPinBlock> pinBlock) {
+        Optional<EncryptedPinBlock> pinBlock,
+        Optional<Long> replacementAmount) {
 
     public static FinancialRequest parse(ISOMsg msg) throws IsoFormatException {
         try {
@@ -46,6 +47,17 @@ public record FinancialRequest(
             if (terminalId.isEmpty()) {
                 throw new IsoFormatException("terminal vacia");
             }
+            Optional<Long> replacement = Optional.empty();
+            if (msg.hasField(Fields.REPLACEMENT_AMOUNTS)) {
+                if (!reversal) {
+                    throw new IsoFormatException("campo 95 solo en reversos");
+                }
+                long dispensed = Long.parseLong(msg.getString(Fields.REPLACEMENT_AMOUNTS).substring(0, 12));
+                if (dispensed >= amount) {
+                    throw new IsoFormatException("el importe dispensado debe ser menor al autorizado");
+                }
+                replacement = Optional.of(dispensed);
+            }
             Optional<EncryptedPinBlock> pin = msg.hasField(Fields.PIN_BLOCK)
                     ? Optional.of(EncryptedPinBlock.of(msg.getBytes(Fields.PIN_BLOCK)))
                     : Optional.empty();
@@ -57,7 +69,7 @@ public record FinancialRequest(
                     required(msg, Fields.RRN),
                     terminalId,
                     msg.hasField(Fields.CARD_ACCEPTOR_ID) ? msg.getString(Fields.CARD_ACCEPTOR_ID).trim() : null,
-                    pin);
+                    pin, replacement);
         } catch (ISOException | IllegalArgumentException e) {
             // Los mensajes de Pan/Money/Mti nunca incluyen el valor recibido.
             throw new IsoFormatException("mensaje financiero invalido: " + e.getMessage());
@@ -83,6 +95,11 @@ public record FinancialRequest(
     /** Campo 90 para el reverso de un 0200 con ese STAN y fecha/hora de transmision. */
     public static String originalDataElements(String stan, String transmissionDateTime) {
         return "0200" + stan + transmissionDateTime + "0".repeat(22);
+    }
+
+    /** Campo 95 de un reverso parcial: primeros 12 digitos = importe dispensado, el resto en cero. */
+    public static String replacementAmounts(long dispensedMinor) {
+        return String.format("%012d", dispensedMinor) + "0".repeat(30);
     }
 
     public boolean isReversal() {

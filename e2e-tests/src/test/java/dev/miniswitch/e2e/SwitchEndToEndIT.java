@@ -79,6 +79,8 @@ class SwitchEndToEndIT {
     static final Pan PAN = Pan.of("4111111111111111");
     static final Pan PAN_SIN_FONDOS = Pan.of("5500000000000004");
     static final Pan PAN_SIN_RUTA = Pan.of("6011000000000004");
+    /** Tarjeta solo para el bloqueo por intentos de PIN (no afecta a los demas escenarios). */
+    static final Pan PAN_BLOQUEO = Pan.of("411111222222222" + dev.miniswitch.common.pan.Luhn.checkDigit("411111222222222"));
     static final char[] PIN = "1234".toCharArray();
     static final String ARS = "032";
     static final String APP_PASSWORD = "issuer-app-e2e-only";
@@ -113,7 +115,9 @@ class SwitchEndToEndIT {
                     new NewTopic(Topics.AUTH_RESPONSES, 3, (short) 1),
                     new NewTopic(Topics.LEDGER_EVENTS, 3, (short) 1),
                     new NewTopic(Topics.AUTH_REVERSALS, 3, (short) 1),
-                    new NewTopic(Topics.AUTH_REVERSALS_DLT, 1, (short) 1))).all().get();
+                    new NewTopic(Topics.AUTH_REVERSALS_DLT, 1, (short) 1),
+                    new NewTopic(Topics.AUTH_ADVICES, 3, (short) 1),
+                    new NewTopic(Topics.AUTH_ADVICES_DLT, 1, (short) 1))).all().get();
         }
 
         // Base del emisor como en produccion: el owner migra, la app se conecta con un rol sin UPDATE/DELETE.
@@ -149,6 +153,7 @@ class SwitchEndToEndIT {
         issuerProps.put("issuer.outbox.relay-enabled", "true");
         issuerProps.put("issuer.outbox.poll-millis", "200");
         issuerProps.put("issuer.outbox.batch-size", "100");
+        issuerProps.put("issuer.pin.vault-url", "http://127.0.0.1:" + vaultPort);
         issuer = start(IssuerAuthorizerApplication.class, issuerProps);
 
         Map<String, String> routerProps = new HashMap<>();
@@ -183,8 +188,9 @@ class SwitchEndToEndIT {
 
         // Alta de tarjetas: el emisor conoce el token (nunca el PAN), como en la emision real.
         RestClient vaultApi = RestClient.create("http://127.0.0.1:" + vaultPort);
-        customer("ACC-E2E-1", tokenize(vaultApi, PAN), 50_000, 200_000);
-        customer("ACC-E2E-2", tokenize(vaultApi, PAN_SIN_FONDOS), 1_000, 500_000);
+        customer("ACC-E2E-1", PAN, tokenize(vaultApi, PAN), 50_000, 200_000);
+        customer("ACC-E2E-2", PAN_SIN_FONDOS, tokenize(vaultApi, PAN_SIN_FONDOS), 1_000, 500_000);
+        customer("ACC-E2E-3", PAN_BLOQUEO, tokenize(vaultApi, PAN_BLOQUEO), 10_000, 500_000);
 
         Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
         logs.start();
@@ -230,10 +236,20 @@ class SwitchEndToEndIT {
         return r.get("token");
     }
 
-    private void customer(String account, String token, long balance, long dailyLimit) {
+    /**
+     * Alta de tarjeta como en la emision: el emisor guarda el token y el PVV (calculado en el HSM a partir del PIN
+     * cifrado; el PIN y el PAN nunca llegan al emisor). PIN de todas las tarjetas de prueba: 1234.
+     */
+    private void customer(String account, Pan pan, String token, long balance, long dailyLimit) {
         db.sql("INSERT INTO account (account_id, kind, currency, daily_limit_minor) VALUES (:a, 'CUSTOMER', '032', :l)")
                 .param("a", account).param("l", dailyLimit).update();
         db.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, :a)").param("t", token).param("a", account).update();
+        dev.miniswitch.hsm.HsmMock hsm = dev.miniswitch.hsm.HsmMock.withAllDevKeys();
+        var tpk = dev.miniswitch.crypto.KeyAlias.terminalPinKey("EMISION1");
+        var zpk = dev.miniswitch.crypto.KeyAlias.zonePinKey("switch-issuer");
+        String pvv = hsm.generatePvv(hsm.translate(hsm.encryptPinAtTerminal(PIN, pan, tpk), pan, tpk, zpk), pan, zpk,
+                new dev.miniswitch.crypto.KeyAlias("pvk/issuer-a"), 1);
+        db.sql("INSERT INTO card_pin (pan_token, pvv, pvki) VALUES (:t, :p, 1)").param("t", token).param("p", pvv).update();
         issuer.getBean(FundingService.class).fund(account, balance, "alta-" + account);
     }
 
@@ -411,7 +427,7 @@ class SwitchEndToEndIT {
     }
 
     @Test
-    @Order(11)
+    @Order(20)
     void elPanNuncaApareceEnLosLogsDeNingunServicio() {
         assertThat(List.copyOf(logs.list)).allSatisfy(e -> {
             assertThat(e.getFormattedMessage()).doesNotContain(PAN.reveal()).doesNotContain(PAN_SIN_FONDOS.reveal());
@@ -519,5 +535,77 @@ class SwitchEndToEndIT {
                 assertThat(t.withdraw(PAN, PIN, 1_000, ARS).responseCode()).isEqualTo("00");
             }
         });
+    }
+
+    // ---------------------------------------------------------------- PIN (propuesta A), STIP y reverso parcial
+
+    @Test
+    @Order(13)
+    void elPinSeVerificaEnElCdeYTresFallosBloqueanLaTarjeta() throws Exception {
+        char[] incorrecto = "9999".toCharArray();
+        try (Terminal t = terminal("ATME2E14", stans.getAndAdd(10))) {
+            assertThat(t.withdraw(PAN_BLOQUEO, incorrecto, 1_000, ARS).responseCode()).isEqualTo("55");
+            assertThat(t.withdraw(PAN_BLOQUEO, PIN, 1_000, ARS).responseCode()).as("el correcto resetea").isEqualTo("00");
+            assertThat(t.withdraw(PAN_BLOQUEO, incorrecto, 1_000, ARS).responseCode()).isEqualTo("55");
+            assertThat(t.withdraw(PAN_BLOQUEO, incorrecto, 1_000, ARS).responseCode()).isEqualTo("55");
+            assertThat(t.withdraw(PAN_BLOQUEO, incorrecto, 1_000, ARS).responseCode()).isEqualTo("75");
+            assertThat(t.withdraw(PAN_BLOQUEO, PIN, 1_000, ARS).responseCode())
+                    .as("bloqueada: ni el PIN correcto").isEqualTo("75");
+        }
+        assertThat(available("ACC-E2E-3")).isEqualTo(9_000);
+        // cada verificacion paso por el CDE: el vault la audito y la conto
+        String port = vault.getEnvironment().getProperty("local.management.port",
+                vault.getEnvironment().getProperty("local.server.port"));
+        String metrics = RestClient.create("http://127.0.0.1:" + port).get().uri("/actuator/prometheus")
+                .retrieve().body(String.class);
+        assertThat(metrics).contains("switch_vault_pin_verify_total{").contains("outcome=\"mismatch\"")
+                .contains("outcome=\"match\"");
+    }
+
+    @Test
+    @Order(14)
+    void elReversoParcialLiberaSoloLoQueNoSeDispenso() throws Exception {
+        long antes = available("ACC-E2E-1");
+        try (Terminal t = terminal("ATME2E15", stans.getAndAdd(10))) {
+            assertThat(t.withdraw(PAN, PIN, 10_000, ARS).responseCode()).isEqualTo("00");
+            Terminal.Result ack = t.partialReversal(4_000);
+            assertThat(ack.responseCode()).isEqualTo("00");
+            assertThat(ack.macValid()).isTrue();
+        }
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+            assertThat(available("ACC-E2E-1")).isEqualTo(antes - 4_000);
+            assertThat(db.sql("SELECT amount_minor FROM hold WHERE terminal_id = 'ATME2E15'")
+                    .query(Long.class).single()).isEqualTo(4_000);
+        });
+        assertThat(issuer.getBean(JdbcLedgerReader.class).totalSum()).isZero();
+    }
+
+    @Test
+    @Order(15)
+    void conElEmisorCaidoStipApruebaCompraSinPinYElAdviceLlegaAlVolver() throws Exception {
+        GrpcServerLifecycle grpc = issuer.getBean(GrpcServerLifecycle.class);
+        grpc.stop();
+        Terminal.Result compra;
+        try (Terminal t = terminal("POSE2E16", stans.getAndAdd(10))) {
+            compra = t.purchaseWithoutPin(PAN, 5_000, ARS);
+            assertThat(compra.responseCode()).as("STIP").isEqualTo("00");
+            assertThat(compra.authId()).startsWith("S");
+            assertThat(compra.macValid()).isTrue();
+            assertThat(t.withdraw(PAN, PIN, 1_000, ARS).responseCode())
+                    .as("con PIN no hay STIP: sin emisor no se puede verificar").isEqualTo("91");
+        } finally {
+            grpc.start();
+        }
+        // el advice 0120 estaba en Kafka: al volver el emisor se registra el hold forzado
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertThat(db.sql("SELECT count(*) FROM hold WHERE terminal_id = 'POSE2E16' AND stand_in")
+                        .query(Long.class).single()).isEqualTo(1));
+        assertThat(db.sql("""
+                        SELECT authorization_id FROM processed_message
+                         WHERE terminal_id = 'POSE2E16' AND mti_base = '0200' AND stan = :s""").param("s", compra.stan())
+                        .query(String.class).single())
+                .as("la original queda aprobada por STIP con el mismo codigo").isEqualTo(compra.authId());
+        assertThat(issuer.getBean(JdbcLedgerReader.class).totalSum()).isZero();
+        assertThat(issuer.getBean(JdbcLedgerReader.class).verifyChain().valid()).isTrue();
     }
 }

@@ -39,6 +39,7 @@ public final class Terminal implements AutoCloseable {
 
     static final String WITHDRAWAL = "011000";
     static final String BALANCE_INQUIRY = "311000";
+    static final String PURCHASE = "000000";
 
     private final String terminalId;
     private final HsmMock epp = HsmMock.withAllDevKeys();
@@ -112,7 +113,21 @@ public final class Terminal implements AutoCloseable {
         return sendReversal("0421", reason);
     }
 
+    /** Reverso parcial: dispenso solo {@code dispensedMinor} del ultimo retiro (campo 95, motivo 22). */
+    public Result partialReversal(long dispensedMinor) throws IOException {
+        return sendReversal("0420", "22", dispensedMinor);
+    }
+
+    /** Compra sin PIN (POS, p. ej. contactless de bajo monto): lo unico que STIP puede aprobar sin el emisor. */
+    public Result purchaseWithoutPin(Pan pan, long amountMinor, String currency) throws IOException {
+        return financial(PURCHASE, pan, null, amountMinor, currency, false);
+    }
+
     private Result sendReversal(String mti, String reason) throws IOException {
+        return sendReversal(mti, reason, -1);
+    }
+
+    private Result sendReversal(String mti, String reason, long dispensedMinor) throws IOException {
         if (lastRequest == null) {
             throw new IllegalStateException("no hay 0200 previo para reversar");
         }
@@ -126,6 +141,9 @@ public final class Terminal implements AutoCloseable {
             r.set(Fields.RESPONSE_CODE, reason);
             r.set(Fields.ORIGINAL_DATA_ELEMENTS, FinancialRequest.originalDataElements(stanOriginal,
                     lastRequest.getString(Fields.TRANSMISSION_DATE_TIME)));
+            if (dispensedMinor >= 0) {
+                r.set(Fields.REPLACEMENT_AMOUNTS, FinancialRequest.replacementAmounts(dispensedMinor));
+            }
             return exchange(macs.signAndPack(r, KeyAlias.terminalMacKey(terminalId)), stanOriginal,
                     r.getString(Fields.RRN));
         } catch (IsoFormatException | ISOException e) {
@@ -153,7 +171,9 @@ public final class Terminal implements AutoCloseable {
             m.set(Fields.TERMINAL_ID, terminalId);
             m.set(Fields.CARD_ACCEPTOR_ID, String.format("%-15s", "SIM-" + terminalId));
             m.set(Fields.CURRENCY, currency);
-            m.set(Fields.PIN_BLOCK, epp.encryptPinAtTerminal(pin, pan, KeyAlias.terminalPinKey(terminalId)).bytes());
+            if (pin != null) {
+                m.set(Fields.PIN_BLOCK, epp.encryptPinAtTerminal(pin, pan, KeyAlias.terminalPinKey(terminalId)).bytes());
+            }
             byte[] frame = macs.signAndPack(m, KeyAlias.terminalMacKey(terminalId));
             if (tamperMac) {
                 frame[frame.length - 1] ^= 0x01;

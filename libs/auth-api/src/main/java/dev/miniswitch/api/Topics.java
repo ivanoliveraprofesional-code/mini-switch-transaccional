@@ -21,6 +21,14 @@ public final class Topics {
     /** Reversos con error permanente (no reintentables): revision manual / conciliacion. */
     public static final String AUTH_REVERSALS_DLT = "auth.reversals.DLT";
 
+    /**
+     * Advices 0120 de STIP: router -> router (forward al emisor con reintento, igual que los reversos). Clave: token.
+     * El router guarda el advice aca ANTES de responder 00: nunca aprueba en STIP sin dejar registro durable.
+     */
+    public static final String AUTH_ADVICES = "auth.advices";
+
+    public static final String AUTH_ADVICES_DLT = "auth.advices.DLT";
+
     /** issuer outbox -> event store. Clave: account id (orden por cuenta). */
     public static final String LEDGER_EVENTS = "ledger.events";
 

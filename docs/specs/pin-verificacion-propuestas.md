@@ -1,6 +1,7 @@
 # Verificación de PIN — propuestas
 
-> **Estado: propuesta del agente para decisión humana (2026-11-25).** Cierra el punto [ABIERTO] de la spec M1.
+> **Estado: DECIDIDO por el humano (2026-11-25): propuesta A. Implementada** (ADR 0024). La C queda descartada como
+> fallback de STIP: STIP solo aprueba sin PIN (ADR 0025).
 
 ## El problema
 Hoy el gateway traduce el PIN block de la TPK de la terminal a la ZPK de la zona (ISO 9564 formato 0) y lo manda al

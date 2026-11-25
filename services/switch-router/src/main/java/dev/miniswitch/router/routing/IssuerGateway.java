@@ -15,6 +15,10 @@ public interface IssuerGateway {
     AuthorizationResponse reverse(String issuerId, AuthorizationRequest reversal, Duration deadline)
             throws IssuerUnavailableException, IssuerRejectedRequestException;
 
+    /** Advice 0120 de una aprobacion de STIP. Idempotente en el emisor. */
+    AuthorizationResponse advise(String issuerId, AuthorizationRequest original, String standInAuthorizationId,
+                                 Duration deadline) throws IssuerUnavailableException, IssuerRejectedRequestException;
+
     /** El emisor no respondio a tiempo o no esta disponible: candidato a STIP (M2). */
     final class IssuerUnavailableException extends Exception {
         public IssuerUnavailableException(String message) {

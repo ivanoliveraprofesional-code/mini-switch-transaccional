@@ -2,7 +2,9 @@
 
 Ruteo por BIN (sobre el token, que preserva el BIN) y llamada gRPC al emisor con deadline de 8 s.
 
-- Nunca origina reversos (ADR 0007). Ante emisor caído/lento responde 91 (el gateway reversa). STIP + 0120: pendiente.
+- Nunca origina reversos (ADR 0007). Ante emisor caído/lento → `StandInProcessor` (ADR 0025): solo sin PIN, nunca
+  consultas, límites por operación y por día; el advice se guarda en `auth.advices` ANTES de responder 00 (si falla → 91).
+  Si STIP no aplica → 91 y el gateway reversa. `AdviceListener` reenvía los advices con el mismo esquema que los reversos.
 - `ReversalListener` es el "forward" del SAF: consume `auth.reversals` y llama `Reverse`. Emisor caído ⇒ la excepción
   hace que `reversalListenerFactory` reintente con backoff 0,5 s → 30 s sin commit (bloquea la partición a propósito).
   Formato inválido ⇒ `auth.reversals.DLT`. Sin ruta ⇒ se descarta (la original tampoco llegó a un emisor).

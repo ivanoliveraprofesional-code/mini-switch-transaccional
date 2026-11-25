@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.crypto.KeyAlias;
 import dev.miniswitch.gateway.adapter.HttpTokenVaultClient;
+import dev.miniswitch.gateway.adapter.FileReversalJournal;
 import dev.miniswitch.gateway.adapter.KafkaReversalSink;
 import dev.miniswitch.gateway.adapter.KafkaRouterClient;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -85,8 +86,13 @@ public class GatewayConfiguration {
     @Bean(destroyMethod = "close")
     KafkaReversalSink reversalSink(KafkaTemplate<String, String> reversalTemplate, ObjectMapper json,
                                    MeterRegistry meters, GatewayProperties p) {
+        FileReversalJournal journal = p.safDir().isBlank() ? null : new FileReversalJournal(java.nio.file.Path.of(p.safDir()));
+        if (journal == null) {
+            org.slf4j.LoggerFactory.getLogger(GatewayConfiguration.class)
+                    .warn("SAF de reversos sin journal (gateway.saf-dir vacio): no sobrevive a un reinicio");
+        }
         return new KafkaReversalSink(reversalTemplate, json, meters, p.safCapacity(), Duration.ofSeconds(5),
-                Duration.ofSeconds(30));
+                Duration.ofSeconds(30), journal);
     }
 
     @Bean

@@ -14,6 +14,10 @@ Autoriza contra cuentas. Fuera del CDE: solo ve tokens.
   (`tombstoneOrFind`, espera a un 0200 en vuelo) → cuenta → cabeza. La huella del reverso se calcula con
   `asOriginal()`. Una lápida es una fila normal de `processed_message` con 12: la original tardía la rechaza la regla de
   idempotencia. Siempre se acusa 00 (advice) salvo colisión (94).
-- Tests: `AuthorizationEngineTest` + `ReversalTest` (aceptación, en memoria), `LedgerTest`, `LeanModelProperties` (Java vs Lean,
+- PIN (ADR 0024): regla después de 57; `PinVerification` (HTTP al vault) — nunca aprobar sin verificar (96).
+  `issuer_app` solo puede actualizar `card_pin.failed_tries`.
+- Advice 0120 (`advise`, ADR 0025): hold forzado (`stand_in`), sin límite ni fondos; `linkHold` lo ata a la original.
+  Reverso parcial: `reduceHold` (un trigger impide que un hold crezca).
+- Tests: `AuthorizationEngineTest` + `ReversalTest` + `PinStipPartialTest` (aceptación, en memoria), `LedgerTest`, `LeanModelProperties` (Java vs Lean,
   con cobertura obligatoria de los 5 efectos del reverso),
   `JdbcIssuerStoreIT` (Postgres real: concurrencia, permisos, triggers, manipulación, original vs reverso concurrentes).
