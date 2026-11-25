@@ -20,7 +20,7 @@ import java.util.function.Supplier;
 /**
  * Implementacion en memoria del puerto, mono-hilo, con rollback por snapshot. Solo para tests del
  * dominio y para los tests basados en modelo; la semantica concurrente se prueba contra Postgres.
- * Como en el modelo Lean, un hold liberado sale de la lista de holds activos.
+ * Como en el modelo Lean, un hold liberado del todo sale de la lista de holds activos.
  */
 public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
 
@@ -39,8 +39,18 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
         cards.put(token, new CardAccount(token, true, accountId, true, "032", dailyLimit, 0));
     }
 
+    /** Tarjeta con PIN (PVV de referencia; los intentos empiezan en 0). */
+    public void addCardWithPin(String token, String accountId, long dailyLimit, String pvv) {
+        cards.put(token, new CardAccount(token, true, accountId, true, "032", dailyLimit, 0,
+                Optional.of(new PinReference(pvv, 1, 0))));
+    }
+
     public void putCard(CardAccount ca) {
         cards.put(ca.panToken(), ca);
+    }
+
+    public int pinTries(String token) {
+        return cards.get(token).pin().map(PinReference::failedTries).orElse(0);
     }
 
     @Override
@@ -87,14 +97,23 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
     }
 
     @Override
-    public OriginalLookup tombstoneOrFind(IdempotencyKey originalKey, String fingerprint, String rrn,
-                                          AuthorizationResponse tombstone) {
+    public OriginalLookup insertOriginalOrFind(IdempotencyKey originalKey, String fingerprint, String rrn,
+                                               AuthorizationResponse response) {
         Processed p = processed.get(originalKey);
         if (p == null) {
-            processed.put(originalKey, new Processed(fingerprint, tombstone, null));
-            return new Tombstoned();
+            processed.put(originalKey, new Processed(fingerprint, response, null));
+            return new Inserted();
         }
         return new OriginalFound(p.fingerprint(), p.response().responseCode(), Optional.ofNullable(p.holdId()));
+    }
+
+    @Override
+    public void linkHold(IdempotencyKey key, UUID holdId) {
+        Processed p = processed.get(key);
+        if (p == null || p.holdId() != null) {
+            throw new IllegalStateException("no se pudo vincular el hold a " + key);
+        }
+        processed.put(key, new Processed(p.fingerprint(), p.response(), holdId));
     }
 
     @Override
@@ -107,6 +126,28 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
         Hold h = lockActiveHold(holdId).orElseThrow(() -> new IllegalStateException("hold no activo"));
         holds.remove(h);
         released.add(h);
+    }
+
+    @Override
+    public void reduceHold(UUID holdId, long newAmount) {
+        Hold h = lockActiveHold(holdId).orElseThrow(() -> new IllegalStateException("hold no activo"));
+        if (newAmount <= 0 || newAmount >= h.amount()) {
+            throw new IllegalStateException("no se pudo reducir el hold");
+        }
+        holds.set(holds.indexOf(h), new Hold(h.holdId(), h.accountId(), newAmount, h.businessDate(), h.rrn(),
+                h.terminalId(), h.stan(), h.journalId(), h.createdAt(), h.standIn()));
+    }
+
+    @Override
+    public void recordPinResult(String panToken, boolean success) {
+        CardAccount ca = cards.get(panToken);
+        if (ca == null || ca.pin().isEmpty()) {
+            return;
+        }
+        PinReference p = ca.pin().get();
+        cards.put(panToken, new CardAccount(ca.panToken(), ca.cardActive(), ca.accountId(), ca.accountActive(),
+                ca.currency(), ca.dailyLimit(), ca.overdraftLimit(),
+                Optional.of(new PinReference(p.pvv(), p.pvki(), success ? 0 : p.failedTries() + 1))));
     }
 
     @Override

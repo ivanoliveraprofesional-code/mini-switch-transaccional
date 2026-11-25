@@ -88,19 +88,20 @@ public class JdbcIssuerStore implements IssuerStore {
      * rollback la lapida entra. En ningun caso quedan original y lapida a la vez.
      */
     @Override
-    public OriginalLookup tombstoneOrFind(IdempotencyKey originalKey, String fingerprint, String rrn,
+    public OriginalLookup insertOriginalOrFind(IdempotencyKey originalKey, String fingerprint, String rrn,
                                           AuthorizationResponse tombstone) {
         int inserted = jdbc.sql("""
                         INSERT INTO processed_message (terminal_id, stan, local_date, mti_base, rrn, fingerprint,
-                                                       response_code, completed_at)
-                        VALUES (:t, :s, :d, :m, :rrn, :fp, :code, now())
+                                                       response_code, authorization_id, completed_at)
+                        VALUES (:t, :s, :d, :m, :rrn, :fp, :code, :auth, now())
                         ON CONFLICT DO NOTHING""")
                 .param("t", originalKey.terminalId()).param("s", originalKey.stan())
                 .param("d", originalKey.localDate()).param("m", originalKey.mtiBase())
                 .param("rrn", rrn).param("fp", fingerprint).param("code", tombstone.responseCode().code())
+                .param("auth", tombstone.authorizationId())
                 .update();
         if (inserted == 1) {
-            return new Tombstoned();
+            return new Inserted();
         }
         return jdbc.sql("""
                         SELECT fingerprint, response_code, hold_id FROM processed_message
@@ -124,7 +125,7 @@ public class JdbcIssuerStore implements IssuerStore {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:a, 0))").param("a", account.get())
                 .query((rs, n) -> 1).single();
         return jdbc.sql("""
-                        SELECT hold_id, account_id, amount_minor, business_date, rrn, terminal_id, stan, journal_id,
+                        SELECT hold_id, account_id, amount_minor, business_date, rrn, terminal_id, stan, journal_id, stand_in,
                                created_at
                           FROM hold WHERE hold_id = :id AND status = 'ACTIVE' FOR UPDATE""")
                 .param("id", holdId)
@@ -132,7 +133,7 @@ public class JdbcIssuerStore implements IssuerStore {
                         rs.getLong("amount_minor"), rs.getObject("business_date", LocalDate.class),
                         rs.getString("rrn"), rs.getString("terminal_id"), rs.getString("stan"),
                         rs.getObject("journal_id", UUID.class),
-                        rs.getObject("created_at", java.time.OffsetDateTime.class).toInstant()))
+                        rs.getObject("created_at", java.time.OffsetDateTime.class).toInstant(), rs.getBoolean("stand_in")))
                 .optional();
     }
 
@@ -163,15 +164,52 @@ public class JdbcIssuerStore implements IssuerStore {
         // Se relee despues del lock: lo que se decide es el estado vigente.
         return jdbc.sql("""
                         SELECT c.pan_token, c.status AS card_status, a.account_id, a.status AS account_status,
-                               a.currency, a.daily_limit_minor, a.overdraft_minor
+                               a.currency, a.daily_limit_minor, a.overdraft_minor,
+                               p.pvv, p.pvki, p.failed_tries
                           FROM card c JOIN account a ON a.account_id = c.account_id
+                          LEFT JOIN card_pin p ON p.pan_token = c.pan_token
                          WHERE c.pan_token = :token AND a.kind = 'CUSTOMER'""")
                 .param("token", panToken)
                 .query((rs, n) -> new CardAccount(
                         rs.getString("pan_token"), "ACTIVE".equals(rs.getString("card_status")),
                         rs.getString("account_id"), "ACTIVE".equals(rs.getString("account_status")),
-                        rs.getString("currency"), rs.getLong("daily_limit_minor"), rs.getLong("overdraft_minor")))
+                        rs.getString("currency"), rs.getLong("daily_limit_minor"), rs.getLong("overdraft_minor"),
+                        rs.getString("pvv") == null ? Optional.empty()
+                                : Optional.of(new dev.miniswitch.issuer.domain.PinReference(rs.getString("pvv"),
+                                        rs.getInt("pvki"), rs.getInt("failed_tries")))))
                 .optional();
+    }
+
+    @Override
+    public void recordPinResult(String panToken, boolean success) {
+        jdbc.sql("""
+                        UPDATE card_pin SET failed_tries = CASE WHEN :ok THEN 0 ELSE failed_tries + 1 END
+                         WHERE pan_token = :t""")
+                .param("ok", success).param("t", panToken).update();
+    }
+
+    @Override
+    public void reduceHold(UUID holdId, long newAmount) {
+        int updated = jdbc.sql("""
+                        UPDATE hold SET amount_minor = :v
+                         WHERE hold_id = :id AND status = 'ACTIVE' AND amount_minor > :v AND :v > 0""")
+                .param("v", newAmount).param("id", holdId).update();
+        if (updated != 1) {
+            throw new IllegalStateException("no se pudo reducir el hold " + holdId);
+        }
+    }
+
+    @Override
+    public void linkHold(IdempotencyKey key, UUID holdId) {
+        int updated = jdbc.sql("""
+                        UPDATE processed_message SET hold_id = :h
+                         WHERE terminal_id = :t AND stan = :s AND local_date = :d AND mti_base = :m
+                           AND hold_id IS NULL""")
+                .param("h", holdId).param("t", key.terminalId()).param("s", key.stan())
+                .param("d", key.localDate()).param("m", key.mtiBase()).update();
+        if (updated != 1) {
+            throw new IllegalStateException("no se pudo vincular el hold a " + key);
+        }
     }
 
     @Override
@@ -223,8 +261,9 @@ public class JdbcIssuerStore implements IssuerStore {
     public void createHold(Hold h) {
         jdbc.sql("""
                         INSERT INTO hold (hold_id, account_id, amount_minor, business_date, rrn, terminal_id, stan,
-                                          journal_id, created_at)
-                        VALUES (:id, :a, :amt, :bd, :rrn, :t, :s, :j, :at)""")
+                                          journal_id, created_at, stand_in)
+                        VALUES (:id, :a, :amt, :bd, :rrn, :t, :s, :j, :at, :si)""")
+                .param("si", h.standIn())
                 .param("id", h.holdId()).param("a", h.accountId()).param("amt", h.amount())
                 .param("bd", h.businessDate()).param("rrn", h.rrn()).param("t", h.terminalId())
                 .param("s", h.stan()).param("j", h.journalId()).param("at", java.time.OffsetDateTime.ofInstant(h.createdAt(), java.time.ZoneOffset.UTC))

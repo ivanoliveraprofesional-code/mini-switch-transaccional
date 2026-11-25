@@ -49,8 +49,25 @@ public class IssuerConfiguration {
     }
 
     @Bean
-    AuthorizationEngine authorizationEngine(IssuerStore store, TransactionRunner tx, Clock clock) {
-        return new AuthorizationEngine(store, tx, clock);
+    AuthorizationEngine authorizationEngine(IssuerStore store, TransactionRunner tx, Clock clock,
+                                            dev.miniswitch.issuer.domain.PinVerification pins) {
+        return new AuthorizationEngine(store, tx, clock, pins);
+    }
+
+    /**
+     * Verificacion de PIN en el CDE (propuesta A). Builder de Spring: instrumentado (span HTTP + traceparent hacia el
+     * token-vault). Timeout corto: si el vault no responde, el emisor rechaza con 96.
+     */
+    @Bean
+    dev.miniswitch.issuer.domain.PinVerification pinVerification(
+            org.springframework.web.client.RestClient.Builder http,
+            @org.springframework.beans.factory.annotation.Value("${issuer.pin.vault-url:http://localhost:8091}") String url,
+            @org.springframework.beans.factory.annotation.Value("${issuer.pin.timeout:2s}") java.time.Duration timeout) {
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout((int) timeout.toMillis());
+        factory.setReadTimeout((int) timeout.toMillis());
+        return new dev.miniswitch.issuer.adapter.pin.HttpPinVerificationClient(
+                http.baseUrl(url).requestFactory(factory).build());
     }
 
     @Bean

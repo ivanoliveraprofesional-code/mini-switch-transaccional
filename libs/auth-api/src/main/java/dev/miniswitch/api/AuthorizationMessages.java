@@ -15,7 +15,11 @@ public final class AuthorizationMessages {
     }
 
     public static AuthorizeRequest toProto(AuthorizationRequest r) {
-        return AuthorizeRequest.newBuilder()
+        AuthorizeRequest.Builder b = AuthorizeRequest.newBuilder();
+        if (r.replacementAmountMinor() != null) {
+            b.setReplacementAmountMinor(r.replacementAmountMinor());
+        }
+        return b
                 .setMti(r.mti())
                 .setProcessingCode(r.processingCode())
                 .setPanToken(r.panToken().value())
@@ -38,7 +42,8 @@ public final class AuthorizationMessages {
                 Money.of(p.getAmountMinor(), p.getCurrency()),
                 emptyToNull(p.getTransmissionDateTime()), p.getStan(), emptyToNull(p.getLocalTime()),
                 p.getLocalDate(), p.getRrn(), p.getTerminalId(),
-                emptyToNull(p.getCardAcceptorId()), emptyToNull(p.getPinBlockUnderZpk()));
+                emptyToNull(p.getCardAcceptorId()), emptyToNull(p.getPinBlockUnderZpk()),
+                p.hasReplacementAmountMinor() ? p.getReplacementAmountMinor() : null);
     }
 
     public static AuthorizeResponse toProto(AuthorizationResponse r) {

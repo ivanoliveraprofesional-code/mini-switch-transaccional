@@ -81,6 +81,43 @@ public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizati
     }
 
     /**
+     * Advice 0120 de STIP (spec M2). Span/timer {@code switch.issuer.advice} con tag {@code effect}
+     * (forced_hold / already_decided / no_effect / duplicate / collision).
+     */
+    @Override
+    public void advise(dev.miniswitch.api.issuer.v1.AdviceRequest request, StreamObserver<AuthorizeResponse> out) {
+        AuthorizeRequest original = request.getOriginal();
+        MDC.put("rrn", original.getRrn());
+        try (var u = telemetry.start("issuer.advice", original.getRrn())) {
+            u.high("rrn", original.getRrn()).high("terminal_id", original.getTerminalId());
+            try {
+                AuthorizationRequest req;
+                try {
+                    req = AuthorizationMessages.fromProto(original);
+                    if (req.isReversal() || req.isAdvice() || request.getAuthorizationId().isBlank()) {
+                        throw new IllegalArgumentException("advice invalido");
+                    }
+                } catch (IllegalArgumentException | NullPointerException e) {
+                    u.low("outcome", "invalid");
+                    out.onError(Status.INVALID_ARGUMENT.withDescription("advice invalido").asRuntimeException());
+                    return;
+                }
+                AuthorizationEngine.AdviceResult result = engine.advise(req, request.getAuthorizationId());
+                u.outcome(result.response().responseCode().code())
+                        .low("effect", result.effect().name().toLowerCase());
+                out.onNext(AuthorizationMessages.toProto(result.response()));
+                out.onCompleted();
+            } catch (RuntimeException e) {
+                log.error("error procesando el advice rrn={}", original.getRrn(), e);
+                u.error(e);
+                out.onError(Status.INTERNAL.withDescription("error interno").asRuntimeException());
+            }
+        } finally {
+            MDC.remove("rrn");
+        }
+    }
+
+    /**
      * Reverso 0420 (spec M2). Span/timer {@code switch.issuer.reversal} con tag {@code effect}
      * (released / tombstone / no_effect / duplicate / collision): el dashboard muestra cuantos reversos llegan antes
      * que su original y cuantos no encuentran que liberar.

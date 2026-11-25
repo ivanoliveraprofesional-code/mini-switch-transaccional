@@ -252,6 +252,63 @@ class JdbcIssuerStoreIT {
         assertThat(reader.verifyChain().valid()).isTrue();
     }
 
+    @Test
+    void c9_pinConElRolDeAplicacionCuentaIntentosBloqueaYNoPuedeTocarElPvv() {
+        String[] c = newCustomer(50_000, 1_000_000);
+        db.owner().sql("INSERT INTO card_pin (pan_token, pvv, pvki) VALUES (:t, '4321', 1)").param("t", c[1]).update();
+        dev.miniswitch.issuer.domain.PinVerification pins = (token, block, pvv, pvki) ->
+                "AA".equals(block) ? dev.miniswitch.issuer.domain.PinVerification.Result.MATCH
+                        : dev.miniswitch.issuer.domain.PinVerification.Result.MISMATCH;
+        AuthorizationEngine conPin = new AuthorizationEngine(db.appStore(), PostgresFixture.tx(db.appDs),
+                Clock.systemUTC(), pins);
+        java.util.function.IntFunction<AuthorizationRequest> bad = stan -> new AuthorizationRequest("0200", "011000",
+                new PanToken(c[1]), Money.of(1_000, "032"), "1125134900", String.format("%06d", stan), "104900",
+                "1125", String.format("%012d", stan), "T-C9", null, "BB");
+        assertThat(conPin.authorize(bad.apply(1)).responseCode()).isEqualTo(ResponseCode.INCORRECT_PIN);
+        assertThat(conPin.authorize(bad.apply(2)).responseCode()).isEqualTo(ResponseCode.INCORRECT_PIN);
+        assertThat(conPin.authorize(bad.apply(3)).responseCode()).isEqualTo(ResponseCode.PIN_TRIES_EXCEEDED);
+        assertThat(db.app().sql("SELECT failed_tries FROM card_pin WHERE pan_token = :t").param("t", c[1])
+                .query(Integer.class).single()).isEqualTo(3);
+        // minimo privilegio: la app solo puede tocar el contador, nunca el PVV
+        assertThatThrownBy(() -> db.app().sql("UPDATE card_pin SET pvv = '0000' WHERE pan_token = :t")
+                .param("t", c[1]).update()).rootCause().hasMessageContaining("permission denied");
+        assertThat(reader.totalSum()).isZero();
+    }
+
+    @Test
+    void c10_adviceDeStipEnPostgresCreaHoldForzadoYLaOriginalTardiaNoDebitaDosVeces() {
+        String[] c = newCustomer(10_000, 1_000_000);
+        AuthorizationRequest stip = withdrawal(c[1], "T-C10", 1, 25_000);
+        assertThat(engine.advise(stip, "S12345").effect()).isEqualTo(AuthorizationEngine.AdviceEffect.FORCED_HOLD);
+        AuthorizationResponse tardia = engine.authorize(stip);
+        assertThat(tardia.responseCode()).isEqualTo(ResponseCode.APPROVED);
+        assertThat(tardia.authorizationId()).isEqualTo("S12345");
+        assertThat(db.app().sql("SELECT count(*) FROM hold WHERE account_id = :a AND stand_in").param("a", c[0])
+                .query(Long.class).single()).isEqualTo(1);
+        assertThat(db.app().sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
+                .param("a", c[0]).query(Long.class).single()).isEqualTo(-15_000);
+        // el reverso de la operacion de STIP (no dispenso) libera el hold forzado
+        assertThat(engine.reverse(stip.asReversal()).effect()).isEqualTo(AuthorizationEngine.ReversalEffect.RELEASED);
+        assertThat(reader.totalSum()).isZero();
+        assertThat(reader.verifyChain().valid()).isTrue();
+    }
+
+    @Test
+    void c11_reversoParcialReduceElHoldYLaBaseImpideQueCrezca() {
+        String[] c = newCustomer(50_000, 1_000_000);
+        AuthorizationRequest original = withdrawal(c[1], "T-C11", 1, 20_000);
+        engine.authorize(original);
+        assertThat(engine.reverse(original.asReversal().withReplacementAmount(5_000)).effect())
+                .isEqualTo(AuthorizationEngine.ReversalEffect.PARTIAL);
+        assertThat(db.app().sql("SELECT amount_minor FROM hold WHERE account_id = :a").param("a", c[0])
+                .query(Long.class).single()).isEqualTo(5_000);
+        assertThat(db.app().sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
+                .param("a", c[0]).query(Long.class).single()).isEqualTo(45_000);
+        assertThatThrownBy(() -> db.app().sql("UPDATE hold SET amount_minor = 999999 WHERE account_id = :a")
+                .param("a", c[0]).update()).rootCause().hasMessageContaining("solo puede reducirse");
+        assertThat(reader.totalSum()).isZero();
+    }
+
     private static <T> List<T> runConcurrently(int n, Callable<T> task) throws Exception {
         try (ExecutorService pool = Executors.newFixedThreadPool(n)) {
             CountDownLatch start = new CountDownLatch(1);

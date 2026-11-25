@@ -25,6 +25,12 @@ public class TokenVaultApplication {
         return new LocalKeyEncryptionService(p.kekId(), Base64.getDecoder().decode(p.kekBase64()));
     }
 
+    /** HSM en proceso (M1/M2). En el emulador AWS: Payment Cryptography detras de la misma interfaz. */
+    @Bean
+    dev.miniswitch.crypto.PinVerifier pinVerifier() {
+        return dev.miniswitch.hsm.HsmMock.withAllDevKeys();
+    }
+
     @Bean
     TokenVault tokenVault(JdbcClient jdbc, TransactionTemplate tx, KeyEncryptionService kek, VaultProperties p) {
         if (p.indexKeyBase64() == null || p.indexKeyBase64().isBlank()) {

@@ -14,3 +14,6 @@ import Switch.HashChain
 #print axioms Switch.reverse_invalid_mac_no_effect
 #print axioms Switch.reversal_before_original
 #print axioms Switch.reversal_restores_balances
+#print axioms Switch.advise_idempotent
+#print axioms Switch.pin_blocked_no_money
+#print axioms Switch.advice_then_late_original_no_double_debit

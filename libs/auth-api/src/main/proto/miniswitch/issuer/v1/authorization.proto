@@ -16,6 +16,10 @@ service IssuerAuthorization {
   // Idempotente por la clave del reverso; si la original no llego, deja una lapida y la original
   // tardia se rechaza con 12. Siempre responde 00 (advice) salvo colision de clave (94).
   rpc Reverse(AuthorizeRequest) returns (AuthorizeResponse);
+
+  // Advice 0120 de STIP (spec M2): el emisor registra un hold forzado (la red ya entrego el dinero) salvo que la
+  // original ya este aprobada o reversada. Idempotente por la clave del advice. Siempre 00 salvo colision (94).
+  rpc Advise(AdviceRequest) returns (AuthorizeResponse);
 }
 
 message AuthorizeRequest {
@@ -33,6 +37,14 @@ message AuthorizeRequest {
   string card_acceptor_id = 12;
   // PIN block bajo la ZPK switch<->emisor, hex. Vacio si la transaccion no lleva PIN.
   string pin_block_under_zpk = 13;
+  // Reverso parcial (campo 95): importe efectivamente dispensado. Ausente = reverso total.
+  optional int64 replacement_amount_minor = 14;
+}
+
+// Advice 0120 de STIP: el router aprobo en nombre del emisor. `original` repite los datos del 0200.
+message AdviceRequest {
+  AuthorizeRequest original = 1;
+  string authorization_id = 2;
 }
 
 message AuthorizeResponse {

@@ -7,6 +7,7 @@ import dev.miniswitch.crypto.KeyAlias;
 import dev.miniswitch.crypto.KeyManager;
 import dev.miniswitch.crypto.MacService;
 import dev.miniswitch.crypto.PinTranslator;
+import dev.miniswitch.crypto.PinVerifier;
 import org.bouncycastle.crypto.engines.AESEngine;
 import org.bouncycastle.crypto.macs.CMac;
 import org.bouncycastle.crypto.params.KeyParameter;
@@ -27,7 +28,7 @@ import java.util.function.Predicate;
  * </ul>
  * El PIN en claro existe solo dentro de {@link #translate} y se borra al salir.
  */
-public final class HsmMock implements MacService, PinTranslator, KeyManager {
+public final class HsmMock implements MacService, PinTranslator, PinVerifier, KeyManager {
 
     public static final int MAC_LENGTH = 8;
 
@@ -96,6 +97,85 @@ public final class HsmMock implements MacService, PinTranslator, KeyManager {
                 Arrays.fill(pin, '0');
             }
         }
+    }
+
+    @Override
+    public boolean verifyPvv(EncryptedPinBlock pinBlock, Pan pan, KeyAlias pinKey, KeyAlias pvk, int pvki,
+                             String pvv) {
+        if (pvv == null || !pvv.matches("\\d{4}") || pvki < 0 || pvki > 9) {
+            return false;
+        }
+        char[] pin = null;
+        byte[] clear = null;
+        try {
+            requireKey(pinKey, "zpk", "tpk");
+            requireKey(pvk, "pvk");
+            clear = tdes(Cipher.DECRYPT_MODE, pinKey, pinBlock.bytes());
+            pin = PinBlockFormat0.decode(clear, pan);
+            String computed = pvv(pin, pan, pvk, pvki);
+            // comparacion en tiempo constante
+            return MessageDigest.isEqual(computed.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                    pvv.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (IllegalArgumentException | CryptoException e) {
+            return false; // PIN block invalido o clave incorrecta: mismo resultado que un PIN incorrecto
+        } finally {
+            if (clear != null) {
+                Arrays.fill(clear, (byte) 0);
+            }
+            if (pin != null) {
+                Arrays.fill(pin, '0');
+            }
+        }
+    }
+
+    @Override
+    public String generatePvv(EncryptedPinBlock pinBlock, Pan pan, KeyAlias pinKey, KeyAlias pvk, int pvki) {
+        requireKey(pinKey, "zpk", "tpk");
+        requireKey(pvk, "pvk");
+        if (pvki < 0 || pvki > 9) {
+            throw new CryptoException("PVKI fuera de rango");
+        }
+        byte[] clear = tdes(Cipher.DECRYPT_MODE, pinKey, pinBlock.bytes());
+        char[] pin = null;
+        try {
+            pin = PinBlockFormat0.decode(clear, pan);
+            return pvv(pin, pan, pvk, pvki);
+        } catch (IllegalArgumentException e) {
+            throw new CryptoException("PIN block invalido o clave incorrecta");
+        } finally {
+            Arrays.fill(clear, (byte) 0);
+            if (pin != null) {
+                Arrays.fill(pin, '0');
+            }
+        }
+    }
+
+    /**
+     * Visa PVV: TSP = 11 digitos del PAN a la izquierda del digito verificador + PVKI + 4 primeros digitos del PIN
+     * (16 digitos = 8 bytes); se cifra con la PVK (TDES 2 claves) y se decimaliza: primero los digitos 0-9 del
+     * resultado en hex, de izquierda a derecha; si faltan, las letras A-F convertidas a 0-5.
+     */
+    static String pvv(char[] pin, Pan pan, KeyAlias pvk, int pvki) {
+        String p = pan.reveal();
+        String body = p.substring(0, p.length() - 1);
+        String tsp = body.substring(body.length() - 11) + pvki + new String(pin, 0, 4);
+        byte[] block = java.util.HexFormat.of().parseHex(tsp);
+        byte[] enc = tdes(Cipher.ENCRYPT_MODE, pvk, block);
+        String hex = java.util.HexFormat.of().withUpperCase().formatHex(enc);
+        Arrays.fill(block, (byte) 0);
+        StringBuilder out = new StringBuilder(4);
+        for (int i = 0; i < hex.length() && out.length() < 4; i++) {
+            if (Character.isDigit(hex.charAt(i))) {
+                out.append(hex.charAt(i));
+            }
+        }
+        for (int i = 0; i < hex.length() && out.length() < 4; i++) {
+            char c = hex.charAt(i);
+            if (!Character.isDigit(c)) {
+                out.append((char) ('0' + (c - 'A')));
+            }
+        }
+        return out.toString();
     }
 
     /**

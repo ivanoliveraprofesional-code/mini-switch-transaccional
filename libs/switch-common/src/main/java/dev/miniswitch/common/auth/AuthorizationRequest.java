@@ -26,6 +26,7 @@ import java.util.Objects;
  * @param terminalId           campo 41
  * @param cardAcceptorId       campo 42 (puede ser null)
  * @param pinBlockUnderZpk     campo 52 traducido a la clave de zona, en hex (puede ser null)
+ * @param replacementAmountMinor campo 95 de un reverso parcial: importe efectivamente dispensado (null = total)
  */
 public record AuthorizationRequest(
         String mti,
@@ -39,7 +40,8 @@ public record AuthorizationRequest(
         String rrn,
         String terminalId,
         String cardAcceptorId,
-        String pinBlockUnderZpk) {
+        String pinBlockUnderZpk,
+        Long replacementAmountMinor) {
 
     public AuthorizationRequest {
         new Mti(mti);
@@ -48,6 +50,34 @@ public record AuthorizationRequest(
         Objects.requireNonNull(rrn, "rrn");
         Objects.requireNonNull(terminalId, "terminalId");
         TransactionType.fromProcessingCode(processingCode);
+        if (replacementAmountMinor != null && replacementAmountMinor < 0) {
+            throw new IllegalArgumentException("importe de reemplazo negativo");
+        }
+    }
+
+    /** Solicitud sin campo 95 (todo lo que no es un reverso parcial). */
+    public AuthorizationRequest(String mti, String processingCode, PanToken panToken, Money amount,
+                                String transmissionDateTime, String stan, String localTime, String localDate,
+                                String rrn, String terminalId, String cardAcceptorId, String pinBlockUnderZpk) {
+        this(mti, processingCode, panToken, amount, transmissionDateTime, stan, localTime, localDate, rrn, terminalId,
+                cardAcceptorId, pinBlockUnderZpk, null);
+    }
+
+    /** 0120: advice de una aprobacion de STIP (spec M2). */
+    public boolean isAdvice() {
+        return new Mti(mti).base().equals("0120");
+    }
+
+    /** Advice 0120 de esta solicitud (lo genera el router cuando aprueba en STIP). */
+    public AuthorizationRequest asAdvice() {
+        return new AuthorizationRequest("0120", processingCode, panToken, amount, transmissionDateTime, stan,
+                localTime, localDate, rrn, terminalId, cardAcceptorId, null);
+    }
+
+    /** Reverso parcial: este 0420 con el importe efectivamente dispensado (campo 95). */
+    public AuthorizationRequest withReplacementAmount(long dispensedMinor) {
+        return new AuthorizationRequest(mti, processingCode, panToken, amount, transmissionDateTime, stan, localTime,
+                localDate, rrn, terminalId, cardAcceptorId, pinBlockUnderZpk, dispensedMinor);
     }
 
     public IdempotencyKey idempotencyKey() {

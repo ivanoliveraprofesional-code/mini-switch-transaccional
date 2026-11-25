@@ -29,11 +29,11 @@ public interface IssuerStore {
     }
 
     /** Lo que encuentra un reverso al buscar su original. */
-    sealed interface OriginalLookup permits Tombstoned, OriginalFound {
+    sealed interface OriginalLookup permits Inserted, OriginalFound {
     }
 
     /** La original no se habia procesado: quedo registrada con 12 (lapida) y la huella del reverso. */
-    record Tombstoned() implements OriginalLookup {
+    record Inserted() implements OriginalLookup {
     }
 
     /** La original ya estaba procesada (si estaba en vuelo, se espero a que termine). */
@@ -55,10 +55,11 @@ public interface IssuerStore {
     }
 
     /**
-     * Para un reverso: si la original no existe, la registra como lapida con {@code tombstone} y la huella dada;
-     * si existe (o estaba en vuelo y termino), devuelve lo que se guardo.
+     * Para un reverso o un advice: si la original no existe, la registra ya completada con {@code tombstone} (12 para
+     * la lapida de un reverso, la aprobacion de STIP para un advice) y la huella dada; si existe (o estaba en vuelo y
+     * termino), devuelve lo que se guardo.
      */
-    OriginalLookup tombstoneOrFind(IdempotencyKey originalKey, String fingerprint, String rrn,
+    OriginalLookup insertOriginalOrFind(IdempotencyKey originalKey, String fingerprint, String rrn,
                                    AuthorizationResponse tombstone);
 
     /** Bloquea la cuenta del hold y lo devuelve solo si sigue activo. */
@@ -66,6 +67,15 @@ public interface IssuerStore {
 
     /** ACTIVE -> RELEASED. Falla si el hold no estaba activo. */
     void markHoldReleased(UUID holdId);
+
+    /** Reverso parcial: el hold queda activo con el importe dispensado (menor al actual). */
+    void reduceHold(UUID holdId, long newAmount);
+
+    /** Vincula a la fila de idempotencia de {@code key} el hold que se creo por ella (advice de STIP). */
+    void linkHold(IdempotencyKey key, UUID holdId);
+
+    /** Resultado de la verificacion de PIN: exito resetea el contador, fallo lo incrementa. */
+    void recordPinResult(String panToken, boolean success);
 
     /** Busca tarjeta + cuenta de cliente y bloquea la cuenta hasta el fin de la transaccion. */
     Optional<CardAccount> lockCardAccount(String panToken);

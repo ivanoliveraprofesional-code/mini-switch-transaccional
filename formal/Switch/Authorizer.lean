@@ -1,13 +1,19 @@
 import Switch.Ledger
 
 /-
-  Modelo del issuer-authorizer: retiro (0200) con idempotencia, limite diario y holds (M1) y reversos 0420 (M2).
+  Modelo del issuer-authorizer:
+  - M1: retiro (0200) con idempotencia, limite diario y holds.
+  - PIN (propuesta A): verificacion con contador de intentos (55 / 75).
+  - M2: reversos 0420 totales y parciales (campo 95), reverso antes de la original (lapida) y advices 0120 de STIP
+    (hold forzado: la red ya entrego el dinero).
 
   Correspondencia con Java (`dev.miniswitch.issuer.domain.AuthorizationEngine`):
-  - `Request.key`          ↔ IdempotencyKey (terminal, stan, fecha_local, mti_base)
-  - `Request.fingerprint`  ↔ AuthorizationRequest.fingerprint()
+  - `Request.key`          ↔ IdempotencyKey; `kind` 0 = 0200, 1 = 0420, 2 = 0120 (mismo terminal y STAN)
+  - `Request.fingerprint`  ↔ AuthorizationRequest.fingerprint() (el 0420/0120 se calcula como si fuera el 0200)
   - `Request.macValid`     ↔ verificacion de MAC en el gateway (un MAC invalido nunca llega al emisor)
-  - orden de chequeos      ↔ 13 monto → 14 cuenta → 61 limite → 51 fondos → 00
+  - `Request.pinOk`        ↔ resultado de la verificacion de PIN en el CDE (PIN ausente = incorrecto)
+  - `Request.keep`         ↔ campo 95 del reverso: importe efectivamente dispensado (0 = reverso total)
+  - orden de chequeos      ↔ 13 monto → 14 cuenta → PIN (75 / 55) → 61 limite → 51 fondos → 00
   - hold                   ↔ journal HOLD: cliente −x, transitoria de holds +x
 -/
 namespace Switch
@@ -18,13 +24,18 @@ def fundingSource : AccountId := 1
 
 def isSystem (a : AccountId) : Bool := a == holdTransit || a == fundingSource
 
+/-- Intentos fallidos consecutivos de PIN que bloquean la tarjeta. -/
+def maxTries : Nat := 3
+
 inductive Resp where
   | approved            -- 00
   | invalidAmount       -- 13
   | invalidCard         -- 14
   | insufficientFunds   -- 51
+  | incorrectPin        -- 55
   | exceedsLimit        -- 61
   | securityViolation   -- 63 (MAC invalido)
+  | pinTriesExceeded    -- 75
   | duplicateCollision  -- 94 (misma clave, distinta huella)
   | reversed            -- 12 (original que llega despues de su reverso)
   deriving DecidableEq, Repr
@@ -34,28 +45,31 @@ def Resp.code : Resp → String
   | .invalidAmount => "13"
   | .invalidCard => "14"
   | .insufficientFunds => "51"
+  | .incorrectPin => "55"
   | .exceedsLimit => "61"
   | .securityViolation => "63"
+  | .pinTriesExceeded => "75"
   | .duplicateCollision => "94"
   | .reversed => "12"
 
-/-- Clave de idempotencia. `rev = false`: el 0200; `rev = true`: su reverso 0420 (mismo terminal y STAN). -/
+/-- Clave de idempotencia. `kind` 0: el 0200; 1: su reverso 0420; 2: su advice 0120 (mismo terminal y STAN). -/
 structure Key where
   terminal : Nat
   stan : Nat
-  rev : Bool
+  kind : Nat
   deriving DecidableEq, Repr
 
-/-- Clave del reverso de una original (M2). -/
-def Key.reversal (k : Key) : Key := { k with rev := true }
+def Key.reversal (k : Key) : Key := { k with kind := 1 }
+def Key.advice (k : Key) : Key := { k with kind := 2 }
 
-theorem Key.ne_reversal (k : Key) (h : k.rev = false) : k ≠ k.reversal := by
-  intro heq
-  have := congrArg Key.rev heq
-  simp [Key.reversal, h] at this
+theorem Key.ne_reversal (k : Key) (h : k.kind = 0) : k ≠ k.reversal := by
+  intro heq; have := congrArg Key.kind heq; simp [Key.reversal, h] at this
 
-theorem Key.reversal_ne (k : Key) (h : k.rev = false) : k.reversal ≠ k :=
-  fun heq => Key.ne_reversal k h heq.symm
+theorem Key.ne_advice (k : Key) (h : k.kind = 0) : k ≠ k.advice := by
+  intro heq; have := congrArg Key.kind heq; simp [Key.advice, h] at this
+
+theorem Key.reversal_ne_advice (k : Key) : k.reversal ≠ k.advice := by
+  intro heq; have := congrArg Key.kind heq; simp [Key.reversal, Key.advice] at this
 
 structure Request where
   key : Key
@@ -63,17 +77,24 @@ structure Request where
   account : AccountId
   amount : Int
   macValid : Bool
+  pinOk : Bool
+  keep : Int
   deriving DecidableEq, Repr
 
+/-- Una cuenta = una tarjeta. `hasPin`: tiene PVV cargado; `pinTries`: intentos fallidos consecutivos. -/
 structure Account where
   id : AccountId
   dailyLimit : Int
+  hasPin : Bool
+  pinTries : Nat
   deriving DecidableEq, Repr
 
+/-- `forced`: hold creado por un advice de STIP (la red ya aprobo; el emisor no pudo decidir). -/
 structure Hold where
   key : Key
   account : AccountId
   amount : Int
+  forced : Bool
   deriving DecidableEq, Repr
 
 structure Processed where
@@ -95,6 +116,11 @@ def findAccount (a : AccountId) : List Account → Option Account
   | [] => none
   | acc :: rest => if acc.id = a then some acc else findAccount a rest
 
+/-- Cambia el contador de intentos de la primera cuenta con ese id (la misma que encuentra `findAccount`). -/
+def setTries (n : Nat) (a : AccountId) : List Account → List Account
+  | [] => []
+  | acc :: rest => if acc.id = a then { acc with pinTries := n } :: rest else acc :: setTries n a rest
+
 def lookupProcessed (k : Key) : List Processed → Option Processed
   | [] => none
   | p :: rest => if p.key = k then some p else lookupProcessed k rest
@@ -103,17 +129,29 @@ def heldFor (a : AccountId) : List Hold → Int
   | [] => 0
   | h :: rest => (if h.account = a then h.amount else 0) + heldFor a rest
 
+/-- Holds forzados por STIP de una cuenta: el riesgo que la red asumio sin el emisor. -/
+def forcedFor (a : AccountId) : List Hold → Int
+  | [] => 0
+  | h :: rest => (if h.account = a ∧ h.forced = true then h.amount else 0) + forcedFor a rest
+
 /-- Saldo disponible: proyeccion del ledger (los holds ya estan descontados como asientos). -/
 def available (s : State) (a : AccountId) : Int := balanceOf a s.journals
 
 /-- Saldo contable = disponible + holds activos. -/
 def ledgerBalance (s : State) (a : AccountId) : Int := available s a + heldFor a s.holds
 
-/-- En M1 todos los holds son del dia y no hay liberaciones: el consumo diario son los holds. -/
+/-- Consumo del dia: todos los holds activos (incluidos los forzados y lo que quedo de un reverso parcial). -/
 def usedToday (s : State) (a : AccountId) : Int := heldFor a s.holds
 
 def holdJournal (a : AccountId) (amt : Int) : Journal :=
   [⟨a, -amt⟩, ⟨holdTransit, amt⟩]
+
+def releaseJournal (a : AccountId) (amt : Int) : Journal :=
+  [⟨holdTransit, -amt⟩, ⟨a, amt⟩]
+
+/-- PIN correcto: se resetea el contador (si la tarjeta tiene PIN). -/
+def pinOkState (s : State) (acc : Account) : State :=
+  if acc.hasPin = true then { s with accounts := setTries 0 acc.id s.accounts } else s
 
 /-- Decision de negocio, sin idempotencia ni MAC. -/
 def decide (s : State) (r : Request) : State × Resp :=
@@ -122,11 +160,16 @@ def decide (s : State) (r : Request) : State × Resp :=
     | none => (s, .invalidCard)
     | some acc =>
       if isSystem acc.id then (s, .invalidCard)
-      else if usedToday s acc.id + r.amount > acc.dailyLimit then (s, .exceedsLimit)
-      else if available s acc.id < r.amount then (s, .insufficientFunds)
-      else ({ s with
-              journals := post s.journals (holdJournal acc.id r.amount),
-              holds := ⟨r.key, acc.id, r.amount⟩ :: s.holds }, .approved)
+      else if acc.hasPin = true ∧ maxTries ≤ acc.pinTries then (s, .pinTriesExceeded)
+      else if acc.hasPin = true ∧ r.pinOk = false then
+        ({ s with accounts := setTries (acc.pinTries + 1) acc.id s.accounts },
+         if maxTries ≤ acc.pinTries + 1 then .pinTriesExceeded else .incorrectPin)
+      else if usedToday (pinOkState s acc) acc.id + r.amount > acc.dailyLimit then
+        (pinOkState s acc, .exceedsLimit)
+      else if available (pinOkState s acc) acc.id < r.amount then (pinOkState s acc, .insufficientFunds)
+      else ({ pinOkState s acc with
+              journals := post (pinOkState s acc).journals (holdJournal acc.id r.amount),
+              holds := ⟨r.key, acc.id, r.amount, false⟩ :: (pinOkState s acc).holds }, .approved)
 
 /-- Procesamiento completo de un 0200 tal como lo ve el sistema. -/
 def authorize (s : State) (r : Request) : State × Resp :=
@@ -138,36 +181,26 @@ def authorize (s : State) (r : Request) : State × Resp :=
       ({ d.1 with processed := ⟨r.key, r.fingerprint, d.2⟩ :: d.1.processed }, d.2)
 
 /-- Alta de cuenta (no toca el ledger). -/
-def openAccount (s : State) (a : AccountId) (limit : Int) : State :=
+def openAccount (s : State) (a : AccountId) (limit : Int) (pin : Bool) : State :=
   if isSystem a || (findAccount a s.accounts).isSome then s
-  else { s with accounts := s.accounts ++ [⟨a, limit⟩] }
+  else { s with accounts := s.accounts ++ [⟨a, limit, pin, 0⟩] }
 
 /-- Fondeo: journal balanceado contra la cuenta de fondeo. -/
 def fund (s : State) (a : AccountId) (amt : Nat) : State :=
   if isSystem a then s
   else { s with journals := post s.journals [⟨a, (amt : Int)⟩, ⟨fundingSource, -(amt : Int)⟩] }
 
-/-! ## Reversos (M2, spec docs/specs/M2-reversos.md)
-
-  Correspondencia con Java (`AuthorizationEngine.reverse`):
-  - `r.key`                ↔ clave de la original (terminal, stan, fecha, "0200"); `r.key.reversal` ↔ la del 0420
-  - `r.fingerprint`        ↔ huella del reverso calculada como si fuera el 0200
-  - lapida                 ↔ fila de processed_message de la original con 12, insertada por el reverso
-  - `releaseJournal`       ↔ journal HOLD_RELEASE: transitoria de holds −x, cliente +x
--/
+/-! ## Reversos (M2) -/
 
 /-- Primer hold con esa clave (a lo sumo hay uno: la clave de la original se procesa una vez). -/
 def findHold (k : Key) : List Hold → Option Hold
   | [] => none
   | h :: rest => if h.key = k then some h else findHold k rest
 
-/-- Saca el primer hold con esa clave (el mismo que encuentra `findHold`). -/
-def dropHold (k : Key) : List Hold → List Hold
+/-- Nuevo importe del primer hold con esa clave (el mismo que encuentra `findHold`). 0 = liberado del todo. -/
+def setHoldAmount (k : Key) (v : Int) : List Hold → List Hold
   | [] => []
-  | h :: rest => if h.key = k then rest else h :: dropHold k rest
-
-def releaseJournal (a : AccountId) (amt : Int) : Journal :=
-  [⟨holdTransit, -amt⟩, ⟨a, amt⟩]
+  | h :: rest => if h.key = k then { h with amount := v } :: rest else h :: setHoldAmount k v rest
 
 /-- Acuse del reverso (un 0420 es un advice: siempre se responde 00). -/
 def revAck (r : Request) : Processed := ⟨r.key.reversal, r.fingerprint, .approved⟩
@@ -175,7 +208,7 @@ def revAck (r : Request) : Processed := ⟨r.key.reversal, r.fingerprint, .appro
 /-- Lapida: la original queda registrada como reversada antes de llegar. -/
 def tombstone (r : Request) : Processed := ⟨r.key, r.fingerprint, .reversed⟩
 
-/-- Procesamiento de un reverso 0420 cuya original tiene la clave `r.key`. -/
+/-- Reverso 0420 de la original `r.key`. `r.keep` = importe dispensado (campo 95; 0 = reverso total). -/
 def reverse (s : State) (r : Request) : State × Resp :=
   if r.macValid = false then (s, .securityViolation)
   else match lookupProcessed r.key.reversal s.processed with
@@ -187,52 +220,159 @@ def reverse (s : State) (r : Request) : State × Resp :=
         match findHold r.key s.holds with
         | none => ({ s with processed := revAck r :: s.processed }, .approved)
         | some h =>
-          if o.fingerprint = r.fingerprint then
-            ({ s with journals := post s.journals (releaseJournal h.account h.amount),
-                      holds := dropHold r.key s.holds,
+          if o.fingerprint = r.fingerprint ∧ 0 ≤ r.keep ∧ r.keep < h.amount then
+            ({ s with journals := post s.journals (releaseJournal h.account (h.amount - r.keep)),
+                      holds := setHoldAmount r.key r.keep s.holds,
                       processed := revAck r :: s.processed }, .approved)
           else ({ s with processed := revAck r :: s.processed }, .approved)
 
+/-! ## Advices 0120 de STIP (M2) -/
+
+def advAck (r : Request) : Processed := ⟨r.key.advice, r.fingerprint, .approved⟩
+
+/-- La original queda registrada como aprobada por STIP: si llega tarde, se devuelve esa respuesta sin efecto. -/
+def standIn (r : Request) : Processed := ⟨r.key, r.fingerprint, .approved⟩
+
+def forcedHold (s : State) (r : Request) (a : AccountId) (procs : List Processed) : State :=
+  { s with journals := post s.journals (holdJournal a r.amount),
+           holds := ⟨r.key, a, r.amount, true⟩ :: s.holds,
+           processed := procs }
+
+/-- Advice 0120: el router aprobo en nombre del emisor (STIP). El emisor registra el hold sin chequear limite ni
+    fondos (la red ya entrego el dinero), salvo que la original ya este aprobada o reversada. -/
+def advise (s : State) (r : Request) : State × Resp :=
+  match lookupProcessed r.key.advice s.processed with
+  | some p => (s, if p.fingerprint = r.fingerprint then p.resp else .duplicateCollision)
+  | none =>
+    match findAccount r.account s.accounts with
+    | none => ({ s with processed := advAck r :: s.processed }, .approved)
+    | some acc =>
+      if isSystem acc.id = true ∨ r.amount ≤ 0 then ({ s with processed := advAck r :: s.processed }, .approved)
+      else match lookupProcessed r.key s.processed with
+        | none => (forcedHold s r acc.id (standIn r :: advAck r :: s.processed), .approved)
+        | some o =>
+          if o.resp = .approved ∨ o.resp = .reversed then
+            ({ s with processed := advAck r :: s.processed }, .approved)
+          else (forcedHold s r acc.id (advAck r :: s.processed), .approved)
+
 inductive Op where
-  | openAccount (a : AccountId) (limit : Int)
+  | openAccount (a : AccountId) (limit : Int) (pin : Bool)
   | fund (a : AccountId) (amt : Nat)
   | auth (r : Request)
   | rev (r : Request)
+  | adv (r : Request)
   deriving Repr
 
 def step (s : State) : Op → State
-  | .openAccount a l => openAccount s a l
+  | .openAccount a l p => openAccount s a l p
   | .fund a amt => fund s a amt
   | .auth r => (authorize s r).1
   | .rev r => (reverse s r).1
+  | .adv r => (advise s r).1
 
 def run (s : State) (ops : List Op) : State := ops.foldl step s
+
+/-! ## Lemas basicos -/
+
+theorem lookupProcessed_head (p : Processed) (rest : List Processed) :
+    lookupProcessed p.key (p :: rest) = some p := by
+  simp [lookupProcessed]
+
+theorem pinOkState_journals (s : State) (acc : Account) : (pinOkState s acc).journals = s.journals := by
+  unfold pinOkState; split <;> rfl
+
+theorem pinOkState_holds (s : State) (acc : Account) : (pinOkState s acc).holds = s.holds := by
+  unfold pinOkState; split <;> rfl
+
+theorem holdJournal_balanced (a : AccountId) (amt : Int) : sumEntries (holdJournal a amt) = 0 := by
+  simp only [holdJournal, sumEntries]; omega
+
+theorem releaseJournal_balanced (a : AccountId) (amt : Int) : sumEntries (releaseJournal a amt) = 0 := by
+  simp only [releaseJournal, sumEntries]; omega
+
+theorem post_hold (l : List Journal) (a : AccountId) (amt : Int) :
+    post l (holdJournal a amt) = l ++ [holdJournal a amt] := by
+  simp [post, holdJournal_balanced]
+
+theorem post_release (l : List Journal) (a : AccountId) (amt : Int) :
+    post l (releaseJournal a amt) = l ++ [releaseJournal a amt] := by
+  simp [post, releaseJournal_balanced]
+
+theorem holdTransit_ne (b : AccountId) (hb : isSystem b = false) : holdTransit ≠ b := by
+  intro heq; subst heq; simp [isSystem] at hb
+
+theorem entriesBalanceOf_holdJournal (a b : AccountId) (amt : Int) (hb : isSystem b = false) :
+    entriesBalanceOf b (holdJournal a amt) = (if a = b then -amt else 0) := by
+  simp [holdJournal, entriesBalanceOf, holdTransit_ne b hb]
+
+theorem entriesBalanceOf_releaseJournal (a b : AccountId) (amt : Int) (hb : isSystem b = false) :
+    entriesBalanceOf b (releaseJournal a amt) = (if a = b then amt else 0) := by
+  simp [releaseJournal, entriesBalanceOf, holdTransit_ne b hb]
+
+theorem hold_release_cancel (a b : AccountId) (amt : Int) :
+    entriesBalanceOf b (holdJournal a amt) + entriesBalanceOf b (releaseJournal a amt) = 0 := by
+  simp only [holdJournal, releaseJournal, entriesBalanceOf]
+  by_cases h1 : a = b <;> by_cases h2 : holdTransit = b <;> simp [h1, h2] <;> omega
+
+/-- Forma de `decide`: o rechaza sin tocar ledger ni holds, o aprueba con exactamente un journal HOLD y un hold
+    no forzado, habiendo controlado fondos. -/
+theorem decide_cases (s : State) (r : Request) :
+    ((decide s r).2 ≠ .approved ∧ (decide s r).1.journals = s.journals ∧ (decide s r).1.holds = s.holds) ∨
+    ∃ (acc : Account) (accs : List Account),
+      decide s r = ({ s with accounts := accs, journals := post s.journals (holdJournal acc.id r.amount),
+                             holds := ⟨r.key, acc.id, r.amount, false⟩ :: s.holds }, .approved) ∧
+      isSystem acc.id = false ∧ 0 < r.amount ∧ r.amount ≤ available s acc.id ∧
+      findAccount r.account s.accounts = some acc := by
+  unfold decide
+  split
+  · left; simp
+  · rename_i hamt
+    split
+    · left; simp
+    · rename_i acc hfind
+      split
+      · left; simp
+      · rename_i hsys
+        split
+        · left; simp
+        · split
+          · left; refine ⟨?_, rfl, rfl⟩; split <;> simp
+          · split
+            · left; simp [pinOkState_journals, pinOkState_holds]
+            · split
+              · left; simp [pinOkState_journals, pinOkState_holds]
+              · rename_i _ _ _ hfunds
+                right
+                refine ⟨acc, (pinOkState s acc).accounts, ?_, ?_, ?_, ?_, hfind⟩
+                · simp only [pinOkState_journals, pinOkState_holds]
+                  unfold pinOkState; split <;> rfl
+                · simpa using hsys
+                · omega
+                · simp only [available, pinOkState_journals] at hfunds ⊢; omega
+
+theorem authorize_cases (s : State) (r : Request) :
+    ((authorize s r).1.journals = s.journals ∧ (authorize s r).1.holds = s.holds) ∨
+    ((authorize s r).1.journals = (decide s r).1.journals ∧ (authorize s r).1.holds = (decide s r).1.holds) := by
+  unfold authorize
+  split
+  · left; exact ⟨rfl, rfl⟩
+  · split
+    · left; exact ⟨rfl, rfl⟩
+    · right; exact ⟨rfl, rfl⟩
 
 /-! ## Teorema 1: el ledger siempre suma cero -/
 
 theorem decide_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals = 0) :
     ledgerSum (decide s r).1.journals = 0 := by
-  unfold decide
-  split
-  · exact h
-  · split
-    · exact h
-    · split
-      · exact h
-      · split
-        · exact h
-        · split
-          · exact h
-          · exact post_preserves_zero _ _ h
+  rcases decide_cases s r with ⟨_, hj, _⟩ | ⟨acc, accs, hd, _⟩
+  · rw [hj]; exact h
+  · rw [hd]; exact post_preserves_zero _ _ h
 
 theorem authorize_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals = 0) :
     ledgerSum (authorize s r).1.journals = 0 := by
-  unfold authorize
-  split
-  · exact h
-  · split
-    · exact h
-    · exact decide_preserves_sum s r h
+  rcases authorize_cases s r with ⟨hj, _⟩ | ⟨hj, _⟩
+  · rw [hj]; exact h
+  · rw [hj]; exact decide_preserves_sum s r h
 
 theorem reverse_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals = 0) :
     ledgerSum (reverse s r).1.journals = 0 := by
@@ -249,12 +389,25 @@ theorem reverse_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journal
           · exact post_preserves_zero _ _ h
           · exact h
 
+theorem advise_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals = 0) :
+    ledgerSum (advise s r).1.journals = 0 := by
+  unfold advise
+  split
+  · exact h
+  · split
+    · exact h
+    · split
+      · exact h
+      · split
+        · exact post_preserves_zero _ _ h
+        · split
+          · exact h
+          · exact post_preserves_zero _ _ h
+
 theorem step_preserves_sum (s : State) (op : Op) (h : ledgerSum s.journals = 0) :
     ledgerSum (step s op).journals = 0 := by
   cases op with
-  | openAccount a l =>
-    simp only [step, openAccount]
-    split <;> exact h
+  | openAccount a l p => simp only [step, openAccount]; split <;> exact h
   | fund a amt =>
     simp only [step, fund]
     split
@@ -262,26 +415,22 @@ theorem step_preserves_sum (s : State) (op : Op) (h : ledgerSum s.journals = 0) 
     · exact post_preserves_zero _ _ h
   | auth r => exact authorize_preserves_sum s r h
   | rev r => exact reverse_preserves_sum s r h
+  | adv r => exact advise_preserves_sum s r h
 
 theorem run_preserves_sum (ops : List Op) :
     ∀ s : State, ledgerSum s.journals = 0 → ledgerSum (run s ops).journals = 0 := by
   induction ops with
   | nil => intro s h; exact h
-  | cons op rest ih =>
-    intro s h
-    exact ih (step s op) (step_preserves_sum s op h)
+  | cons op rest ih => intro s h; exact ih (step s op) (step_preserves_sum s op h)
 
-/-- **Teorema 1.** Despues de cualquier secuencia de operaciones, la suma de todos los asientos es 0. -/
+/-- **Teorema 1.** Despues de cualquier secuencia (autorizaciones, PIN, reversos, advices), la suma de todos los
+    asientos es 0. -/
 theorem ledger_always_balanced (ops : List Op) : ledgerSum (run State.init ops).journals = 0 :=
   run_preserves_sum ops State.init rfl
 
-/-! ## Teorema 2: idempotencia -/
+/-! ## Teorema 2: idempotencia (0200, 0420 y 0120) -/
 
-theorem lookupProcessed_head (p : Processed) (rest : List Processed) :
-    lookupProcessed p.key (p :: rest) = some p := by
-  simp [lookupProcessed]
-
-/-- **Teorema 2.** Procesar dos veces el mismo mensaje no cambia el estado y devuelve la misma respuesta. -/
+/-- **Teorema 2.** Procesar dos veces el mismo 0200 no cambia el estado y devuelve la misma respuesta. -/
 theorem authorize_idempotent (s : State) (r : Request) :
     authorize (authorize s r).1 r = authorize s r := by
   cases hm : r.macValid with
@@ -291,12 +440,67 @@ theorem authorize_idempotent (s : State) (r : Request) :
     | some p => simp [authorize, hm, hl]
     | none => simp [authorize, hm, hl, lookupProcessed]
 
+/-- **Teorema 2'.** Procesar dos veces el mismo reverso no cambia el estado y devuelve la misma respuesta. -/
+theorem reverse_idempotent (s : State) (r : Request) (hk : r.key.kind = 0) :
+    reverse (reverse s r).1 r = reverse s r := by
+  have hne : r.key ≠ r.key.reversal := Key.ne_reversal r.key hk
+  cases hm : r.macValid with
+  | false => simp [reverse, hm]
+  | true =>
+    cases hr : lookupProcessed r.key.reversal s.processed with
+    | some p => simp [reverse, hm, hr]
+    | none =>
+      cases ho : lookupProcessed r.key s.processed with
+      | none => simp [reverse, hm, hr, ho, lookupProcessed, tombstone, revAck, hne]
+      | some o =>
+        cases hf : findHold r.key s.holds with
+        | none => simp [reverse, hm, hr, ho, hf, lookupProcessed, revAck]
+        | some hd =>
+          by_cases hc : o.fingerprint = r.fingerprint ∧ 0 ≤ r.keep ∧ r.keep < hd.amount
+          · simp [reverse, hm, hr, ho, hf, hc, lookupProcessed, revAck]
+          · simp [reverse, hm, hr, ho, hf, hc, lookupProcessed, revAck]
+
+/-- **Teorema 2''.** Procesar dos veces el mismo advice 0120 no cambia el estado (un solo hold forzado). -/
+theorem advise_idempotent (s : State) (r : Request) (hk : r.key.kind = 0) :
+    advise (advise s r).1 r = advise s r := by
+  have hne : r.key ≠ r.key.advice := Key.ne_advice r.key hk
+  cases hr : lookupProcessed r.key.advice s.processed with
+  | some p => simp [advise, hr]
+  | none =>
+    cases hacc : findAccount r.account s.accounts with
+    | none => simp [advise, hr, hacc, lookupProcessed, advAck]
+    | some acc =>
+      by_cases hc : isSystem acc.id = true ∨ r.amount ≤ 0
+      · simp [advise, hr, hacc, hc, lookupProcessed, advAck]
+      · cases ho : lookupProcessed r.key s.processed with
+        | none => simp [advise, hr, hacc, hc, ho, forcedHold, lookupProcessed, advAck, standIn, hne]
+        | some o =>
+          by_cases hs : o.resp = .approved ∨ o.resp = .reversed
+          · simp [advise, hr, hacc, hc, ho, hs, lookupProcessed, advAck]
+          · simp [advise, hr, hacc, hc, ho, hs, forcedHold, lookupProcessed, advAck]
+
 /-! ## Teorema 7: un mensaje con MAC invalido no produce efecto -/
 
-/-- **Teorema 7.** Un mensaje con MAC invalido deja el estado exactamente igual. -/
+/-- **Teorema 7.** Un 0200 con MAC invalido deja el estado exactamente igual. -/
 theorem invalid_mac_no_effect (s : State) (r : Request) (h : r.macValid = false) :
     (authorize s r).1 = s ∧ (authorize s r).2 = .securityViolation := by
   simp [authorize, h]
+
+/-- **Teorema 7'.** Un reverso con MAC invalido no produce efecto. -/
+theorem reverse_invalid_mac_no_effect (s : State) (r : Request) (h : r.macValid = false) :
+    (reverse s r).1 = s ∧ (reverse s r).2 = .securityViolation := by
+  simp [reverse, h]
+
+/-! ## PIN -/
+
+/-- **Teorema PIN.** Con la tarjeta bloqueada por intentos, toda autorizacion se rechaza con 75 sin mover dinero
+    (ni siquiera con el PIN correcto). -/
+theorem pin_blocked_no_money (s : State) (r : Request) (acc : Account) (hpos : 0 < r.amount)
+    (hacc : findAccount r.account s.accounts = some acc) (hsys : isSystem acc.id = false)
+    (hpin : acc.hasPin = true) (htries : maxTries ≤ acc.pinTries) :
+    decide s r = (s, .pinTriesExceeded) := by
+  have : ¬ r.amount ≤ 0 := by omega
+  simp [decide, this, hacc, hsys, hpin, htries]
 
 /-! ## Teorema 5: holds y saldo disponible -/
 
@@ -305,54 +509,19 @@ theorem available_eq_ledger_minus_holds (s : State) (a : AccountId) :
     available s a = ledgerBalance s a - heldFor a s.holds := by
   simp [ledgerBalance]
 
-/-- Invariante: ninguna cuenta de cliente tiene saldo disponible negativo (no hay sobregiro en M1). -/
-def NonNegative (s : State) : Prop := ∀ a, isSystem a = false → available s a ≥ 0
+/-- Invariante: el disponible de un cliente nunca baja de menos su exposicion STIP (holds forzados). Sin STIP,
+    `forcedFor = 0` y el disponible nunca es negativo. -/
+def NonNegative (s : State) : Prop := ∀ a, isSystem a = false → available s a + forcedFor a s.holds ≥ 0
 
-theorem entriesBalanceOf_holdJournal (a b : AccountId) (amt : Int) (hb : isSystem b = false) :
-    entriesBalanceOf b (holdJournal a amt) = (if a = b then -amt else 0) := by
-  have h0 : holdTransit ≠ b := by
-    intro heq; subst heq; simp [isSystem] at hb
-  simp [holdJournal, entriesBalanceOf, h0]
-
-theorem decide_nonneg (s : State) (r : Request) (h : NonNegative s) : NonNegative (decide s r).1 := by
-  unfold decide
-  split
-  · exact h
-  · split
-    · exact h
-    · rename_i acc _
-      split
-      · exact h
-      · split
-        · exact h
-        · split
-          · exact h
-          · rename_i _ _ _ hfunds
-            intro b hb
-            have hfunds' : available s acc.id ≥ r.amount := by omega
-            have hbal : sumEntries (holdJournal acc.id r.amount) = 0 := by
-              simp only [holdJournal, sumEntries]; omega
-            simp only [available, post, hbal, ite_true, balanceOf_append]
-            simp only [balanceOf, entriesBalanceOf_holdJournal _ _ _ hb]
-            have hb0 := h b hb
-            simp only [available] at hb0 hfunds'
-            by_cases hab : acc.id = b
-            · subst hab; simp; omega
-            · simp [hab]; omega
-
-theorem authorize_nonneg (s : State) (r : Request) (h : NonNegative s) :
-    NonNegative (authorize s r).1 := by
-  unfold authorize
-  split
-  · exact h
-  · split
-    · exact h
-    · intro b hb
-      exact decide_nonneg s r h b hb
-
-/-- Invariante auxiliar: ningun hold tiene importe negativo (los crea `decide` con importe > 0). Hace falta para que
-    liberar un hold nunca reste disponible. -/
+/-- Invariante auxiliar: ningun hold tiene importe negativo. -/
 def HoldsNonneg (s : State) : Prop := ∀ h ∈ s.holds, 0 ≤ h.amount
+
+theorem forcedFor_nonneg (a : AccountId) : ∀ l : List Hold, (∀ h ∈ l, 0 ≤ h.amount) → 0 ≤ forcedFor a l
+  | [], _ => by simp [forcedFor]
+  | x :: rest, hl => by
+    have hx := hl x (by simp)
+    have ih := forcedFor_nonneg a rest (fun h hm => hl h (List.mem_cons_of_mem _ hm))
+    simp only [forcedFor]; split <;> omega
 
 theorem findHold_mem (k : Key) : ∀ (l : List Hold) (h : Hold), findHold k l = some h → h ∈ l
   | [], h, hf => by simp [findHold] at hf
@@ -362,45 +531,70 @@ theorem findHold_mem (k : Key) : ∀ (l : List Hold) (h : Hold), findHold k l = 
     · simp at hf; subst hf; simp
     · exact List.mem_cons_of_mem _ (findHold_mem k rest h hf)
 
-theorem mem_dropHold (k : Key) : ∀ (l : List Hold) (h : Hold), h ∈ dropHold k l → h ∈ l
-  | [], h, hm => by simp [dropHold] at hm
+theorem mem_setHoldAmount (k : Key) (v : Int) :
+    ∀ (l : List Hold) (h : Hold), h ∈ setHoldAmount k v l → h ∈ l ∨ h.amount = v
+  | [], h, hm => by simp [setHoldAmount] at hm
   | x :: rest, h, hm => by
-    unfold dropHold at hm
+    unfold setHoldAmount at hm
     split at hm
-    · exact List.mem_cons_of_mem _ hm
     · rcases List.mem_cons.mp hm with he | hr
-      · subst he; simp
-      · exact List.mem_cons_of_mem _ (mem_dropHold k rest h hr)
+      · right; subst he; rfl
+      · left; exact List.mem_cons_of_mem _ hr
+    · rcases List.mem_cons.mp hm with he | hr
+      · left; subst he; simp
+      · rcases mem_setHoldAmount k v rest h hr with h1 | h2
+        · left; exact List.mem_cons_of_mem _ h1
+        · right; exact h2
 
-theorem releaseJournal_balanced (a : AccountId) (amt : Int) : sumEntries (releaseJournal a amt) = 0 := by
-  simp only [releaseJournal, sumEntries]; omega
+/-- Cambiar el importe del hold encontrado mueve la exposicion forzada exactamente en la diferencia. -/
+theorem forcedFor_setHoldAmount (k : Key) (v : Int) (a : AccountId) :
+    ∀ (l : List Hold) (h : Hold), findHold k l = some h →
+      forcedFor a (setHoldAmount k v l) =
+        forcedFor a l - (if h.account = a ∧ h.forced = true then h.amount - v else 0)
+  | [], h, hf => by simp [findHold] at hf
+  | x :: rest, h, hf => by
+    unfold findHold at hf
+    by_cases hk : x.key = k
+    · simp [hk] at hf; subst hf
+      simp only [setHoldAmount, hk, ite_true, forcedFor]
+      by_cases h1 : x.account = a <;> by_cases h2 : x.forced = true <;> simp [h1, h2] <;> omega
+    · simp [hk] at hf
+      have ih := forcedFor_setHoldAmount k v a rest h hf
+      simp only [setHoldAmount, hk, ite_false, forcedFor, ih]
+      omega
 
 theorem decide_holds_nonneg (s : State) (r : Request) (h : HoldsNonneg s) : HoldsNonneg (decide s r).1 := by
-  unfold decide
-  split
-  · exact h
-  · split
-    · exact h
-    · split
-      · exact h
-      · split
-        · exact h
-        · split
-          · exact h
-          · intro x hx
-            rcases List.mem_cons.mp hx with he | hr
-            · subst he; simp only; omega
-            · exact h x hr
+  rcases decide_cases s r with ⟨_, _, hh⟩ | ⟨acc, accs, hd, _, hpos, _⟩
+  · intro x hx; rw [hh] at hx; exact h x hx
+  · rw [hd]; intro x hx
+    rcases List.mem_cons.mp hx with he | hr
+    · subst he; simp only; omega
+    · exact h x hr
 
-theorem authorize_holds_nonneg (s : State) (r : Request) (h : HoldsNonneg s) :
-    HoldsNonneg (authorize s r).1 := by
-  unfold authorize
-  split
-  · exact h
-  · split
-    · exact h
-    · intro x hx
-      exact decide_holds_nonneg s r h x hx
+theorem decide_nonneg (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonneg s) :
+    NonNegative (decide s r).1 := by
+  rcases decide_cases s r with ⟨_, hj, hho⟩ | ⟨acc, accs, hd, hsys, hpos, hfunds⟩
+  · intro b hb; simp only [available, hj, hho]; exact h b hb
+  · rw [hd]; intro b hb
+    have hb0 := h b hb
+    have hf0 := forcedFor_nonneg b s.holds hh
+    simp only [available] at hb0 hfunds ⊢
+    simp only [post_hold, balanceOf_append, balanceOf, entriesBalanceOf_holdJournal _ _ _ hb, forcedFor]
+    by_cases hab : acc.id = b
+    · subst hab; simp; omega
+    · simp [hab]; omega
+
+theorem authorize_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonneg s) :
+    NonNegative (authorize s r).1 ∧ HoldsNonneg (authorize s r).1 := by
+  rcases authorize_cases s r with ⟨hj, hho⟩ | ⟨hj, hho⟩
+  · constructor
+    · intro b hb; simp only [available, hj, hho]; exact h b hb
+    · intro x hx; rw [hho] at hx; exact hh x hx
+  · constructor
+    · intro b hb
+      have := decide_nonneg s r h hh b hb
+      simp only [available, hj, hho] at this ⊢; exact this
+    · intro x hx; rw [hho] at hx; exact decide_holds_nonneg s r hh x hx
 
 theorem reverse_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonneg s) :
     NonNegative (reverse s r).1 ∧ HoldsNonneg (reverse s r).1 := by
@@ -416,43 +610,77 @@ theorem reverse_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNon
         cases hf : findHold r.key s.holds with
         | none => simp [reverse, hm, hr, ho, hf]; exact ⟨h, hh⟩
         | some hd =>
-          by_cases hfp : o.fingerprint = r.fingerprint
-          · simp only [reverse, hm, hr, ho, hf, hfp, if_true, Bool.true_eq_false, if_false]
-            have hpos : 0 ≤ hd.amount := hh hd (findHold_mem _ _ _ hf)
+          by_cases hc : o.fingerprint = r.fingerprint ∧ 0 ≤ r.keep ∧ r.keep < hd.amount
+          · simp only [reverse, hm, hr, ho, hf, hc, and_self, ite_true, Bool.true_eq_false, ite_false]
+            obtain ⟨_, hk0, hklt⟩ := hc
             constructor
             · intro b hb
-              have h0 : holdTransit ≠ b := by intro heq; subst heq; simp [isSystem] at hb
               have hb0 := h b hb
               simp only [available] at hb0 ⊢
-              simp only [post, releaseJournal_balanced, if_true, balanceOf_append]
-              simp only [balanceOf, releaseJournal, entriesBalanceOf, h0, if_false]
+              rw [forcedFor_setHoldAmount r.key r.keep b s.holds hd hf]
+              simp only [post_release, balanceOf_append, balanceOf, entriesBalanceOf_releaseJournal _ _ _ hb]
               by_cases hab : hd.account = b
+              · by_cases hfo : hd.forced = true
+                · simp [hab, hfo]; omega
+                · simp [hab, hfo]; omega
               · simp [hab]; omega
-              · simp [hab]; omega
-            · intro x hx; exact hh x (mem_dropHold _ _ _ hx)
-          · simp [reverse, hm, hr, ho, hf, hfp]; exact ⟨h, hh⟩
+            · intro x hx
+              rcases mem_setHoldAmount r.key r.keep s.holds x hx with h1 | h2
+              · exact hh x h1
+              · omega
+          · simp [reverse, hm, hr, ho, hf, hc]; exact ⟨h, hh⟩
 
-theorem step_holds_nonneg (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg s) :
-    HoldsNonneg (step s op) := by
-  cases op with
-  | openAccount a l => simp only [step, openAccount]; split <;> exact hh
-  | fund a amt => simp only [step, fund]; split <;> exact hh
-  | auth r => exact authorize_holds_nonneg s r hh
-  | rev r => exact (reverse_inv s r h hh).2
+theorem advise_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonneg s) :
+    NonNegative (advise s r).1 ∧ HoldsNonneg (advise s r).1 := by
+  -- Un hold forzado baja el disponible y sube la exposicion forzada en el mismo importe.
+  have forced_ok : ∀ (a : AccountId) (procs : List Processed), 0 < r.amount →
+      NonNegative (forcedHold s r a procs) ∧ HoldsNonneg (forcedHold s r a procs) := by
+    intro a procs hpos
+    constructor
+    · intro b hb
+      have hb0 := h b hb
+      simp only [available] at hb0
+      simp only [forcedHold, available, post_hold, balanceOf_append, balanceOf,
+        entriesBalanceOf_holdJournal _ _ _ hb, forcedFor]
+      by_cases hab : a = b
+      · subst hab; simp; omega
+      · simp [hab]; omega
+    · intro x hx
+      simp only [forcedHold] at hx
+      rcases List.mem_cons.mp hx with he | hr
+      · subst he; simp only; omega
+      · exact hh x hr
+  unfold advise
+  split
+  · exact ⟨h, hh⟩
+  · split
+    · exact ⟨h, hh⟩
+    · split
+      · exact ⟨h, hh⟩
+      · rename_i hc
+        have hpos : 0 < r.amount := by
+          have : ¬ r.amount ≤ 0 := fun hle => hc (Or.inr hle)
+          omega
+        split
+        · exact forced_ok _ _ hpos
+        · split
+          · exact ⟨h, hh⟩
+          · exact forced_ok _ _ hpos
 
-theorem step_nonneg (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg s) :
-    NonNegative (step s op) := by
+theorem step_inv (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg s) :
+    NonNegative (step s op) ∧ HoldsNonneg (step s op) := by
   cases op with
-  | openAccount a l =>
+  | openAccount a l p =>
     simp only [step, openAccount]
     split
-    · exact h
-    · intro b hb; exact h b hb
+    · exact ⟨h, hh⟩
+    · exact ⟨fun b hb => h b hb, hh⟩
   | fund a amt =>
     simp only [step, fund]
     split
-    · exact h
+    · exact ⟨h, hh⟩
     · rename_i ha
+      refine ⟨?_, hh⟩
       intro b hb
       have hbal : sumEntries [⟨a, (amt : Int)⟩, ⟨fundingSource, -(amt : Int)⟩] = 0 := by
         simp only [sumEntries]; omega
@@ -464,111 +692,84 @@ theorem step_nonneg (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg 
       by_cases hab : a = b
       · subst hab; simp [balanceOf, entriesBalanceOf, h1]; omega
       · simp [balanceOf, entriesBalanceOf, hab, h1]; omega
-  | auth r => exact authorize_nonneg s r h
-  | rev r => exact (reverse_inv s r h hh).1
+  | auth r => exact authorize_inv s r h hh
+  | rev r => exact reverse_inv s r h hh
+  | adv r => exact advise_inv s r h hh
 
-/-- **Teorema 5b.** Despues de cualquier secuencia (con reversos), ningun saldo disponible de cliente es negativo. -/
+/-- **Teorema 5b.** Despues de cualquier secuencia, el disponible de un cliente nunca baja de menos su exposicion
+    STIP; en particular, sin advices de STIP nunca es negativo. -/
 theorem available_never_negative (ops : List Op) : NonNegative (run State.init ops) := by
   suffices ∀ s, NonNegative s → HoldsNonneg s → NonNegative (run s ops) from
-    this State.init (by intro a _; simp [available, State.init, balanceOf]) (by intro x hx; simp [State.init] at hx)
+    this State.init (by intro a _; simp [available, State.init, balanceOf, forcedFor])
+      (by intro x hx; simp [State.init] at hx)
   induction ops with
   | nil => intro s h _; exact h
   | cons op rest ih =>
     intro s h hh
-    exact ih (step s op) (step_nonneg s op h hh) (step_holds_nonneg s op h hh)
+    have hs := step_inv s op h hh
+    exact ih (step s op) hs.1 hs.2
 
-end Switch
-
-namespace Switch
-
-/-! ## Reversos: idempotencia (2'), MAC invalido (7'), reverso antes de la original (3), restauracion (3b) -/
-
-/-- **Teorema 2'.** Procesar dos veces el mismo reverso no cambia el estado y devuelve la misma respuesta. -/
-theorem reverse_idempotent (s : State) (r : Request) (hk : r.key.rev = false) :
-    reverse (reverse s r).1 r = reverse s r := by
-  have hne : r.key ≠ r.key.reversal := Key.ne_reversal r.key hk
-  cases hm : r.macValid with
-  | false => simp [reverse, hm]
-  | true =>
-    cases hr : lookupProcessed r.key.reversal s.processed with
-    | some p => simp [reverse, hm, hr]
-    | none =>
-      cases ho : lookupProcessed r.key s.processed with
-      | none => simp [reverse, hm, hr, ho, lookupProcessed, tombstone, revAck, hne]
-      | some o =>
-        cases hf : findHold r.key s.holds with
-        | none => simp [reverse, hm, hr, ho, hf, lookupProcessed, revAck]
-        | some hd =>
-          by_cases hfp : o.fingerprint = r.fingerprint
-          · simp [reverse, hm, hr, ho, hf, hfp, lookupProcessed, revAck]
-          · simp [reverse, hm, hr, ho, hf, hfp, lookupProcessed, revAck]
-
-/-- **Teorema 7'.** Un reverso con MAC invalido no produce efecto. -/
-theorem reverse_invalid_mac_no_effect (s : State) (r : Request) (h : r.macValid = false) :
-    (reverse s r).1 = s ∧ (reverse s r).2 = .securityViolation := by
-  simp [reverse, h]
+/-! ## Teorema 3: reversos -/
 
 /-- **Teorema 3 (reverso antes que la original).** Si el 0420 llega antes que su 0200, el reverso no toca el ledger ni
     los holds, y cuando la original llega se rechaza con 12 sin cambiar nada. -/
 theorem reversal_before_original (s : State) (r : Request)
-    (hm : r.macValid = true) (hk : r.key.rev = false)
+    (hm : r.macValid = true) (hk : r.key.kind = 0)
     (hnone : lookupProcessed r.key s.processed = none)
     (hrnone : lookupProcessed r.key.reversal s.processed = none) :
     (reverse s r).1.journals = s.journals ∧ (reverse s r).1.holds = s.holds ∧
       authorize (reverse s r).1 r = ((reverse s r).1, .reversed) := by
   simp [reverse, authorize, hm, hnone, hrnone, lookupProcessed, tombstone, revAck]
 
-/-- Forma de `decide`: o rechaza sin efecto, o aprueba con exactamente un journal HOLD y un hold. -/
-theorem decide_cases (s : State) (r : Request) :
-    ((decide s r).2 ≠ .approved ∧ (decide s r).1 = s) ∨
-    ∃ acc : Account, decide s r =
-      ({ s with journals := post s.journals (holdJournal acc.id r.amount),
-                holds := ⟨r.key, acc.id, r.amount⟩ :: s.holds }, .approved) := by
-  unfold decide
-  split
-  · left; simp
-  · split
-    · left; simp
-    · rename_i acc _
-      split
-      · left; simp
-      · split
-        · left; simp
-        · split
-          · left; simp
-          · right; exact ⟨acc, rfl⟩
-
-theorem holdJournal_balanced (a : AccountId) (amt : Int) : sumEntries (holdJournal a amt) = 0 := by
-  simp only [holdJournal, sumEntries]; omega
-
-theorem hold_release_cancel (a b : AccountId) (amt : Int) :
-    entriesBalanceOf b (holdJournal a amt) + entriesBalanceOf b (releaseJournal a amt) = 0 := by
-  simp only [holdJournal, releaseJournal, entriesBalanceOf]
-  by_cases h1 : a = b <;> by_cases h2 : holdTransit = b <;> simp [h1, h2] <;> omega
-
-/-- **Teorema 3b.** Reversar una original aprobada deja todos los saldos (clientes y cuentas de sistema) exactamente
-    como estaban antes de la original. -/
+/-- **Teorema 3b (reverso total o parcial).** Reversar una original aprobada dejando dispensado `keep`
+    (0 = reverso total) deja a cada cuenta de cliente como antes de la original, menos lo efectivamente dispensado.
+    (Lo dispensado queda retenido en la transitoria de holds hasta el clearing: por eso el enunciado es para clientes.) -/
 theorem reversal_restores_balances (s : State) (r : Request)
-    (hm : r.macValid = true) (hk : r.key.rev = false)
+    (hm : r.macValid = true) (hk : r.key.kind = 0)
     (hnone : lookupProcessed r.key s.processed = none)
     (hrnone : lookupProcessed r.key.reversal s.processed = none)
-    (happ : (authorize s r).2 = .approved) :
-    ∀ a, available (reverse (authorize s r).1 r).1 a = available s a := by
-  have hne : r.key.reversal ≠ r.key := Key.reversal_ne r.key hk
+    (happ : (authorize s r).2 = .approved) (hkeep0 : 0 ≤ r.keep) :
+    ∀ acc : Account, findAccount r.account s.accounts = some acc → r.keep < r.amount →
+      ∀ a, isSystem a = false → available (reverse (authorize s r).1 r).1 a =
+        available s a - (if acc.id = a then r.keep else 0) := by
+  have hne : r.key.reversal ≠ r.key := (Key.ne_reversal r.key hk).symm
   have hne2 : r.key ≠ r.key.reversal := Key.ne_reversal r.key hk
-  intro a
-  rcases decide_cases s r with ⟨hno, _⟩ | ⟨acc, hd⟩
+  intro acc0 hacc0 hlt a ha
+  have hta : holdTransit ≠ a := holdTransit_ne a ha
+  rcases decide_cases s r with ⟨hno, _⟩ | ⟨acc, accs, hd, hsys, hpos, _, hfind⟩
   · simp [authorize, hm, hnone] at happ
     exact absurd happ hno
-  · have hA : authorize s r =
-        ({ s with journals := post s.journals (holdJournal acc.id r.amount),
-                  holds := ⟨r.key, acc.id, r.amount⟩ :: s.holds,
+  · -- `decide` aprobo con la misma cuenta que `findAccount`
+    have hsame : acc = acc0 := by rw [hacc0] at hfind; exact (Option.some.inj hfind).symm
+    subst hsame
+    have hA : authorize s r =
+        ({ s with accounts := accs, journals := post s.journals (holdJournal acc.id r.amount),
+                  holds := ⟨r.key, acc.id, r.amount, false⟩ :: s.holds,
                   processed := ⟨r.key, r.fingerprint, .approved⟩ :: s.processed }, .approved) := by
       simp [authorize, hm, hnone, hd]
     rw [hA]
-    simp [reverse, hm, lookupProcessed, hne, hne2, hrnone, findHold, available, post, holdJournal_balanced,
-      releaseJournal_balanced, balanceOf_append, balanceOf]
-    have := hold_release_cancel acc.id a r.amount
-    omega
+    have hc : (r.fingerprint = r.fingerprint ∧ 0 ≤ r.keep ∧ r.keep < r.amount) := ⟨rfl, hkeep0, hlt⟩
+    simp [reverse, hm, lookupProcessed, hne, hne2, hrnone, findHold, hkeep0, hlt, available, post_hold,
+      post_release, balanceOf_append, balanceOf]
+    have hcancel := hold_release_cancel acc.id a r.amount
+    simp only [holdJournal, releaseJournal, entriesBalanceOf] at hcancel ⊢
+    by_cases h1 : acc.id = a <;> simp_all <;> omega
+
+/-! ## Advices de STIP -/
+
+/-- **Teorema STIP.** Si el advice llega antes que la original (el emisor nunca la vio), crea un unico hold forzado, y
+    cuando la original llega tarde se devuelve la aprobacion de STIP sin un segundo debito. -/
+theorem advice_then_late_original_no_double_debit (s : State) (r : Request) (acc : Account)
+    (hm : r.macValid = true) (hk : r.key.kind = 0)
+    (hacc : findAccount r.account s.accounts = some acc) (hsys : isSystem acc.id = false) (hpos : 0 < r.amount)
+    (hnone : lookupProcessed r.key s.processed = none)
+    (hanone : lookupProcessed r.key.advice s.processed = none) :
+    (advise s r).1.holds = ⟨r.key, acc.id, r.amount, true⟩ :: s.holds ∧
+      authorize (advise s r).1 r = ((advise s r).1, .approved) := by
+  have hc : ¬ (isSystem acc.id = true ∨ r.amount ≤ 0) := by
+    intro hh; rcases hh with h1 | h2
+    · simp [hsys] at h1
+    · omega
+  simp [advise, authorize, hm, hacc, hc, hnone, hanone, forcedHold, lookupProcessed, standIn, advAck]
 
 end Switch
