@@ -79,10 +79,13 @@ class ClearingEndToEndIT {
     @SuppressWarnings("resource")
     void start() throws Exception {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        kafka = new KafkaContainer("apache/kafka-native:3.9.1");
-        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer");
-        qrDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("qr");
-        reconDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("recon");
+        kafka = new KafkaContainer("apache/kafka-native:3.9.1").withStartupTimeout(Duration.ofMinutes(3));
+        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
+        qrDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("qr")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
+        reconDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("recon")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         Startables.deepStart(kafka, issuerDb, qrDb, reconDb).join();
         try (AdminClient admin = AdminClient.create(Map.of("bootstrap.servers", kafka.getBootstrapServers()))) {
             admin.createTopics(List.of(new NewTopic(Topics.LEDGER_EVENTS, 3, (short) 1))).all().get();

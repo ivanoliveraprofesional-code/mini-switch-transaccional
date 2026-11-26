@@ -28,6 +28,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -53,7 +54,8 @@ class QrServiceIT {
 
     @Container
     static final PostgreSQLContainer<?> PG = new PostgreSQLContainer<>("postgres:17-alpine")
-            .withDatabaseName("qr").withInitScript("qr-roles.sql");
+            .withDatabaseName("qr").withInitScript("qr-roles.sql")
+            .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
 
     static final FakeIssuer ISSUER = new FakeIssuer();
     static final Server GRPC;

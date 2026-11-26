@@ -40,6 +40,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -65,9 +66,11 @@ class ClearingReconIT {
     static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-25T15:00:00Z"), ZoneId.of("America/Argentina/Buenos_Aires"));
 
     @Container
-    static final PostgreSQLContainer<?> ISSUER_DB = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer");
+    static final PostgreSQLContainer<?> ISSUER_DB = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
+            .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
     @Container
-    static final PostgreSQLContainer<?> RECON_DB = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("recon");
+    static final PostgreSQLContainer<?> RECON_DB = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("recon")
+            .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
 
     static Path clearingDir;
     static AuthorizationEngine engine;

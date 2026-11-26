@@ -327,7 +327,7 @@ class JdbcIssuerStoreIT {
     }
 
     @Test
-    void c13_clearingEnPostgresCapturaUnaVezNoDevuelvePlataAnteUnReversoTardioYLaPurgaRespetaElMinimo() {
+    void c13_clearingEnPostgresCapturaUnaVezNoDevuelvePlataAnteUnReversoTardioYLaPurgaRespetaLaVentana() {
         String[] c = newCustomer(40_000, 1_000_000);
         AuthorizationRequest original = withdrawal(c[1], "T-C13", 1, 12_000);
         engine.authorize(original);
@@ -343,9 +343,20 @@ class JdbcIssuerStoreIT {
         assertThat(db.app().sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
                 .param("a", c[0]).query(Long.class).single()).isEqualTo(28_000);
         assertThat(reader.totalSum()).isZero();
-        // purga: el rol de la aplicacion solo puede purgar por la funcion, que exige >= 300 dias
+        // purga: el rol de la aplicacion solo puede purgar por la funcion, que exige 300-360 dias. Con mas de un anio
+        // la clave (MMDD) volveria a existir cuando se repite la fecha y una transaccion legitima recibiria 94.
         assertThatThrownBy(() -> db.appStore().purgeProcessed(30)).rootCause().hasMessageContaining("300 dias");
-        assertThat(db.appStore().purgeProcessed(400)).isZero();
+        assertThatThrownBy(() -> db.appStore().purgeProcessed(400)).rootCause().hasMessageContaining("360 dias");
+        db.owner().sql("""
+                        INSERT INTO processed_message (terminal_id, stan, local_date, mti_base, rrn, fingerprint,
+                                                       response_code, received_at, completed_at)
+                        VALUES ('T-C13-VIEJA', '000001', '1126', '0200', 'RRN-C13-VIEJA', repeat('0', 64), '00',
+                                now() - interval '340 days', now() - interval '340 days')""").update();
+        long recientes = db.app().sql("SELECT count(*) FROM processed_message WHERE terminal_id <> 'T-C13-VIEJA'")
+                .query(Long.class).single();
+        assertThat(db.appStore().purgeProcessed(330)).isEqualTo(1);
+        assertThat(db.app().sql("SELECT count(*) FROM processed_message").query(Long.class).single())
+                .isEqualTo(recientes);
         assertThatThrownBy(() -> db.app().sql("DELETE FROM processed_message").update())
                 .rootCause().hasMessageContaining("permission denied");
     }

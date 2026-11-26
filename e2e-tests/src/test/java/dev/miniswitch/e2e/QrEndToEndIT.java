@@ -24,6 +24,7 @@ import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -56,8 +57,10 @@ class QrEndToEndIT {
     @SuppressWarnings("resource")
     void start() throws Exception {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer");
-        qrDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("qr");
+        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
+        qrDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("qr")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         Startables.deepStart(issuerDb, qrDb).join();
 
         issuerOwner = new HikariDataSource();

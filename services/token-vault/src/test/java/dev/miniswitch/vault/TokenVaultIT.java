@@ -15,7 +15,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -36,7 +38,8 @@ class TokenVaultIT {
     @SuppressWarnings("resource")
     static void start() {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        pg = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("vault");
+        pg = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("vault")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         pg.start();
         ds = new HikariDataSource();
         ds.setJdbcUrl(pg.getJdbcUrl());

@@ -19,7 +19,7 @@
 5. **Conciliación tripartita**: ledger (emisor) ↔ eventos (`ledger.events`, guardados en la base de conciliación)
    ↔ reportes de terminal (journal electrónico del día). Las diferencias van a `recon_exception` con causa probable.
 6. **Cierre de sesiones QR** abiertas (ADR 0026) con la evidencia del reporte de la terminal.
-7. **Purga** de idempotencia (emisor, diaria): `purge_processed_messages(400)`; la base rechaza < 300 días.
+7. **Purga** de idempotencia (emisor, diaria): `purge_processed_messages(330)`; la base solo acepta entre 300 y 360 días. La clave usa MMDD y se repite cada año: con más de un año de retención, una transacción legítima con el mismo STAN recibiría 94 (V8 corrige el default 400 de V7).
 
 ## Reglas de conciliación
 | Código | Condición | Causa probable |

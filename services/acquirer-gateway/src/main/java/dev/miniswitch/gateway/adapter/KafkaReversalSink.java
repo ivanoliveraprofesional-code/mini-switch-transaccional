@@ -16,6 +16,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import java.time.Duration;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -23,10 +24,13 @@ import java.util.concurrent.TimeUnit;
  * Kafka es el almacenamiento durable; el router hace el "forward" hasta el acuse del emisor.
  *
  * <p>Si Kafka no acepta el mensaje, el reverso queda en un buffer FIFO (un solo publicador: se conserva el orden) y se
- * reintenta con backoff exponencial. Con {@link FileReversalJournal} configurado, el reverso se escribe a disco (fsync)
- * ANTES de acusarlo a la terminal y se recupera al reiniciar: sobrevive a un reinicio del gateway con Kafka caido.
+ * reintenta con backoff exponencial. La capacidad cuenta tambien el reverso en vuelo (el que el publicador esta
+ * mandando): si Kafka lo rechaza vuelve al frente del buffer y siempre tiene lugar. Con {@link FileReversalJournal}
+ * configurado, el reverso se escribe a disco (fsync) ANTES de acusarlo a la terminal y se recupera al reiniciar:
+ * sobrevive a un reinicio del gateway con Kafka caido.
  *
- * <p>Metricas: {@code switch.gateway.saf.pending} (en buffer), {@code switch.gateway.reversals} (origen, resultado).
+ * <p>Metricas: {@code switch.gateway.saf.pending} (en buffer o en vuelo), {@code switch.gateway.reversals} (origen,
+ * resultado).
  */
 public class KafkaReversalSink implements ReversalSink, AutoCloseable {
 
@@ -42,7 +46,10 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper json;
     private final MeterRegistry meters;
-    private final BlockingDeque<Pending> buffer;
+    private final BlockingDeque<Pending> buffer = new LinkedBlockingDeque<>();
+    /** Lugares libres del SAF; se libera recien cuando Kafka acepta el reverso, no al sacarlo del buffer. */
+    private final Semaphore free;
+    private final int capacity;
     private final Duration sendTimeout;
     private final Duration maxBackoff;
     private final Thread publisher;
@@ -60,14 +67,17 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
         this.kafka = kafka;
         this.json = json;
         this.meters = meters;
-        this.buffer = new LinkedBlockingDeque<>(capacity);
+        this.capacity = capacity;
+        this.free = new Semaphore(capacity);
         this.sendTimeout = sendTimeout;
         this.maxBackoff = maxBackoff;
         if (journal != null) {
             for (var e : journal.recovered()) {
                 try {
                     Stored s = json.readValue(e.getValue(), Stored.class);
-                    if (!buffer.offerLast(new Pending(e.getKey(), s.reversal(), s.origin()))) {
+                    if (free.tryAcquire()) {
+                        buffer.offerLast(new Pending(e.getKey(), s.reversal(), s.origin()));
+                    } else {
                         log.error("SAF: el buffer no alcanza para los pendientes recuperados");
                     }
                 } catch (JsonProcessingException ex) {
@@ -76,8 +86,9 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
                 }
             }
         }
-        Gauge.builder("switch.gateway.saf.pending", buffer, BlockingDeque::size)
-                .description("reversos esperando que Kafka los acepte").baseUnit("reversals").register(meters);
+        Gauge.builder("switch.gateway.saf.pending", this, KafkaReversalSink::pending)
+                .description("reversos que Kafka todavia no acepto (en buffer o en vuelo)").baseUnit("reversals")
+                .register(meters);
         this.publisher = Thread.ofVirtual().name("saf-reversals").start(this::publishLoop);
     }
 
@@ -87,16 +98,19 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
             throw new IllegalArgumentException("no es un reverso: " + reversal.mti());
         }
         String id = java.util.UUID.randomUUID().toString();
-        boolean accepted = buffer.remainingCapacity() > 0;
+        boolean accepted = free.tryAcquire();
         if (accepted && journal != null) {
             try {
                 journal.append(id, json.writeValueAsString(new Stored(reversal, origin)));
             } catch (JsonProcessingException | RuntimeException e) {
                 log.error("SAF: no se pudo escribir el journal: se rechaza el reverso de rrn={}", reversal.rrn());
                 accepted = false;
+                free.release();
             }
         }
-        accepted = accepted && buffer.offerLast(new Pending(id, reversal, origin));
+        if (accepted) {
+            buffer.offerLast(new Pending(id, reversal, origin)); // sin limite propio: el lugar ya se reservo
+        }
         count(origin, accepted ? "queued" : "rejected_full");
         if (!accepted) {
             log.error("SAF de reversos lleno: se rechaza el reverso de rrn={}", reversal.rrn());
@@ -119,13 +133,21 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
             }
             if (publish(next)) {
                 if (journal != null) {
-                    journal.ack(next.id());
+                    try {
+                        journal.ack(next.id());
+                    } catch (RuntimeException e) {
+                        // Kafka ya lo tiene: sin el acuse solo se reenvia al reiniciar, y el emisor es idempotente.
+                        // Dejar escapar la excepcion mataria al publicador y frenaria todos los reversos.
+                        log.error("SAF: no se pudo registrar el acuse del reverso rrn={} en el journal ({})",
+                                next.reversal().rrn(), e.getClass().getSimpleName());
+                    }
                 }
+                free.release();
                 backoffMillis = 100;
                 count(next.origin(), "stored");
                 continue;
             }
-            // Kafka no acepto: vuelve al frente (orden) y se espera antes de reintentar.
+            // Kafka no acepto: vuelve al frente (orden) y se espera antes de reintentar. Su lugar sigue reservado.
             buffer.offerFirst(next);
             try {
                 Thread.sleep(backoffMillis);
@@ -164,7 +186,7 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
     }
 
     int pending() {
-        return buffer.size();
+        return capacity - free.availablePermits();
     }
 
     @Override
@@ -176,8 +198,8 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
                 log.warn("el gateway se detiene con {} reversos en el journal: se recuperan al arrancar", journal.size());
             }
             journal.close();
-        } else if (!buffer.isEmpty()) {
-            log.error("el gateway se detiene con {} reversos sin almacenar en Kafka (SAF sin journal)", buffer.size());
+        } else if (pending() > 0) {
+            log.error("el gateway se detiene con {} reversos sin almacenar en Kafka (SAF sin journal)", pending());
         }
     }
 }

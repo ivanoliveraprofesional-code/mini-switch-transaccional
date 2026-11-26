@@ -80,10 +80,10 @@ public class IssuerConfiguration {
         return new dev.miniswitch.issuer.domain.ClearingService(store, engine);
     }
 
-    /** Purga diaria de idempotencia (M5). La base rechaza retenciones de menos de 300 dias. */
+    /** Purga diaria de idempotencia (M5). La base solo acepta 300-360 dias: la clave usa MMDD y se repite cada anio. */
     @Bean
     PurgeJob purgeJob(dev.miniswitch.issuer.domain.ClearingService clearing,
-                      @org.springframework.beans.factory.annotation.Value("${issuer.maintenance.retention-days:400}")
+                      @org.springframework.beans.factory.annotation.Value("${issuer.maintenance.retention-days:330}")
                       int retentionDays) {
         return new PurgeJob(clearing, retentionDays);
     }

@@ -168,7 +168,7 @@ class IssuerGrpcServiceTest {
     @Test
     void laPurgaProgramadaNoTiraElProcesoSiLaBaseFalla() {
         var clearing = new dev.miniswitch.issuer.domain.ClearingService(store, engine);
-        new dev.miniswitch.issuer.config.IssuerConfiguration.PurgeJob(clearing, 400).run();
+        new dev.miniswitch.issuer.config.IssuerConfiguration.PurgeJob(clearing, 330).run();
         var broken = new dev.miniswitch.issuer.domain.ClearingService(new InMemoryIssuerStore() {
             @Override
             public long purgeProcessed(int retentionDays) {

@@ -105,9 +105,11 @@ class SwitchEndToEndIT {
     @SuppressWarnings("resource")
     void startSwitch() throws Exception {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        kafka = new KafkaContainer("apache/kafka-native:3.9.1");
-        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer");
-        vaultDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("vault");
+        kafka = new KafkaContainer("apache/kafka-native:3.9.1").withStartupTimeout(Duration.ofMinutes(3));
+        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
+        vaultDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("vault")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         Startables.deepStart(kafka, issuerDb, vaultDb).join();
 
         try (AdminClient admin = AdminClient.create(Map.of("bootstrap.servers", kafka.getBootstrapServers()))) {

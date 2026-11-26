@@ -11,6 +11,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import javax.sql.DataSource;
+import java.time.Duration;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -28,7 +30,8 @@ final class PostgresFixture implements AutoCloseable {
 
     @SuppressWarnings("resource")
     PostgresFixture() {
-        pg = new PostgreSQLContainer<>(IMAGE).withDatabaseName("issuer");
+        pg = new PostgreSQLContainer<>(IMAGE).withDatabaseName("issuer")
+                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         pg.start();
         ownerDs = ds(pg.getUsername(), pg.getPassword());
         JdbcClient.create(ownerDs).sql("CREATE ROLE issuer_app LOGIN PASSWORD '" + APP_PASSWORD + "'").update();

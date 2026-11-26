@@ -136,3 +136,36 @@ detalles de implementación y lista de pendientes.
   devuelva nada; se resolvió con el orden de la corrida y exclusiones. (4) La verificación incremental desde la última
   ancla dejaba pasar un asiento viejo alterado sin tocar los hashes: ahora se recalcula toda la cadena
   (`ClearingReconIT`). (5) Volumen de clearing de root en la imagen (mismo caso que el SAF).
+
+---
+
+## 2026-11-26 — Sesión 5: verde final antes del merge
+
+**Pedido humano:** confirmar `./mvnw verify -Dlean.model.required=true` completo y arreglar lo que falle antes de
+mergear la rama. Se autorizó bajar y subir contenedores libremente (ARTEX queda detenido).
+
+- **E2E e IT que fallaban por el entorno:** Postgres de Testcontainers no llegaba a "ready" en 60 s (`initdb` trabado).
+  Causa raíz: Docker se movió a `D:`, que es un HDD, e `initdb` sincroniza cada archivo; con el Compose arriba empeoraba.
+  Bajar el Compose no alcanzó (falló otra clase E2E). Arreglo: datos de Postgres en tmpfs y arranque de hasta 3 min
+  en los 11 contenedores Postgres y los 2 Kafka de los tests. Ningún test reinicia Postgres esperando durabilidad.
+- **Bug real del SAF atrapado por un test intermitente** (`KafkaReversalSinkTest.conElBufferLlenoRechazaYLoCuenta`):
+  el reverso que el publicador sacaba del buffer para mandarlo a Kafka dejaba de ocupar lugar. Se aceptaba otro en su
+  hueco y, si Kafka rechazaba el envío en vuelo, `offerFirst` fallaba sobre el buffer lleno (valor ignorado) y **el
+  reverso se perdía** (sin journal, para siempre; con journal, hasta el próximo reinicio). Arreglo: semáforo de capacidad
+  que se libera recién cuando Kafka acepta; el deque no tiene límite propio, así que volver al frente no puede fallar.
+  `switch.gateway.saf.pending` ahora cuenta también el reverso en vuelo. Test de regresión determinista
+  `elReversoEnVueloOcupaLugarYNoSePierdeSiKafkaLoRechaza` (fallaba antes del arreglo).
+- Lean reinstalado en `D:\elan` (v4.36.0). `lake clean && lake build`: 22 teoremas, ninguno con `sorryAx` (solo
+  `propext`, `Quot.sound`, `Classical.choice`). Aviso de deprecación `String.mk` en `Main.lean` (no afecta pruebas).
+- Resultado: `./mvnw verify -Dlean.model.required=true` BUILD SUCCESS (17 módulos, 266 tests, 0 fallas, 0 omitidos;
+  `LeanModelProperties` y `QrLeanModelProperties` corridos; E2E 18/18). Cobertura agregada 93,1 % líneas / 83,5 % ramas.
+- Lección: un test "flaky" de concurrencia se investiga antes de reintentarlo; acá era una pérdida de reversos.
+- **Revisión de la rama antes del merge** (motor del emisor, locks JDBC, migraciones, STIP, PIN/HSM, SAF; barridos de
+  invariantes: sin `double` en dinero, sin UPDATE/DELETE del ledger, PAN revelado solo en el CDE). Dos defectos más:
+  (1) **Retención de idempotencia invertida**: V7 exigía >= 300 días sin tope y el default era 400; como la clave usa
+  MMDD, una fila de hace 366-400 días seguía viva cuando volvía la fecha y una transacción legítima con el mismo STAN
+  recibía 94. V8 acota la función a 300-360 días y el default pasa a 330 (`JdbcIssuerStoreIT` c13 prueba ambos
+  límites y que se borra una fila de 340 días). (2) **El publicador del SAF moría** si el acuse en el journal fallaba
+  (disco) después de que Kafka aceptó: la excepción salía del loop y ningún reverso más llegaba a Kafka. Ahora se
+  loguea y sigue (sin el acuse, el reverso se reenvía al reiniciar; el emisor es idempotente). Test de regresión
+  `unAcuseFallidoEnElJournalNoDetieneAlPublicador` (fallaba antes del arreglo).

@@ -110,6 +110,65 @@ class KafkaReversalSinkTest {
         assertThat(counter("terminal", "rejected_full")).isEqualTo(1);
     }
 
+    /**
+     * Regresion: el reverso que el publicador saco del buffer para mandarlo a Kafka sigue ocupando lugar. Antes se
+     * aceptaba otro en su hueco y, si Kafka rechazaba el envio en vuelo, no podia volver al buffer lleno y se perdia.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void elReversoEnVueloOcupaLugarYNoSePierdeSiKafkaLoRechaza() {
+        CompletableFuture<SendResult<String, String>> enVuelo = new CompletableFuture<>();
+        AtomicInteger calls = new AtomicInteger();
+        when(kafka.send(any(ProducerRecord.class))).thenAnswer(inv -> {
+            if (calls.incrementAndGet() == 1) {
+                return enVuelo;
+            }
+            sent.add(inv.getArgument(0));
+            return CompletableFuture.completedFuture(mock(SendResult.class));
+        });
+        sink = new KafkaReversalSink(kafka, json, meters, 2, Duration.ofSeconds(10), Duration.ofMillis(50));
+
+        assertThat(sink.submit(reversal("000001"), ReversalSink.Origin.TERMINAL)).isTrue();
+        await().atMost(Duration.ofSeconds(5)).until(() -> calls.get() == 1);
+        assertThat(sink.pending()).isEqualTo(1);
+        assertThat(sink.submit(reversal("000002"), ReversalSink.Origin.TERMINAL)).isTrue();
+        assertThat(sink.submit(reversal("000003"), ReversalSink.Origin.TERMINAL)).isFalse();
+
+        enVuelo.completeExceptionally(new IllegalStateException("broker caido"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> sent.size() == 2);
+        assertThat(sent.get(0).value()).contains("000001");
+        assertThat(sent.get(1).value()).contains("000002");
+        await().until(() -> sink.pending() == 0);
+        assertThat(counter("terminal", "stored")).isEqualTo(2);
+        assertThat(counter("terminal", "rejected_full")).isEqualTo(1);
+        assertThat(meters.get("switch.gateway.saf.pending").gauge().value()).isZero();
+    }
+
+    /**
+     * Regresion: si el acuse en el journal falla (disco) despues de que Kafka acepto, el publicador no puede morir:
+     * antes la excepcion salia del loop, el hilo terminaba en silencio y ningun reverso mas llegaba a Kafka.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void unAcuseFallidoEnElJournalNoDetieneAlPublicador(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        when(kafka.send(any(ProducerRecord.class))).thenAnswer(inv -> {
+            sent.add(inv.getArgument(0));
+            return CompletableFuture.completedFuture(mock(SendResult.class));
+        });
+        FileReversalJournal journal = org.mockito.Mockito.spy(new FileReversalJournal(dir));
+        org.mockito.Mockito.doThrow(new java.io.UncheckedIOException(new java.io.IOException("disco lleno")))
+                .doCallRealMethod().when(journal).ack(any());
+        sink = new KafkaReversalSink(kafka, json, meters, 10, Duration.ofSeconds(1), Duration.ofMillis(50), journal);
+
+        assertThat(sink.submit(reversal("000001"), ReversalSink.Origin.TERMINAL)).isTrue();
+        await().atMost(Duration.ofSeconds(5)).until(() -> sent.size() == 1);
+        assertThat(sink.submit(reversal("000002"), ReversalSink.Origin.TERMINAL)).isTrue();
+        await().atMost(Duration.ofSeconds(5)).until(() -> sent.size() == 2);
+        await().until(() -> sink.pending() == 0);
+        // El primero quedo sin acuse en el journal: se reenvia al reiniciar (el emisor es idempotente).
+        assertThat(journal.size()).isEqualTo(1);
+    }
+
     @Test
     void soloAceptaReversos() {
         sink = new KafkaReversalSink(kafka, json, meters, 10, Duration.ofSeconds(1), Duration.ofSeconds(1));
