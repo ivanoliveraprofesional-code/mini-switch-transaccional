@@ -1,18 +1,4 @@
 {
-  "__inputs": [
-    {
-      "name": "DS_PROMETHEUS",
-      "label": "Prometheus",
-      "type": "datasource",
-      "pluginId": "prometheus"
-    },
-    {
-      "name": "DS_LOKI",
-      "label": "Loki",
-      "type": "datasource",
-      "pluginId": "loki"
-    }
-  ],
   "title": "Mini Switch Transaccional",
   "uid": "mini-switch-overview",
   "description": "Autorizaciones ISO 8583 de punta a punta: negocio, seguridad, dependencias, JVM y logs correlacionados por traza",
@@ -39,7 +25,7 @@
         "type": "query",
         "datasource": {
           "type": "prometheus",
-          "uid": "${DS_PROMETHEUS}"
+          "uid": "prometheus"
         },
         "query": {
           "query": "label_values(jvm_info, environment)",
@@ -60,7 +46,7 @@
         "type": "query",
         "datasource": {
           "type": "prometheus",
-          "uid": "${DS_PROMETHEUS}"
+          "uid": "prometheus"
         },
         "query": {
           "query": "label_values(jvm_info, application)",
@@ -121,7 +107,7 @@
       "id": 2,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Mensajes 0200/0201 por segundo en el gateway",
       "gridPos": {
@@ -134,7 +120,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",mti=~\"020.\"}[$__rate_interval]))",
           "legendFormat": "TPS financieras",
@@ -176,7 +162,7 @@
       "id": 3,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Aprobadas / total (5 min)",
       "gridPos": {
@@ -189,7 +175,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",mti=~\"020.\",outcome=\"approved\"}[5m])) / clamp_min(sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",mti=~\"020.\"}[5m])), 1e-9)",
           "legendFormat": "Tasa de aprobacion",
@@ -239,7 +225,7 @@
       "id": 4,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Objetivo de diseno: p99 < 300 ms",
       "gridPos": {
@@ -252,7 +238,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.99, sum by (le) (rate(switch_gateway_message_seconds_bucket{environment=~\"$environment\",mti=~\"020.\"}[$__rate_interval])))",
           "legendFormat": "p99 autorizacion (gateway)",
@@ -302,7 +288,7 @@
       "id": 5,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Suma de importes aprobados por el emisor",
       "gridPos": {
@@ -315,7 +301,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(increase(switch_issuer_approved_amount_minor_units_sum{environment=~\"$environment\",currency=\"032\"}[1h])) / 100",
           "legendFormat": "Volumen aprobado (ultima hora, ARS)",
@@ -357,7 +343,7 @@
       "id": 6,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "00 aprobada, 51 sin fondos, 55 PIN, 61 limite, 63 MAC, 91 emisor no disponible, 92 sin ruta, 94 duplicado, 96 falla de sistema",
       "gridPos": {
@@ -370,7 +356,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (response_code) (rate(switch_gateway_message_seconds_count{environment=~\"$environment\",mti=~\"020.\"}[$__rate_interval]))",
           "legendFormat": "{{response_code}}",
@@ -414,7 +400,7 @@
       "id": 7,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "La diferencia gateway - router - issuer muestra donde se va el tiempo (Kafka, red, base)",
       "gridPos": {
@@ -427,7 +413,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.5, sum by (le) (rate(switch_gateway_message_seconds_bucket{environment=~\"$environment\",mti=~\"020.\"}[$__rate_interval])))",
           "legendFormat": "gateway p50",
@@ -436,7 +422,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.95, sum by (le) (rate(switch_gateway_message_seconds_bucket{environment=~\"$environment\",mti=~\"020.\"}[$__rate_interval])))",
           "legendFormat": "gateway p95",
@@ -445,7 +431,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.99, sum by (le) (rate(switch_gateway_message_seconds_bucket{environment=~\"$environment\",mti=~\"020.\"}[$__rate_interval])))",
           "legendFormat": "gateway p99",
@@ -454,7 +440,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.99, sum by (le) (rate(switch_router_route_seconds_bucket{environment=~\"$environment\"}[$__rate_interval])))",
           "legendFormat": "router p99",
@@ -463,7 +449,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.99, sum by (le) (rate(switch_issuer_authorization_seconds_bucket{environment=~\"$environment\"}[$__rate_interval])))",
           "legendFormat": "issuer p99",
@@ -507,7 +493,7 @@
       "id": 8,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 8,
@@ -519,7 +505,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (transaction_type, outcome) (rate(switch_issuer_authorization_seconds_count{environment=~\"$environment\"}[$__rate_interval]))",
           "legendFormat": "{{transaction_type}} / {{outcome}}",
@@ -563,7 +549,7 @@
       "id": 9,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 8,
@@ -575,7 +561,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_issuer_approved_amount_minor_units_sum{environment=~\"$environment\"}[$__rate_interval])) * 60 / 100",
           "legendFormat": "ARS/min",
@@ -632,7 +618,7 @@
       "id": 11,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "router_timeout / issuer_unavailable = resultado incierto del 0200; terminal = 0420 de la terminal",
       "gridPos": {
@@ -645,7 +631,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (origin, outcome) (rate(switch_gateway_reversals_total{environment=~\"$environment\"}[$__rate_interval]))",
           "legendFormat": "{{origin}} / {{outcome}}",
@@ -689,7 +675,7 @@
       "id": 12,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "released = hold liberado; tombstone = llego antes que la original; no_effect con datos distintos = revisar",
       "gridPos": {
@@ -702,7 +688,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (effect) (rate(switch_issuer_reversal_seconds_count{environment=~\"$environment\"}[$__rate_interval]))",
           "legendFormat": "{{effect}}",
@@ -746,7 +732,7 @@
       "id": 13,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Un reverso pendiente bloquea su particion hasta que el emisor acusa (orden por tarjeta)",
       "gridPos": {
@@ -759,7 +745,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max(switch_gateway_saf_pending_reversals{environment=~\"$environment\"})",
           "legendFormat": "en buffer del gateway (Kafka no acepta)",
@@ -768,7 +754,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_router_reversal_seconds_count{environment=~\"$environment\",outcome=\"retry\"}[$__rate_interval]))",
           "legendFormat": "reintentos router -> emisor /s",
@@ -777,7 +763,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (topic) (kafka_consumer_fetch_manager_records_lag{environment=~\"$environment\",topic=\"auth.reversals\"})",
           "legendFormat": "lag auth.reversals",
@@ -834,7 +820,7 @@
       "id": 15,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Un pico de 63 indica terminal comprometida o ataque; ver alerta MacFailuresSpike",
       "gridPos": {
@@ -847,7 +833,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",response_code=\"63\"}[$__rate_interval]))",
           "legendFormat": "MAC invalido (63)",
@@ -856,7 +842,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",response_code=\"55\"}[$__rate_interval]))",
           "legendFormat": "PIN (55)",
@@ -865,7 +851,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",mti=\"unparseable\"}[$__rate_interval]))",
           "legendFormat": "mensajes descartados",
@@ -909,7 +895,7 @@
       "id": 16,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "rate_limited u other = posible abuso (PCI DSS 10)",
       "gridPos": {
@@ -922,7 +908,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (caller, outcome) (rate(switch_vault_detokenize_total{environment=~\"$environment\"}[$__rate_interval]))",
           "legendFormat": "{{caller}} / {{outcome}}",
@@ -966,7 +952,7 @@
       "id": 17,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Misma clave de idempotencia con otro contenido: replay o terminal con STAN mal manejado",
       "gridPos": {
@@ -979,7 +965,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",response_code=\"94\"}[$__rate_interval]))",
           "legendFormat": "94",
@@ -1036,7 +1022,7 @@
       "id": 19,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 8,
@@ -1048,7 +1034,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",response_code=\"91\"}[$__rate_interval]))",
           "legendFormat": "91 emisor no disponible / timeout",
@@ -1057,7 +1043,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",response_code=\"96\"}[$__rate_interval]))",
           "legendFormat": "96 token-vault caido",
@@ -1066,7 +1052,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",response_code=\"92\"}[$__rate_interval]))",
           "legendFormat": "92 sin ruta",
@@ -1075,7 +1061,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(switch_gateway_message_seconds_count{environment=~\"$environment\",outcome=\"error\"}[$__rate_interval]))",
           "legendFormat": "errores internos",
@@ -1119,7 +1105,7 @@
       "id": 20,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "DEADLINE_EXCEEDED / UNAVAILABLE = emisor lento o caido",
       "gridPos": {
@@ -1132,7 +1118,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (grpc_status_code) (rate(grpc_client_seconds_count{environment=~\"$environment\"}[$__rate_interval]))",
           "legendFormat": "{{grpc_status_code}}",
@@ -1141,7 +1127,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.99, sum by (le) (rate(grpc_client_seconds_bucket{environment=~\"$environment\"}[$__rate_interval])))",
           "legendFormat": "p99 (s)",
@@ -1185,7 +1171,7 @@
       "id": 21,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Lag creciente en auth.requests = el router no da abasto",
       "gridPos": {
@@ -1198,7 +1184,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (application, topic) (kafka_consumer_fetch_manager_records_lag{environment=~\"$environment\"})",
           "legendFormat": "{{application}} {{topic}}",
@@ -1242,7 +1228,7 @@
       "id": 22,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Crece si Kafka esta caido; drena al volver (sin perdida)",
       "gridPos": {
@@ -1255,7 +1241,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max(switch_outbox_pending_events{environment=~\"$environment\"})",
           "legendFormat": "pendientes",
@@ -1264,7 +1250,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max(switch_outbox_oldest_age_seconds{environment=~\"$environment\"})",
           "legendFormat": "antiguedad del mas viejo (s)",
@@ -1308,7 +1294,7 @@
       "id": 23,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "description": "Conexiones esperando > 0 sostenido = pool chico o locks largos",
       "gridPos": {
@@ -1321,7 +1307,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (application) (hikaricp_connections_active{environment=~\"$environment\"})",
           "legendFormat": "{{application}} activas",
@@ -1330,7 +1316,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (application) (hikaricp_connections_pending{environment=~\"$environment\"})",
           "legendFormat": "{{application}} esperando",
@@ -1374,7 +1360,7 @@
       "id": 24,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 8,
@@ -1386,7 +1372,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (uri, status) (rate(http_server_requests_seconds_count{environment=~\"$environment\",application=\"token-vault\",uri!~\"/actuator.*\"}[$__rate_interval]))",
           "legendFormat": "{{uri}} {{status}}",
@@ -1395,7 +1381,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{environment=~\"$environment\",application=\"token-vault\",uri!~\"/actuator.*\"}[$__rate_interval])))",
           "legendFormat": "p99 (s)",
@@ -1452,7 +1438,7 @@
       "id": 26,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 7,
@@ -1464,7 +1450,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (application) (jvm_memory_used_bytes{environment=~\"$environment\",application=~\"$service\",area=\"heap\"})",
           "legendFormat": "{{application}}",
@@ -1508,7 +1494,7 @@
       "id": 27,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 7,
@@ -1520,7 +1506,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (application) (rate(jvm_gc_pause_seconds_sum{environment=~\"$environment\",application=~\"$service\"}[$__rate_interval]))",
           "legendFormat": "{{application}}",
@@ -1564,7 +1550,7 @@
       "id": 28,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 7,
@@ -1576,7 +1562,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (application) (process_cpu_usage{environment=~\"$environment\",application=~\"$service\"})",
           "legendFormat": "{{application}}",
@@ -1620,7 +1606,7 @@
       "id": 29,
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "h": 7,
@@ -1632,7 +1618,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (application) (jvm_threads_live_threads{environment=~\"$environment\",application=~\"$service\"})",
           "legendFormat": "{{application}}",
@@ -1689,7 +1675,7 @@
       "id": 31,
       "datasource": {
         "type": "loki",
-        "uid": "${DS_LOKI}"
+        "uid": "loki"
       },
       "gridPos": {
         "h": 12,
@@ -1702,7 +1688,7 @@
         {
           "datasource": {
             "type": "loki",
-            "uid": "${DS_LOKI}"
+            "uid": "loki"
           },
           "refId": "A",
           "expr": "{service_name=~\"$service\"} | json | rrn=~\"$rrn.*\" | trace_id=~\"$trace_id.*\""

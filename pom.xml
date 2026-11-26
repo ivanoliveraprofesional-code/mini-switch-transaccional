@@ -32,6 +32,7 @@
     <module>services/terminal-simulator</module>
     <module>services/qr-service</module>
     <module>services/clearing-recon</module>
+    <module>tools/demo-provisioner</module>
     <module>e2e-tests</module>
   </modules>
 
@@ -162,6 +163,12 @@
           <configuration>
             <classifier>exec</classifier>
           </configuration>
+        </plugin>
+        <plugin>
+          <!-- scripts/demo.sh: corre el provisioner y el simulador de terminal sin empaquetar fat jars -->
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>3.5.0</version>
         </plugin>
         <plugin>
           <groupId>org.xolstice.maven.plugins</groupId>

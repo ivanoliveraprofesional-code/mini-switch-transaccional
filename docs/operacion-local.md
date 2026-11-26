@@ -1,0 +1,62 @@
+# Operación local: Compose, demo y CI
+
+## Levantar todo
+
+```bash
+./scripts/dev-secrets.sh                              # deploy/compose/.env con secretos aleatorios (en .gitignore)
+docker buildx bake                                    # 6 imágenes (Dockerfile + docker-bake.hcl)
+docker compose -f deploy/compose/compose.yaml up -d --wait
+./scripts/demo.sh                                     # alta de 2 tarjetas de prueba + 3 retiros desde ATM00001
+```
+
+Grafana: <http://127.0.0.1:3000> (usuario `admin`, contraseña `GRAFANA_ADMIN_PASSWORD` de `deploy/compose/.env`),
+carpeta **Mini Switch**. Ahí están las métricas (Prometheus), los logs (Loki, filtrables por `service_name`; con clic en
+`trace.id` se abre la traza) y las trazas (Tempo).
+
+| Servicio | Redes | Publicado en el host |
+|---|---|---|
+| acquirer-gateway | edge, cde, app, obs | `127.0.0.1:8583` (ISO 8583 de terminales) |
+| token-vault | cde, pin, obs | `127.0.0.1:18091` (solo para `demo.sh`) |
+| issuer-authorizer | app, pin, obs | — |
+| switch-router | app, obs | — |
+| postgres-issuer / postgres-vault | app+admin / cde | `127.0.0.1:15432` (issuer, solo para `demo.sh`) |
+| kafka (KRaft, 1 nodo) | app | — |
+| otel-collector, tempo, prometheus, loki, promtail | obs | — |
+| grafana | obs | `127.0.0.1:3000` |
+
+`cde`, `app` y `pin` son redes `internal` (sin salida). La red `pin` existe solo para issuer → vault
+(`/v1/pin/verify`, ADR 0024): el router y la base del issuer no ven el vault.
+
+Contenedores del switch: `read_only`, `cap_drop: ALL`, `no-new-privileges`, `/tmp` en tmpfs `noexec`, usuario 65532.
+El único directorio escribible es `/var/lib/mini-switch` (volumen `gateway-saf`: journal durable del SAF).
+
+## Muestreo de trazas
+
+El collector hace *tail sampling*: guarda **todas** las trazas con error o de más de 300 ms, y el 10 % del resto. En la
+demo, de 3 retiros en caliente suele aparecer 1 traza. Para ver todas en local, subir `sampling_percentage` en
+`deploy/compose/otel/collector.yaml`. Las requests a `/actuator/**` (health checks, scrape) no generan trazas ni
+métricas HTTP (`SwitchObservabilityAutoConfiguration`).
+
+## CI
+
+`.github/workflows/ci.yml` (para cuando el repo tenga remoto) y `scripts/ci.sh` (lo mismo en local):
+
+| Paso | Qué bloquea |
+|---|---|
+| gitleaks | cualquier secreto en el historial (en un worktree: en el árbol de trabajo). Config: `.gitleaks.toml` |
+| Lean | `lake build` y la auditoría `#print axioms` sin `sorryAx` |
+| `mvnw verify -Dlean.model.required=true` | unit, propiedades, Testcontainers, E2E, piso de cobertura, Java == Lean |
+| Semgrep | `p/java`, `p/secrets`, `p/dockerfile` + reglas propias `.semgrep.yml` (invariantes 4 y 7) |
+| Trivy | configuración (Dockerfile, Compose) y CVE HIGH/CRITICAL con fix en las 6 imágenes |
+
+`scripts/ci.sh seguridad` corre solo gitleaks + Semgrep + Trivy config (un minuto).
+
+Hallazgos aceptados, marcados en el código con `nosemgrep` y motivo: sockets sin TLS en gateway y simulador (mTLS
+pendiente, ADR 0018) y TDES/ECB de un bloque en el HSM mock (lo definen ISO 9564 formato 0 y el PVV de Visa).
+
+## Problemas conocidos del entorno
+
+- `otel/opentelemetry-collector-contrib:0.116.0` no arranca en este Docker Desktop (`exec /otelcol-contrib: no such
+  file or directory`); se fijó `0.120.0`.
+- `apache/kafka-native` no trae `/var/lib/kafka/data` con dueño `appuser`: el volumen quedaba de root. Se usa la imagen
+  JVM `apache/kafka`.

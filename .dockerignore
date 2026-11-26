@@ -3,11 +3,11 @@
 **
 !.mvn/wrapper/maven-wrapper.properties
 !mvnw
-!pom.xml
-!libs/*/pom.xml
+# Todos los POM: Maven lee todos los modulos del reactor aunque compile uno solo (asi un modulo nuevo no rompe la imagen)
+!**/pom.xml
 !libs/*/src/main/**
-!services/*/pom.xml
 !services/*/src/main/**
-# Maven lee los POM de todos los modulos del reactor aunque compile uno solo (sin tests ni fuentes de e2e).
-!e2e-tests/pom.xml
 !docker/HealthCheck.java
+# Nunca, aunque coincida con algo de arriba:
+**/target/**
+**/.env

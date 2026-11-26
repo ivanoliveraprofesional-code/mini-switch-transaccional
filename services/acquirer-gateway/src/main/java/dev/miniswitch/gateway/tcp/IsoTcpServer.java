@@ -30,7 +30,13 @@ public final class IsoTcpServer implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(IsoTcpServer.class);
 
-    private final MessageProcessor processor;
+    /** Lo que el servidor hace con cada frame recibido (en produccion, {@link MessageProcessor#process}). */
+    @FunctionalInterface
+    public interface FrameHandler {
+        Optional<byte[]> process(byte[] frame);
+    }
+
+    private final FrameHandler processor;
     private final FrameCodec frames;
     private final Semaphore connections;
     private final int idleTimeoutMillis;
@@ -38,6 +44,10 @@ public final class IsoTcpServer implements AutoCloseable {
     private ServerSocket server;
 
     public IsoTcpServer(MessageProcessor processor, FrameCodec frames, int maxConnections, int idleTimeoutMillis) {
+        this((FrameHandler) processor::process, frames, maxConnections, idleTimeoutMillis);
+    }
+
+    public IsoTcpServer(FrameHandler processor, FrameCodec frames, int maxConnections, int idleTimeoutMillis) {
         this.processor = processor;
         this.frames = frames;
         this.connections = new Semaphore(maxConnections);
@@ -45,7 +55,7 @@ public final class IsoTcpServer implements AutoCloseable {
     }
 
     public int start(String host, int port) throws IOException {
-        server = new ServerSocket();
+        server = new ServerSocket(); // nosemgrep: java.lang.security.audit.crypto.unencrypted-socket.unencrypted-socket -- mTLS pendiente (ADR 0018)
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress(host, port), 128);
         executor.submit(this::acceptLoop);
@@ -101,6 +111,16 @@ public final class IsoTcpServer implements AutoCloseable {
             log.debug("conexion cerrada por el peer");
         } catch (IOException e) {
             log.warn("error de E/S en conexion: {}", e.getMessage());
+        } catch (RuntimeException | Error e) {
+            // executor.submit guarda la excepcion en un Future que nadie lee: sin este catch el error desaparece sin
+            // dejar rastro. Los mensajes de excepcion del switch nunca llevan PAN/PIN/claves (convencion del proyecto)
+            // y el encoder de logs enmascara igual. La terminal ve el corte como timeout y reversa.
+            // Tambien Error (p. ej. NoClassDefFoundError en un JRE recortado): si no, la conexion muere en silencio.
+            log.error("error inesperado procesando un mensaje de {}: se cierra la conexion",
+                    socket.getRemoteSocketAddress(), e);
+            if (e instanceof VirtualMachineError vme) {
+                throw vme;
+            }
         }
     }
 

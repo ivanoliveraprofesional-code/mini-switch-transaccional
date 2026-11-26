@@ -1,0 +1,99 @@
+package dev.miniswitch.demo;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.miniswitch.common.pan.Pan;
+import dev.miniswitch.crypto.KeyAlias;
+import dev.miniswitch.hsm.HsmMock;
+import dev.miniswitch.issuer.adapter.jdbc.JdbcIssuerStore;
+import dev.miniswitch.issuer.domain.FundingService;
+import dev.miniswitch.issuer.domain.TransactionRunner;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClient;
+
+import java.time.Clock;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+/**
+ * Alta de tarjetas de prueba en el entorno Compose, como lo haria la emision real: el PAN se tokeniza en el vault, el
+ * PVV se calcula en el HSM a partir del PIN cifrado, y el emisor solo recibe token + PVV. Idempotente: si la cuenta ya
+ * existe no la vuelve a fondear. <b>Solo desarrollo</b>: usa el owner de la base y las claves de desarrollo del HSM.
+ *
+ * <p>Variables: VAULT_URL, ISSUER_DB_URL, ISSUER_DB_OWNER, ISSUER_DB_OWNER_PASSWORD.
+ */
+public final class DemoProvisioner {
+
+    /** PAN de prueba (rangos publicos de test), PIN, saldo y limite diario en centavos. */
+    record DemoCard(String pan, String pin, String account, long balance, long dailyLimit) {
+    }
+
+    static final List<DemoCard> CARDS = List.of(
+            new DemoCard("4111111111111111", "1234", "ACC-DEMO-1", 500_000, 2_000_000),
+            new DemoCard("5500000000000004", "1234", "ACC-DEMO-2", 2_000, 1_000_000));
+
+    private DemoProvisioner() {
+    }
+
+    public static void main(String[] args) {
+        String vaultUrl = env("VAULT_URL", "http://127.0.0.1:18091");
+        DriverManagerDataSource ds = new DriverManagerDataSource(
+                env("ISSUER_DB_URL", "jdbc:postgresql://127.0.0.1:15432/issuer"),
+                env("ISSUER_DB_OWNER", "issuer_owner"), System.getenv("ISSUER_DB_OWNER_PASSWORD"));
+        JdbcClient db = JdbcClient.create(ds);
+        RestClient vault = RestClient.create(vaultUrl);
+        HsmMock hsm = HsmMock.withAllDevKeys();
+        Clock clock = Clock.system(ZoneId.of("America/Argentina/Buenos_Aires"));
+        FundingService funding = new FundingService(new JdbcIssuerStore(db, new ObjectMapper()), tx(ds), clock);
+
+        for (DemoCard c : CARDS) {
+            Pan pan = Pan.of(c.pan());
+            @SuppressWarnings("unchecked")
+            Map<String, String> r = vault.post().uri("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("pan", c.pan())).retrieve().body(Map.class);
+            String token = r.get("token");
+            KeyAlias tpk = KeyAlias.terminalPinKey("EMISION1");
+            KeyAlias zpk = KeyAlias.zonePinKey("switch-issuer");
+            String pvv = hsm.generatePvv(hsm.translate(hsm.encryptPinAtTerminal(c.pin().toCharArray(), pan, tpk),
+                    pan, tpk, zpk), pan, zpk, new KeyAlias("pvk/issuer-a"), 1);
+
+            int created = db.sql("""
+                            INSERT INTO account (account_id, kind, currency, daily_limit_minor)
+                            VALUES (:a, 'CUSTOMER', '032', :l) ON CONFLICT DO NOTHING""")
+                    .param("a", c.account()).param("l", c.dailyLimit()).update();
+            db.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, :a) ON CONFLICT DO NOTHING")
+                    .param("t", token).param("a", c.account()).update();
+            db.sql("""
+                            INSERT INTO card_pin (pan_token, pvv, pvki) VALUES (:t, :p, 1)
+                            ON CONFLICT (pan_token) DO UPDATE SET pvv = EXCLUDED.pvv, failed_tries = 0""")
+                    .param("t", token).param("p", pvv).update();
+            if (created == 1) {
+                funding.fund(c.account(), c.balance(), "alta-demo");
+            }
+            System.out.printf("tarjeta %s -> token %s, cuenta %s%s%n", pan, token, c.account(),
+                    created == 1 ? " (creada y fondeada)" : " (ya existia)");
+        }
+    }
+
+    private static TransactionRunner tx(DriverManagerDataSource ds) {
+        TransactionTemplate t = new TransactionTemplate(new DataSourceTransactionManager(ds));
+        t.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return new TransactionRunner() {
+            @Override
+            public <T> T inTransaction(Supplier<T> work) {
+                return t.execute(s -> work.get());
+            }
+        };
+    }
+
+    private static String env(String name, String def) {
+        String v = System.getenv(name);
+        return v == null || v.isBlank() ? def : v;
+    }
+}

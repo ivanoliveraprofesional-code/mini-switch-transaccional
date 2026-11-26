@@ -83,3 +83,27 @@ detalles de implementación y lista de pendientes.
 - Incidente de disco (resuelto): con C: lleno, el build dejó corrupta la base bbolt de BuildKit dentro de la VM de Docker y `dockerd` entraba en pánico al arrancar ("Page expected to be: 140, but self identifies as 0"). Diagnóstico por los logs de Docker Desktop; arreglo: adjuntar `docker_data.vhdx` con `wsl --mount`, renombrar `/data/docker/buildkit` a `buildkit.corrupto-20261125` (14 MB, reversible) y relanzar. Docker volvió sin perder imágenes ni los contenedores del usuario.
 - Espacio liberado en C: (de 0 a 26,6 GB): toolchains de Lean de esta sesión y de la de M1 (6,6 GB), caché DirectX de NVIDIA (10,8 GB), caché de pip y crash dumps, contenedores e imágenes de prueba propios. No se tocó nada del usuario (ARTEX, juegos, navegadores, app de Claude, WinGet).
 - Imágenes con M2 reconstruidas y verificadas (healthy endurecidas, stdout 100 % JSON, métrica del SAF presente).
+
+---
+
+## 2026-11-25 — Sesión 4: PIN (A), M2 completo, entorno Compose + observabilidad + CI
+
+- Decisión humana: PIN por propuesta A (ADR 0024, verificación en el CDE con PVV). Implementado de punta a punta
+  (HSM → vault `/v1/pin/verify` → issuer; 55/75, contador de intentos con grant por columna).
+- M2 terminado: STIP solo sin PIN con advice 0120 durable (ADR 0025), reverso parcial (campo 95), SAF durable en el
+  gateway (journal con fsync). Lean: 14 teoremas sin `sorryAx`; `LeanModelProperties` Java == Lean. E2E 14/14.
+- Repo git en `D:` (git ya estaba instalado en `D:\Program Files\Git`); trabajo en la rama `worktree-feat-pin-m2-m3-m5`.
+- Compose (`deploy/compose/`): switch completo + OTel Collector, Tempo, Prometheus (alertas), Loki/Promtail y Grafana
+  aprovisionado. Redes por zona (`cde`/`app`/`pin` internas), contenedores endurecidos, secretos aleatorios locales.
+  `scripts/demo.sh`: 3 retiros aprobados con PIN verificado; métricas, logs (sin PAN) y trazas visibles en Grafana.
+- CI: `.github/workflows/ci.yml` + `scripts/ci.sh` (gitleaks, Lean, verify con modelo obligatorio, Semgrep con reglas
+  propias de invariantes, Trivy config + imágenes). La parte de seguridad corre limpia en local.
+- **Defecto grave atrapado por el entorno real** (los E2E no lo podían ver, corren sobre el JDK completo): la JRE de
+  jlink no incluía `jdk.charsets` y jPOS (`ISOUtil`) pide `IBM1047` en su inicializador estático ⇒ el gateway en
+  contenedor no podía desempaquetar **ningún** mensaje. Agravante: `executor.submit` guardaba el `Error` en un `Future`
+  que nadie leía y la conexión se cerraba sin log. Arreglos: `jdk.charsets` en jlink, chequeo de la JRE en el build de
+  la imagen (falla si falta), `IsoTcpServer` loguea todo `RuntimeException`/`Error` (test nuevo vía `FrameHandler`).
+- Otros defectos de entorno: el volumen del SAF quedaba de root (directorio `/var/lib/mini-switch` con dueño nonroot en
+  la imagen); `kafka-native` sin directorio de datos; collector 0.116.0 roto en este Docker. Trazas de `/actuator`
+  tapaban las de negocio en Tempo: `ObservationPredicate` que las descarta (test).
+- Falsos positivos de escáneres documentados en el código (`gitleaks:allow`, `nosemgrep` con motivo).

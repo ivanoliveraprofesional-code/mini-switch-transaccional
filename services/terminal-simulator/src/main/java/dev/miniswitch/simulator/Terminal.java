@@ -63,7 +63,7 @@ public final class Terminal implements AutoCloseable {
         this.terminalId = terminalId;
         this.stan = new AtomicInteger(firstStan - 1);
         this.clock = clock;
-        this.socket = new Socket(host, port);
+        this.socket = new Socket(host, port); // nosemgrep -- simulador; mTLS pendiente (ADR 0018)
         socket.setSoTimeout(timeoutMillis);
         socket.setTcpNoDelay(true);
         this.in = socket.getInputStream();

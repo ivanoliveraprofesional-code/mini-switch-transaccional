@@ -52,6 +52,32 @@ class IsoTcpServerTest {
         }
     }
 
+    @Test
+    void unErrorInesperadoDelProcesadorCierraEsaConexionYElServidorSigueAtendiendo() throws Exception {
+        boolean[] fallar = {true};
+        IsoTcpServer.FrameHandler handler = frame -> {
+            if (fallar[0]) {
+                throw new IllegalStateException("falla simulada");
+            }
+            return java.util.Optional.of(frame);
+        };
+        FrameCodec frames = new FrameCodec(2048);
+        try (IsoTcpServer server = new IsoTcpServer(handler, frames, 4, 5_000)) {
+            int port = server.start("127.0.0.1", 0);
+            try (Socket s = new Socket("127.0.0.1", port)) {
+                s.setSoTimeout(5_000);
+                frames.write(s.getOutputStream(), new byte[] {1, 2, 3});
+                assertThat(s.getInputStream().read()).isEqualTo(-1);
+            }
+            fallar[0] = false;
+            try (Socket s = new Socket("127.0.0.1", port)) {
+                s.setSoTimeout(5_000);
+                frames.write(s.getOutputStream(), new byte[] {4, 5});
+                assertThat(frames.read(s.getInputStream())).containsExactly(4, 5);
+            }
+        }
+    }
+
     private static MessageProcessor echoOnly() {
         HsmMock hsm = HsmMock.withAllDevKeys();
         return new MessageProcessor(new MessageAuthentication(hsm), hsm, pan -> new PanToken("4111110000001112"),

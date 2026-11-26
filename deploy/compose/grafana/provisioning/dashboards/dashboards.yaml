@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: mini-switch
+    folder: Mini Switch
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

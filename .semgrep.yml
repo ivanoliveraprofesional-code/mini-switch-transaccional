@@ -1,0 +1,50 @@
+# Reglas propias: invariantes del CLAUDE.md que se pueden chequear estaticamente.
+rules:
+  - id: no-loguear-isomsg
+    message: "Invariante 4: nunca loguear un ISOMsg (dump()/toString() incluyen el PAN)."
+    languages: [java]
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: $LOG.$LEVEL(..., (org.jpos.iso.ISOMsg $M), ...)
+          - pattern: (org.jpos.iso.ISOMsg $M).dump(...)
+      - metavariable-regex:
+          metavariable: $LEVEL
+          regex: ^(trace|debug|info|warn|error)$
+    paths:
+      exclude: ["**/src/test/**"]
+
+  - id: no-dump-isomsg
+    message: "Invariante 4: ISOMsg.dump() expone el PAN."
+    languages: [java]
+    severity: ERROR
+    pattern: (org.jpos.iso.ISOMsg $M).dump(...)
+
+  - id: no-reveal-en-logs
+    message: "Invariante 4: Pan.reveal() nunca en un log."
+    languages: [java]
+    severity: ERROR
+    patterns:
+      - pattern: $LOG.$LEVEL(..., <... $P.reveal() ...>, ...)
+      - metavariable-regex:
+          metavariable: $LEVEL
+          regex: ^(trace|debug|info|warn|error|log)$
+
+  - id: no-reveal-en-excepciones
+    message: "Convencion: los mensajes de excepcion nunca incluyen PAN."
+    languages: [java]
+    severity: ERROR
+    patterns:
+      - pattern: new $EX(..., <... $P.reveal() ...>, ...)
+      - metavariable-regex:
+          metavariable: $EX
+          regex: .*(Exception|Error)$
+
+  - id: dinero-sin-punto-flotante
+    message: "Invariante 7: el dinero va en long de unidades menores, nunca double/float."
+    languages: [java]
+    severity: ERROR
+    pattern-either:
+      - pattern: double $X = $Y.amountMinor();
+      - pattern: float $X = $Y.amountMinor();
+      - pattern: (double) $Y.amountMinor()

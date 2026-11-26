@@ -449,7 +449,7 @@ lectura, sin capabilities y con 512 MB; el 100 % de su stdout es JSON. Tamaños:
 - Lean opcional para compilar `formal/` ([elan](https://github.com/leanprover/elan)); toolchain en `formal/lean-toolchain`.
 
 ```bash
-cd formal && lake build && cd ..          # 11 teoremas + modelo ejecutable
+cd formal && lake build && cd ..          # 14 teoremas + modelo ejecutable
 ./mvnw verify -Dlean.model.required=true  # unit, propiedades, Java vs Lean, integración, E2E, cobertura
 docker buildx bake                        # imágenes de los 6 servicios
 ```
@@ -463,3 +463,14 @@ docker run --read-only --tmpfs /tmp --cap-drop=ALL --security-opt no-new-privile
 
 Simulador de terminal: `java -cp ... dev.miniswitch.simulator.SimulatorMain localhost 8583 ATM00001 5 10000`
 (host, puerto, terminal, cantidad, importe en centavos).
+
+### Entorno completo local (switch + observabilidad) y CI
+
+```bash
+./scripts/dev-secrets.sh && docker buildx bake
+docker compose -f deploy/compose/compose.yaml up -d --wait
+./scripts/demo.sh          # tarjetas de prueba + 3 retiros; Grafana en http://127.0.0.1:3000
+./scripts/ci.sh            # el mismo pipeline que .github/workflows/ci.yml
+```
+
+Detalle (redes, puertos, muestreo de trazas, hallazgos aceptados): [docs/operacion-local.md](docs/operacion-local.md).

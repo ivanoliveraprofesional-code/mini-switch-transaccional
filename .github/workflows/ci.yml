@@ -1,0 +1,110 @@
+# CI del Mini Switch. Hoy el repo vive en local (scripts/ci.sh corre lo mismo); este workflow queda listo para cuando
+# tenga remoto. Orden: barato y bloqueante primero (secretos, teoremas), despues build completo, despues imagenes.
+#
+# Endurecimiento: permisos minimos por job, sin credenciales persistidas en checkout, concurrencia por rama.
+# PENDIENTE al publicar: fijar cada action por SHA (Renovate/Dependabot lo mantiene) en vez de por tag.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secretos:
+    name: gitleaks (secretos en todo el historial)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.0 git /repo --redact --exit-code 1
+
+  teoremas:
+    name: Lean 4 (teoremas + modelo ejecutable)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: instalar elan (version de formal/lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+          sh elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: lake build
+        working-directory: formal
+        run: lake build
+      - name: sin sorry ni axiomas extra
+        working-directory: formal
+        run: |
+          lake env lean Switch.lean 2>&1 | tee axioms.txt
+          ! grep -q sorryAx axioms.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch-model
+          path: formal/.lake/build/bin/switch-model
+
+  verify:
+    name: mvnw verify (unit + propiedades + Testcontainers + E2E + cobertura)
+    needs: [teoremas]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: actions/download-artifact@v4
+        with:
+          name: switch-model
+          path: formal/.lake/build/bin
+      - run: chmod +x formal/.lake/build/bin/switch-model
+      - name: verify (el modelo Lean es obligatorio: Java y Lean tienen que coincidir)
+        run: ./mvnw -B -ntp verify -Dlean.model.required=true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reportes
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
+            e2e-tests/target/site/jacoco-aggregate/
+
+  sast:
+    name: Semgrep (SAST)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: semgrep
+        run: |
+          docker run --rm -v "$PWD:/src" semgrep/semgrep:1.110.0 semgrep scan --error --metrics=off \
+            --config p/java --config p/secrets --config p/dockerfile --config .semgrep.yml \
+            --exclude '**/target/**' --exclude 'formal/**'
+
+  imagenes:
+    name: imagenes + Trivy (CVE altas/criticas y configuracion)
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: docker/setup-buildx-action@v3
+      - name: build (docker-bake.hcl)
+        run: docker buildx bake --load
+      - name: trivy config (Dockerfile y Compose)
+        run: |
+          docker run --rm -v "$PWD:/src" aquasec/trivy:0.59.1 config --exit-code 1 --severity HIGH,CRITICAL /src
+      - name: trivy imagenes
+        run: |
+          for s in acquirer-gateway switch-router issuer-authorizer token-vault qr-service clearing-recon; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.59.1 image \
+              --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "mini-switch/$s:0.1.0-SNAPSHOT"
+          done

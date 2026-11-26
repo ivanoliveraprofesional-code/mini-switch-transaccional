@@ -137,7 +137,7 @@ class SwitchEndToEndIT {
                 "spring.flyway.enabled", "true",
                 "spring.flyway.locations", "classpath:db/migration/vault",
                 "vault.kek-base64", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-                "vault.index-key-base64", "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="));
+                "vault.index-key-base64", "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=")); // gitleaks:allow (clave fija solo de test)
         int vaultPort = Integer.parseInt(vault.getEnvironment().getProperty("local.server.port"));
 
         int grpcPort = freePort();

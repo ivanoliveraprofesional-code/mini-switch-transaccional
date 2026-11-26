@@ -1,0 +1,12 @@
+# Reglas por defecto de gitleaks + exclusiones de archivos que nunca van a git (y por eso no son una fuga).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "artefactos locales ignorados por .gitignore"
+paths = [
+  '''(^|/)target/''',
+  '''(^|/)\.lake/''',
+  '''deploy/compose/\.env$''',
+  '''deploy/compose/\.env\.example$''',  # plantilla: solo nombres de variables con valores vacios
+]

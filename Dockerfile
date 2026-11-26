@@ -31,12 +31,8 @@ RUN test -n "${SERVICE}" || (echo "falta --build-arg SERVICE=<modulo en services
 WORKDIR /src
 
 # 1) Fuentes (el .dockerignore deja solo POMs y src/main: ni tests, ni target/, ni secretos).
-COPY --link .mvn/wrapper/maven-wrapper.properties .mvn/wrapper/
-COPY --link mvnw pom.xml ./
-COPY --link libs/ libs/
-COPY --link services/ services/
-# Solo el POM: Maven tiene que poder leer todos los modulos del reactor (los tests E2E corren en CI, no aca).
-COPY --link e2e-tests/pom.xml e2e-tests/
+# El .dockerignore ya filtra: entran todos los pom.xml, src/main de libs y servicios, y nada mas.
+COPY --link . .
 
 # 2) Compilacion del servicio y sus librerias. Los tests corren en CI (./mvnw verify), no en el build de la imagen.
 RUN --mount=type=cache,target=/root/.m2,sharing=locked \
@@ -47,19 +43,29 @@ RUN --mount=type=cache,target=/root/.m2,sharing=locked \
 WORKDIR /layers
 RUN java -Djarmode=tools -jar /tmp/app.jar extract --layers --destination /layers
 
-# 4) JRE minima: modulos que realmente usa la app + los que se cargan por reflexion/ServiceLoader.
+# 4) JRE minima: modulos que realmente usa la app + los que se cargan por reflexion/ServiceLoader/nombre.
+#    jdk.charsets: jPOS (ISOUtil) pide el charset EBCDIC IBM1047 por nombre en su inicializador estatico; jdeps no
+#    lo detecta y sin el el gateway no puede desempaquetar ningun mensaje ISO 8583.
 RUN jdeps --ignore-missing-deps -q --recursive --multi-release 21 --print-module-deps \
           --class-path "/layers/dependencies/lib/*:/layers/snapshot-dependencies/lib/*" \
           /layers/application/app.jar > /tmp/modules \
  && echo "modulos jdeps: $(cat /tmp/modules)" \
- && jlink --add-modules "$(cat /tmp/modules),jdk.crypto.ec,jdk.management,jdk.management.agent,jdk.jfr,jdk.zipfs,jdk.naming.dns,jdk.localedata" \
+ && jlink --add-modules "$(cat /tmp/modules),jdk.charsets,jdk.crypto.ec,jdk.management,jdk.management.agent,jdk.jfr,jdk.zipfs,jdk.naming.dns,jdk.localedata" \
           --include-locales=en,es \
           --strip-debug --no-man-pages --no-header-files --compress=zip-6 --generate-cds-archive \
           --output /jre
 
 # 5) Health check (solo java.base).
 COPY --link docker/HealthCheck.java /tmp/health/
-RUN javac --release 21 -d /health /tmp/health/HealthCheck.java
+RUN javac --release 21 -d /health /tmp/health/HealthCheck.java \
+ && mkdir -p /data/saf
+# Falla el build si la JRE recortada no tiene lo que se carga por nombre (y que jdeps no ve).
+RUN mkdir -p /tmp/jrecheck \
+ && printf '%s\n' 'public class JreCheck { public static void main(String[] a) {' \
+      '  java.nio.charset.Charset.forName("IBM1047");' \
+      '  System.out.println("JRE ok: charset EBCDIC IBM1047 disponible (jPOS)"); } }' > /tmp/jrecheck/JreCheck.java \
+ && javac --release 21 -d /tmp/jrecheck /tmp/jrecheck/JreCheck.java \
+ && /jre/bin/java -cp /tmp/jrecheck JreCheck
 
 # 6) Layout final + entrenamiento de AppCDS con la misma JRE y las mismas rutas que en runtime.
 #    spring.context.exit=onRefresh: levanta el contexto y sale sin abrir puertos ni conectar a Kafka/Postgres.
@@ -102,6 +108,9 @@ COPY --link --from=build --chown=0:0 /layers/spring-boot-loader/ /app/
 COPY --link --from=build --chown=0:0 /layers/snapshot-dependencies/ /app/
 COPY --link --from=build --chown=0:0 /layers/application/ /app/
 COPY --link --from=build --chown=0:0 /app/app.jsa /app/app.jsa
+# Unico directorio escribible por la app (p. ej. el journal del SAF del gateway). Con dueno nonroot: un volumen
+# nombrado montado aca hereda ese dueno, asi que funciona con --read-only y sin correr nada como root.
+COPY --link --from=build --chown=65532:65532 --chmod=0700 /data /var/lib/mini-switch
 
 USER 65532:65532
 WORKDIR /app

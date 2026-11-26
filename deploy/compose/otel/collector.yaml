@@ -1,0 +1,40 @@
+# OTel Collector: recibe trazas OTLP de los servicios y las manda a Tempo.
+# Muestreo por cola: se guardan siempre las trazas con error o lentas, y el 10 % del resto.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  batch: {}
+  tail_sampling:
+    decision_wait: 5s
+    policies:
+      - name: errores
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: lentas
+        type: latency
+        latency: { threshold_ms: 300 }
+      - name: muestra
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true   # red interna obs; mTLS pendiente (ADR 0018)
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, tail_sampling, batch]
+      exporters: [otlp/tempo]

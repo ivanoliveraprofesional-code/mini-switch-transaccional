@@ -36,7 +36,7 @@ import java.util.function.Supplier;
 public final class AuthorizationEngine {
 
     private static final Logger log = LoggerFactory.getLogger(AuthorizationEngine.class);
-    private static final char[] AUTH_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
+    private static final char[] AUTH_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray(); // gitleaks:allow (alfabeto)
     /** Campo 38 del acuse de un reverso o advice (no es una autorizacion nueva). */
     static final String ACK_ID = "000000";
 

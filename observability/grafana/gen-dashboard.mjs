@@ -1,8 +1,8 @@
 // Genera dashboards/mini-switch.json. Uso (desde observability/grafana): node gen-dashboard.mjs dashboards/mini-switch.json
 import { writeFileSync } from "node:fs";
 
-const PROM = { type: "prometheus", uid: "${DS_PROMETHEUS}" };
-const LOKI = { type: "loki", uid: "${DS_LOKI}" };
+const PROM = { type: "prometheus", uid: "prometheus" };
+const LOKI = { type: "loki", uid: "loki" };
 const ENV = 'environment=~"$environment"';
 const FIN = `mti=~"020."`;
 let id = 1;
@@ -133,10 +133,6 @@ panels.push({
 next(12);
 
 const dashboard = {
-  __inputs: [
-    { name: "DS_PROMETHEUS", label: "Prometheus", type: "datasource", pluginId: "prometheus" },
-    { name: "DS_LOKI", label: "Loki", type: "datasource", pluginId: "loki" },
-  ],
   title: "Mini Switch Transaccional",
   uid: "mini-switch-overview",
   description: "Autorizaciones ISO 8583 de punta a punta: negocio, seguridad, dependencias, JVM y logs correlacionados por traza",
