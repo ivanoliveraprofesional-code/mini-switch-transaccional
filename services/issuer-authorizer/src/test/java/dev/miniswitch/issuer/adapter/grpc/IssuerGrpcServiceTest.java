@@ -82,7 +82,8 @@ class IssuerGrpcServiceTest {
     private GrpcServerLifecycle lifecycle(int port) {
         return new GrpcServerLifecycle(new IssuerProperties("America/Argentina/Buenos_Aires", port,
                 new IssuerProperties.Outbox(false, 500, 100)), engine, SwitchTelemetry.noop(), meters,
-                new StaticListableBeanFactory().getBeanProvider(ObservationRegistry.class));
+                new StaticListableBeanFactory().getBeanProvider(ObservationRegistry.class),
+                new StaticListableBeanFactory().getBeanProvider(dev.miniswitch.issuer.domain.ClearingService.class));
     }
 
     @Test

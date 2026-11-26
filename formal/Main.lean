@@ -10,6 +10,7 @@ import Switch
     REV  <terminal> <stan> <huella> <cuenta> <importe> <mac 0|1> <dispensado>   (0420 de la original terminal/stan)
     ADV  <terminal> <stan> <huella> <cuenta> <importe>                         (0120 de STIP de esa original)
     CRED <terminal> <stan> <huella> <cuenta> <importe>                         (0220: credito de un deposito QR)
+    CAP  <terminal> <stan>                                                     (clearing: captura del hold de esa original)
     QR   <w|d> <evento> ...   maquina de estados QR desde CREATED -> "QRS <estado> <aceptados 0/1> <escaneos>"
   Salida: una linea por comando ("OK" o el codigo de respuesta ISO) y al final, por cada cuenta
   abierta, "BAL <cuenta> <disponible> <holds> <intentos PIN>", seguido de "SUM <suma del ledger>".
@@ -61,6 +62,10 @@ def exec (s : State) (line : String) : Option (State × String) :=
       let t ← t.toNat?; let stan ← stan.toNat?; let fp ← fp.toNat?
       let a ← a.toNat?; let amt ← parseInt? amt
       let (s', resp) := credit s ⟨⟨t, stan, 3⟩, fp, a, amt, true, true, 0⟩
+      pure (s', resp.code)
+  | ["CAP", t, stan] => do
+      let t ← t.toNat?; let stan ← stan.toNat?
+      let (s', resp) := capture s ⟨t, stan, 0⟩
       pure (s', resp.code)
   | "QR" :: kind :: evs => do
       let k ← match kind with | "w" => some Qr.Kind.withdrawal | "d" => some Qr.Kind.deposit | _ => none

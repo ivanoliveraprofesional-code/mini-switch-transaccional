@@ -35,10 +35,13 @@ public class GrpcServerLifecycle implements SmartLifecycle {
     private final SwitchTelemetry telemetry;
     private final MeterRegistry meters;
     private final ObservationRegistry observations;
+    private final dev.miniswitch.issuer.domain.ClearingService clearing;
     private Server server;
 
     public GrpcServerLifecycle(IssuerProperties props, AuthorizationEngine engine, SwitchTelemetry telemetry,
-                               MeterRegistry meters, ObjectProvider<ObservationRegistry> observations) {
+                               MeterRegistry meters, ObjectProvider<ObservationRegistry> observations,
+                               ObjectProvider<dev.miniswitch.issuer.domain.ClearingService> clearing) {
+        this.clearing = clearing.getIfAvailable();
         this.props = props;
         this.engine = engine;
         this.telemetry = telemetry;
@@ -55,7 +58,7 @@ public class GrpcServerLifecycle implements SmartLifecycle {
         HealthStatusManager health = new HealthStatusManager();
         server = NettyServerBuilder.forPort(props.grpcPort())
                 .executor(Executors.newVirtualThreadPerTaskExecutor())
-                .addService(new IssuerGrpcService(engine, telemetry, meters))
+                .addService(new IssuerGrpcService(engine, clearing, telemetry, meters))
                 // span de servidor gRPC: continua la traza del router (traceparent/baggage en la metadata)
                 .intercept(new ObservationGrpcServerInterceptor(observations))
                 .addService(health.getHealthService())

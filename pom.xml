@@ -24,6 +24,7 @@
     <module>libs/payment-crypto</module>
     <module>libs/auth-api</module>
     <module>libs/switch-observability</module>
+    <module>libs/ledger-core</module>
     <module>services/hsm-mock</module>
     <module>services/token-vault</module>
     <module>services/issuer-authorizer</module>
@@ -121,6 +122,11 @@
       <dependency>
         <groupId>dev.miniswitch</groupId>
         <artifactId>switch-observability</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.miniswitch</groupId>
+        <artifactId>ledger-core</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

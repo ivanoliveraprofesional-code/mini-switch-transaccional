@@ -38,6 +38,7 @@ inductive Resp where
   | pinTriesExceeded    -- 75
   | duplicateCollision  -- 94 (misma clave, distinta huella)
   | reversed            -- 12 (original que llega despues de su reverso)
+  | notFound            -- 25 (no hay hold activo que capturar)
   deriving DecidableEq, Repr
 
 def Resp.code : Resp → String
@@ -51,6 +52,7 @@ def Resp.code : Resp → String
   | .pinTriesExceeded => "75"
   | .duplicateCollision => "94"
   | .reversed => "12"
+  | .notFound => "25"
 
 /-- Clave de idempotencia. `kind` 0: el 0200; 1: su reverso 0420; 2: su advice 0120 (mismo terminal y STAN). -/
 structure Key where
@@ -108,9 +110,11 @@ structure State where
   journals : List Journal
   holds : List Hold
   processed : List Processed
+  /-- Holds ya capturados en clearing (M5): no son plata retenida, pero si consumo del dia para el limite. -/
+  settled : List Hold := []
   deriving Repr
 
-def State.init : State := ⟨[], [], [], []⟩
+def State.init : State := ⟨[], [], [], [], []⟩
 
 def findAccount (a : AccountId) : List Account → Option Account
   | [] => none
@@ -141,7 +145,7 @@ def available (s : State) (a : AccountId) : Int := balanceOf a s.journals
 def ledgerBalance (s : State) (a : AccountId) : Int := available s a + heldFor a s.holds
 
 /-- Consumo del dia: todos los holds activos (incluidos los forzados y lo que quedo de un reverso parcial). -/
-def usedToday (s : State) (a : AccountId) : Int := heldFor a s.holds
+def usedToday (s : State) (a : AccountId) : Int := heldFor a s.holds + heldFor a s.settled
 
 def holdJournal (a : AccountId) (amt : Int) : Journal :=
   [⟨a, -amt⟩, ⟨holdTransit, amt⟩]
@@ -276,6 +280,37 @@ def advise (s : State) (r : Request) : State × Resp :=
             ({ s with processed := advAck r :: s.processed }, .approved)
           else (forcedHold s r acc.id (advAck r :: s.processed), .approved)
 
+/-! ## Clearing (M5): captura de holds -/
+
+def Key.capture (k : Key) : Key := { k with kind := 4 }
+
+/-- La transitoria de holds paga a la liquidacion con la red (en Java SYS-SETTLEMENT; en el modelo, la fuente externa
+    `fundingSource`). El cliente no cambia: ya se le desconto al retener. -/
+def captureJournal (amt : Int) : Journal := [⟨holdTransit, -amt⟩, ⟨fundingSource, amt⟩]
+
+/-- Quita el primer hold con esa clave (el mismo que encuentra `findHold`). -/
+def removeHold (k : Key) : List Hold → List Hold
+  | [] => []
+  | h :: rest => if h.key = k then rest else h :: removeHold k rest
+
+/-- Captura del hold de la original `k` (clearing). Sin hold activo (inexistente, o liberado por un reverso total: queda
+    con importe 0): 25 sin efecto. Un hold
+    forzado por STIP que la cuenta no cubre no se captura (51): queda como exposicion para conciliacion y se reintenta.
+    Idempotente: la clave `k.capture` queda registrada al capturar. -/
+def capture (s : State) (k : Key) : State × Resp :=
+  match lookupProcessed k.capture s.processed with
+  | some p => (s, p.resp)
+  | none =>
+    match findHold k s.holds with
+    | none => (s, .notFound)
+    | some h =>
+      if h.amount ≤ 0 ∨ (h.forced = true ∧ available s h.account + forcedFor h.account s.holds - h.amount < 0) then
+        (s, if h.amount ≤ 0 then .notFound else .insufficientFunds)
+      else ({ s with journals := post s.journals (captureJournal h.amount),
+                     holds := removeHold k s.holds,
+                     settled := h :: s.settled,
+                     processed := ⟨k.capture, 0, .approved⟩ :: s.processed }, .approved)
+
 inductive Op where
   | openAccount (a : AccountId) (limit : Int) (pin : Bool)
   | fund (a : AccountId) (amt : Nat)
@@ -283,6 +318,7 @@ inductive Op where
   | rev (r : Request)
   | adv (r : Request)
   | credit (r : Request)
+  | capture (k : Key)
   deriving Repr
 
 def step (s : State) : Op → State
@@ -292,6 +328,7 @@ def step (s : State) : Op → State
   | .rev r => (reverse s r).1
   | .adv r => (advise s r).1
   | .credit r => (credit s r).1
+  | .capture k => (capture s k).1
 
 def run (s : State) (ops : List Op) : State := ops.foldl step s
 
@@ -448,6 +485,20 @@ theorem credit_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals
   · exact h
   · exact decideCredit_preserves_sum s r h
 
+theorem captureJournal_balanced (amt : Int) : sumEntries (captureJournal amt) = 0 := by
+  simp only [captureJournal, sumEntries]; omega
+
+theorem capture_preserves_sum (s : State) (k : Key) (h : ledgerSum s.journals = 0) :
+    ledgerSum (capture s k).1.journals = 0 := by
+  unfold capture
+  split
+  · exact h
+  · split
+    · exact h
+    · split
+      · exact h
+      · exact post_preserves_zero _ _ h
+
 theorem step_preserves_sum (s : State) (op : Op) (h : ledgerSum s.journals = 0) :
     ledgerSum (step s op).journals = 0 := by
   cases op with
@@ -461,6 +512,7 @@ theorem step_preserves_sum (s : State) (op : Op) (h : ledgerSum s.journals = 0) 
   | rev r => exact reverse_preserves_sum s r h
   | adv r => exact advise_preserves_sum s r h
   | credit r => exact credit_preserves_sum s r h
+  | capture k => exact capture_preserves_sum s k h
 
 theorem run_preserves_sum (ops : List Op) :
     ∀ s : State, ledgerSum s.journals = 0 → ledgerSum (run s ops).journals = 0 := by
@@ -741,6 +793,79 @@ theorem credit_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonn
   · exact ⟨h, hh⟩
   · exact decideCredit_inv s r h hh
 
+theorem entriesBalanceOf_captureJournal (b : AccountId) (amt : Int) (hb : isSystem b = false) :
+    entriesBalanceOf b (captureJournal amt) = 0 := by
+  have h1 : fundingSource ≠ b := by
+    intro heq; subst heq; simp [isSystem] at hb
+  simp [captureJournal, entriesBalanceOf, holdTransit_ne b hb, h1]
+
+theorem mem_removeHold (k : Key) : ∀ (l : List Hold) (h : Hold), h ∈ removeHold k l → h ∈ l
+  | [], h, hm => by simp [removeHold] at hm
+  | x :: rest, h, hm => by
+    unfold removeHold at hm
+    split at hm
+    · exact List.mem_cons_of_mem _ hm
+    · rcases List.mem_cons.mp hm with he | hr
+      · subst he; simp
+      · exact List.mem_cons_of_mem _ (mem_removeHold k rest h hr)
+
+/-- Quitar el hold encontrado baja la exposicion forzada exactamente en su importe (si era forzado y de esa cuenta). -/
+theorem forcedFor_removeHold (k : Key) (a : AccountId) :
+    ∀ (l : List Hold) (h : Hold), findHold k l = some h →
+      forcedFor a (removeHold k l) = forcedFor a l - (if h.account = a ∧ h.forced = true then h.amount else 0)
+  | [], h, hf => by simp [findHold] at hf
+  | x :: rest, h, hf => by
+    unfold findHold at hf
+    by_cases hk : x.key = k
+    · simp [hk] at hf; subst hf
+      simp only [removeHold, hk, ite_true, forcedFor]
+      by_cases h1 : x.account = a <;> by_cases h2 : x.forced = true <;> simp [h1, h2] <;> omega
+    · simp [hk] at hf
+      have ih := forcedFor_removeHold k a rest h hf
+      simp only [removeHold, hk, ite_false, forcedFor, ih]
+      omega
+
+/-- La captura no cambia el disponible de ningun cliente: solo mueve plata entre cuentas de sistema. -/
+theorem capture_available (s : State) (k : Key) (b : AccountId) (hb : isSystem b = false) :
+    available (capture s k).1 b = available s b := by
+  unfold capture
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · simp only [available, post, captureJournal_balanced, ite_true, balanceOf_append]
+        simp [balanceOf, entriesBalanceOf_captureJournal b _ hb]
+
+theorem capture_inv (s : State) (k : Key) (h : NonNegative s) (hh : HoldsNonneg s) :
+    NonNegative (capture s k).1 ∧ HoldsNonneg (capture s k).1 := by
+  unfold capture
+  split
+  · exact ⟨h, hh⟩
+  · split
+    · exact ⟨h, hh⟩
+    · rename_i hold hf
+      split
+      · exact ⟨h, hh⟩
+      · rename_i hcov
+        refine ⟨?_, fun x hx => hh x (mem_removeHold k s.holds x hx)⟩
+        intro b hb
+        have hb0 := h b hb
+        simp only [available] at hb0 hcov ⊢
+        simp only [post, captureJournal_balanced, ite_true, balanceOf_append]
+        rw [forcedFor_removeHold k b s.holds hold hf]
+        have hz : balanceOf b [captureJournal hold.amount] = 0 := by
+          simp [balanceOf, entriesBalanceOf_captureJournal b _ hb]
+        rw [hz]
+        by_cases hab : hold.account = b ∧ hold.forced = true
+        · obtain ⟨hacc, hfor⟩ := hab
+          subst hacc
+          simp [hfor] at hcov
+          simp [hfor]
+          omega
+        · simp [hab]; omega
+
 theorem step_inv (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg s) :
     NonNegative (step s op) ∧ HoldsNonneg (step s op) := by
   cases op with
@@ -770,6 +895,7 @@ theorem step_inv (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg s) 
   | rev r => exact reverse_inv s r h hh
   | adv r => exact advise_inv s r h hh
   | credit r => exact credit_inv s r h hh
+  | capture k => exact capture_inv s k h hh
 
 /-- **Teorema 5b.** Despues de cualquier secuencia, el disponible de un cliente nunca baja de menos su exposicion
     STIP; en particular, sin advices de STIP nunca es negativo. -/
@@ -862,5 +988,46 @@ theorem credit_collision_no_effect (s : State) (r : Request) (p : Processed)
     (hl : lookupProcessed r.key s.processed = some p) (hf : p.fingerprint ≠ r.fingerprint) :
     credit s r = (s, .duplicateCollision) := by
   simp [credit, hl, hf]
+
+/-! ## Clearing (M5) -/
+
+/-- **Teorema 8a.** Capturar dos veces no mueve plata dos veces: la segunda captura devuelve lo mismo sin efecto. -/
+theorem capture_idempotent (s : State) (k : Key) : capture (capture s k).1 k = capture s k := by
+  cases hl : lookupProcessed k.capture s.processed with
+  | some p => simp [capture, hl]
+  | none =>
+    cases hf : findHold k s.holds with
+    | none => simp [capture, hl, hf]
+    | some h =>
+      by_cases hc : h.amount ≤ 0 ∨ (h.forced = true ∧ available s h.account + forcedFor h.account s.holds - h.amount < 0)
+      · simp [capture, hl, hf, hc]
+      · simp [capture, hl, hf, hc, lookupProcessed]
+
+/-- **Teorema 8b.** La captura nunca cambia el saldo disponible de un cliente (el debito ocurrio al retener). -/
+theorem capture_never_changes_clients (s : State) (k : Key) (b : AccountId) (hb : isSystem b = false) :
+    available (capture s k).1 b = available s b :=
+  capture_available s k b hb
+
+/-- **Teorema 8c.** Un reverso sin hold activo de su original no mueve plata (solo registra el acuse). Como la captura
+    saca el hold de la lista, un reverso que llega despues del clearing no devuelve dinero: se resuelve por contracargo,
+    fuera del switch. -/
+theorem reverse_without_hold_no_money (s : State) (r : Request) (h : findHold r.key s.holds = none) :
+    (reverse s r).1.journals = s.journals := by
+  unfold reverse
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · simp [h]
+
+/-- La captura aprobada saca el hold capturado: despues de capturar, el reverso de esa original no lo encuentra
+    (con un solo hold por clave, que es lo que garantizan las idempotencias del 0200 y del 0120). -/
+theorem capture_removes_hold (s : State) (k : Key) (h : Hold) (hf : findHold k s.holds = some h)
+    (hnone : lookupProcessed k.capture s.processed = none)
+    (hok : ¬ (h.amount ≤ 0 ∨ (h.forced = true ∧ available s h.account + forcedFor h.account s.holds - h.amount < 0))) :
+    (capture s k).1.holds = removeHold k s.holds := by
+  simp [capture, hnone, hf, hok]
 
 end Switch

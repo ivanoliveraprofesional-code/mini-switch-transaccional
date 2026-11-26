@@ -138,6 +138,51 @@ public class JdbcIssuerStore implements IssuerStore {
     }
 
     @Override
+    public Optional<String> holdStatus(UUID holdId) {
+        return jdbc.sql("SELECT status FROM hold WHERE hold_id = :id").param("id", holdId).query(String.class)
+                .optional();
+    }
+
+    @Override
+    public Optional<UUID> holdIdOf(IdempotencyKey k) {
+        return jdbc.sql("""
+                        SELECT hold_id FROM processed_message
+                         WHERE terminal_id = :t AND stan = :s AND local_date = :d AND mti_base = :m AND hold_id IS NOT NULL""")
+                .param("t", k.terminalId()).param("s", k.stan()).param("d", k.localDate()).param("m", k.mtiBase())
+                .query(UUID.class).optional();
+    }
+
+    @Override
+    public java.util.List<UUID> activeHoldsUpTo(LocalDate businessDate, int max) {
+        return jdbc.sql("""
+                        SELECT hold_id FROM hold WHERE status = 'ACTIVE' AND business_date <= :d
+                         ORDER BY created_at, hold_id LIMIT :max""")
+                .param("d", businessDate).param("max", max).query(UUID.class).list();
+    }
+
+    @Override
+    public long forcedExposure(String accountId) {
+        return jdbc.sql("""
+                        SELECT coalesce(sum(amount_minor), 0) FROM hold
+                         WHERE account_id = :a AND status = 'ACTIVE' AND stand_in""")
+                .param("a", accountId).query(Long.class).single();
+    }
+
+    @Override
+    public void markHoldCaptured(UUID holdId) {
+        int updated = jdbc.sql("UPDATE hold SET status = 'CAPTURED' WHERE hold_id = :id AND status = 'ACTIVE'")
+                .param("id", holdId).update();
+        if (updated != 1) {
+            throw new IllegalStateException("el hold " + holdId + " no estaba activo");
+        }
+    }
+
+    @Override
+    public long purgeProcessed(int retentionDays) {
+        return jdbc.sql("SELECT purge_processed_messages(:d)").param("d", retentionDays).query(Long.class).single();
+    }
+
+    @Override
     public void markHoldReleased(UUID holdId) {
         int updated = jdbc.sql("UPDATE hold SET status = 'RELEASED' WHERE hold_id = :id AND status = 'ACTIVE'")
                 .param("id", holdId).update();

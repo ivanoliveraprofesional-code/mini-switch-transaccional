@@ -326,6 +326,30 @@ class JdbcIssuerStoreIT {
         assertThat(reader.totalSum()).isZero();
     }
 
+    @Test
+    void c13_clearingEnPostgresCapturaUnaVezNoDevuelvePlataAnteUnReversoTardioYLaPurgaRespetaElMinimo() {
+        String[] c = newCustomer(40_000, 1_000_000);
+        AuthorizationRequest original = withdrawal(c[1], "T-C13", 1, 12_000);
+        engine.authorize(original);
+        var clearing = new dev.miniswitch.issuer.domain.ClearingService(db.appStore(), engine);
+        java.time.LocalDate day = java.time.LocalDate.now(java.time.ZoneId.of("America/Argentina/Buenos_Aires"));
+        var first = clearing.captureDay(day.plusDays(1));
+        assertThat(first.captured()).isGreaterThanOrEqualTo(1);
+        assertThat(engine.capture(original.idempotencyKey(), day).effect())
+                .isEqualTo(AuthorizationEngine.CaptureEffect.ALREADY_CAPTURED);
+        assertThat(db.app().sql("SELECT status FROM hold WHERE account_id = :a").param("a", c[0])
+                .query(String.class).single()).isEqualTo("CAPTURED");
+        assertThat(engine.reverse(original.asReversal()).effect()).isEqualTo(AuthorizationEngine.ReversalEffect.NO_EFFECT);
+        assertThat(db.app().sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
+                .param("a", c[0]).query(Long.class).single()).isEqualTo(28_000);
+        assertThat(reader.totalSum()).isZero();
+        // purga: el rol de la aplicacion solo puede purgar por la funcion, que exige >= 300 dias
+        assertThatThrownBy(() -> db.appStore().purgeProcessed(30)).rootCause().hasMessageContaining("300 dias");
+        assertThat(db.appStore().purgeProcessed(400)).isZero();
+        assertThatThrownBy(() -> db.app().sql("DELETE FROM processed_message").update())
+                .rootCause().hasMessageContaining("permission denied");
+    }
+
     private static <T> List<T> runConcurrently(int n, Callable<T> task) throws Exception {
         try (ExecutorService pool = Executors.newFixedThreadPool(n)) {
             CountDownLatch start = new CountDownLatch(1);

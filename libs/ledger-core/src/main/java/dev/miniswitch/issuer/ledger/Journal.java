@@ -53,6 +53,12 @@ public record Journal(UUID journalId, JournalKind kind, String reference, LocalD
                 List.of(new Posting(accountId, amount), new Posting(SystemAccounts.FUNDING, -amount)));
     }
 
+    /** Captura en clearing (M5): la transitoria de holds paga a la liquidacion con la red. El cliente no cambia. */
+    public static Journal capture(long amount, String reference, LocalDate businessDate, Instant now) {
+        return new Journal(UUID.randomUUID(), JournalKind.CAPTURE, reference, businessDate, now,
+                List.of(new Posting(SystemAccounts.HOLDS, -amount), new Posting(SystemAccounts.SETTLEMENT, amount)));
+    }
+
     public static Journal deposit(String accountId, long amount, String reference, LocalDate businessDate, Instant now) {
         return new Journal(UUID.randomUUID(), JournalKind.DEPOSIT, reference, businessDate, now,
                 List.of(new Posting(accountId, amount), new Posting(SystemAccounts.ATM_CASH, -amount)));

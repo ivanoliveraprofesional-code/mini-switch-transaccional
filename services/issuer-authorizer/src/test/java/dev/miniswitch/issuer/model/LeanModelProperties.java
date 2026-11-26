@@ -57,7 +57,20 @@ class LeanModelProperties {
     static final String PIN_BAD = "00000000000000BB";
 
     sealed interface Op permits Open, Fund, Auth, Rev, Adv, RevOfPrevious, AdvOfPrevious, AuthThenReverse,
-            AdviceBeforeOriginal, ReverseBeforeOriginal, PinAttack, Credit {
+            AdviceBeforeOriginal, ReverseBeforeOriginal, PinAttack, Credit, Cap, CapOfPrevious, AuthThenCapture {
+    }
+
+    /** Fondeo + 0200 + captura (a veces dos veces, a veces seguida de un reverso tardio). */
+    record AuthThenCapture(int terminal, int stan, long account, long amount, boolean twice, boolean thenReverse)
+            implements Op {
+    }
+
+    /** Clearing (M5): captura del hold de la original (terminal, stan). */
+    record Cap(int terminal, int stan) implements Op {
+    }
+
+    /** Captura de un 0200 anterior. */
+    record CapOfPrevious(int pick) implements Op {
     }
 
     /** Credito 0220 de un deposito QR verificado (M3). */
@@ -155,6 +168,27 @@ class LeanModelProperties {
                                 keepFor(a.amount(), r.keepPercent())));
                     }
                 }
+                case AuthThenCapture t -> {
+                    out.add(new Fund(t.account(), t.amount()));
+                    Auth a = new Auth(t.terminal(), t.stan(), t.account(), t.amount(), true, true);
+                    seen.add(a);
+                    out.add(a);
+                    out.add(new Cap(t.terminal(), t.stan()));
+                    if (t.twice()) {
+                        out.add(new Cap(t.terminal(), t.stan()));
+                    }
+                    if (t.thenReverse()) {
+                        out.add(new Rev(a.terminal(), a.stan(), a.account(), a.amount(), true, 0));
+                    }
+                }
+                case CapOfPrevious c -> {
+                    if (seen.isEmpty()) {
+                        out.add(new Cap(9, 999));
+                    } else {
+                        Auth a = seen.get(seen.size() - 1 - c.pick() % Math.min(seen.size(), 3));
+                        out.add(new Cap(a.terminal(), a.stan()));
+                    }
+                }
                 case AdvOfPrevious p -> {
                     if (!seen.isEmpty()) {
                         Auth a = seen.get(seen.size() - 1 - p.pick() % Math.min(seen.size(), 3));
@@ -215,7 +249,13 @@ class LeanModelProperties {
         Arbitrary<Op> credit = Combinators.combine(Arbitraries.integers().between(1, 2),
                 Arbitraries.integers().between(1, 4), account,
                 Arbitraries.longs().between(0, 20_000).edgeCases(c -> c.includeOnly(0L))).as(Credit::new);
+        Arbitrary<Op> authThenCapture = Combinators.combine(Arbitraries.integers().between(1, 2),
+                Arbitraries.integers().between(100, 140), known, Arbitraries.longs().between(1, 3_000),
+                Arbitraries.of(true, false), Arbitraries.of(true, false)).as(AuthThenCapture::new);
+        Arbitrary<Op> capOfPrevious = Arbitraries.integers().between(0, 1_000).map(CapOfPrevious::new);
         Arbitrary<List<Op>> body = Arbitraries.frequencyOf(
+                Tuple.of(2, capOfPrevious),
+                Tuple.of(1, authThenCapture),
                 Tuple.of(1, credit),
                 Tuple.of(1, reverseFirst), Tuple.of(1, pinAttack),
                 Tuple.of(2, fund), Tuple.of(4, auth), Tuple.of(1, rev), Tuple.of(2, revOfPrevious),
@@ -255,6 +295,12 @@ class LeanModelProperties {
             c.check(AuthorizationEngine.AdviceEffect.FORCED_HOLD).count((Integer n) -> n > 0);
             c.check(AuthorizationEngine.AdviceEffect.ALREADY_DECIDED).count((Integer n) -> n > 0);
             c.check(AuthorizationEngine.AdviceEffect.DUPLICATE).count((Integer n) -> n > 0);
+        });
+        Statistics.label("efecto de la captura").coverage(c -> {
+            c.check(AuthorizationEngine.CaptureEffect.CAPTURED).count((Integer n) -> n > 0);
+            c.check(AuthorizationEngine.CaptureEffect.ALREADY_CAPTURED).count((Integer n) -> n > 0);
+            c.check(AuthorizationEngine.CaptureEffect.NOT_FOUND).count((Integer n) -> n > 0);
+            c.check(AuthorizationEngine.CaptureEffect.UNCOVERED).count((Integer n) -> n > 0);
         });
         Statistics.label("respuesta del credito").coverage(c -> {
             for (String code : List.of("00", "13", "14", "94")) {
@@ -333,6 +379,12 @@ class LeanModelProperties {
                     Statistics.label("efecto del advice").collect(result.effect());
                     out.add(result.response().responseCode().code());
                 }
+                case Cap c -> {
+                    var result = engine.capture(new dev.miniswitch.common.auth.IdempotencyKey("TERM000" + c.terminal(),
+                            String.format("%06d", c.stan()), "1125", "0200"), java.time.LocalDate.now(clock));
+                    Statistics.label("efecto de la captura").collect(result.effect());
+                    out.add(result.code().code());
+                }
                 case Credit c -> {
                     String code = engine.credit(request("0220", c.terminal(), c.stan(), c.account(), c.amount(), null))
                             .responseCode().code();
@@ -370,6 +422,7 @@ class LeanModelProperties {
                             + r.account() + " " + r.amount() + " " + (r.macValid() ? 1 : 0) + " " + r.keep();
                     case Adv a -> "ADV " + a.terminal() + " " + a.stan() + " " + fp(a.account(), a.amount()) + " "
                             + a.account() + " " + a.amount();
+                    case Cap c -> "CAP " + c.terminal() + " " + c.stan();
                     case Credit c -> "CRED " + c.terminal() + " " + c.stan() + " " + fp(c.account(), c.amount()) + " "
                             + c.account() + " " + c.amount();
                     default -> throw new IllegalStateException("sin resolver: " + op);

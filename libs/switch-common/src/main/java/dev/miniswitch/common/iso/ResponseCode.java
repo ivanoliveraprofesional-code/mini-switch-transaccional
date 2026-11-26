@@ -11,6 +11,8 @@ public enum ResponseCode {
     INVALID_TRANSACTION("12"),
     INVALID_AMOUNT("13"),
     INVALID_CARD("14"),
+    /** No se encuentra el registro original (clearing: no hay hold activo que capturar). */
+    UNABLE_TO_LOCATE("25"),
     FORMAT_ERROR("30"),
     INSUFFICIENT_FUNDS("51"),
     INCORRECT_PIN("55"),

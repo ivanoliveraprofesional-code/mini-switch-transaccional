@@ -7,6 +7,7 @@ import dev.miniswitch.api.issuer.v1.IssuerAuthorizationGrpc;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.auth.AuthorizationResponse;
 import dev.miniswitch.issuer.domain.AuthorizationEngine;
+import dev.miniswitch.issuer.domain.ClearingService;
 import dev.miniswitch.observability.SwitchTelemetry;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
@@ -32,12 +33,19 @@ public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizati
     private final AuthorizationEngine engine;
     private final SwitchTelemetry telemetry;
     private final MeterRegistry meters;
+    private final ClearingService clearing;
 
     public IssuerGrpcService(AuthorizationEngine engine) {
-        this(engine, SwitchTelemetry.noop(), new SimpleMeterRegistry());
+        this(engine, null, SwitchTelemetry.noop(), new SimpleMeterRegistry());
     }
 
     public IssuerGrpcService(AuthorizationEngine engine, SwitchTelemetry telemetry, MeterRegistry meters) {
+        this(engine, null, telemetry, meters);
+    }
+
+    public IssuerGrpcService(AuthorizationEngine engine, ClearingService clearing, SwitchTelemetry telemetry,
+                             MeterRegistry meters) {
+        this.clearing = clearing;
         this.engine = engine;
         this.telemetry = telemetry;
         this.meters = meters;
@@ -182,6 +190,38 @@ public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizati
             }
         } finally {
             MDC.remove("rrn");
+        }
+    }
+
+    @Override
+    public void capture(dev.miniswitch.api.issuer.v1.CaptureRequest request,
+                        StreamObserver<dev.miniswitch.api.issuer.v1.CaptureSummary> out) {
+        if (clearing == null) {
+            out.onError(Status.UNIMPLEMENTED.withDescription("clearing no habilitado").asRuntimeException());
+            return;
+        }
+        java.time.LocalDate day;
+        try {
+            day = java.time.LocalDate.parse(request.getBusinessDate());
+        } catch (java.time.format.DateTimeParseException e) {
+            out.onError(Status.INVALID_ARGUMENT.withDescription("fecha de negocio invalida").asRuntimeException());
+            return;
+        }
+        try (var u = telemetry.start("issuer.clearing", null)) {
+            try {
+                ClearingService.Summary s = clearing.captureDay(day);
+                u.low("outcome", s.uncovered() > 0 ? "with_exposure" : "ok");
+                meters.counter("switch.issuer.captured_holds").increment(s.captured());
+                out.onNext(dev.miniswitch.api.issuer.v1.CaptureSummary.newBuilder()
+                        .setBusinessDate(day.toString()).setCaptured(s.captured())
+                        .setCapturedAmountMinor(s.capturedAmount()).setUncovered(s.uncovered())
+                        .setUncoveredAmountMinor(s.uncoveredAmount()).setAlreadyCaptured(s.alreadyCaptured()).build());
+                out.onCompleted();
+            } catch (RuntimeException e) {
+                log.error("error en el clearing de {}", day, e);
+                u.error(e);
+                out.onError(Status.INTERNAL.withDescription("error interno").asRuntimeException());
+            }
         }
     }
 }

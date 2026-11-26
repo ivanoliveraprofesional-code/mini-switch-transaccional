@@ -74,4 +74,28 @@ public class IssuerConfiguration {
     FundingService fundingService(IssuerStore store, TransactionRunner tx, Clock clock) {
         return new FundingService(store, tx, clock);
     }
+
+    @Bean
+    dev.miniswitch.issuer.domain.ClearingService clearingService(IssuerStore store, AuthorizationEngine engine) {
+        return new dev.miniswitch.issuer.domain.ClearingService(store, engine);
+    }
+
+    /** Purga diaria de idempotencia (M5). La base rechaza retenciones de menos de 300 dias. */
+    @Bean
+    PurgeJob purgeJob(dev.miniswitch.issuer.domain.ClearingService clearing,
+                      @org.springframework.beans.factory.annotation.Value("${issuer.maintenance.retention-days:400}")
+                      int retentionDays) {
+        return new PurgeJob(clearing, retentionDays);
+    }
+
+    public record PurgeJob(dev.miniswitch.issuer.domain.ClearingService clearing, int retentionDays) {
+        @org.springframework.scheduling.annotation.Scheduled(cron = "${issuer.maintenance.purge-cron:0 30 3 * * *}")
+        public void run() {
+            try {
+                clearing.purgeProcessed(retentionDays);
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(PurgeJob.class).error("fallo la purga de idempotencia", e);
+            }
+        }
+    }
 }

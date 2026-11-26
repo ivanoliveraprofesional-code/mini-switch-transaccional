@@ -31,6 +31,7 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
     private List<PostedJournal> journals = new ArrayList<>();
     private List<Hold> holds = new ArrayList<>();
     private List<Hold> released = new ArrayList<>();
+    private List<Hold> captured = new ArrayList<>();
     private Map<IdempotencyKey, Processed> processed = new HashMap<>();
     private Map<IdempotencyKey, String> pendingFingerprints = new HashMap<>();
     private List<OutboxEvent> outbox = new ArrayList<>();
@@ -122,6 +123,50 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
     }
 
     @Override
+    public Optional<String> holdStatus(UUID holdId) {
+        if (holds.stream().anyMatch(h -> h.holdId().equals(holdId))) {
+            return Optional.of("ACTIVE");
+        }
+        if (captured.stream().anyMatch(h -> h.holdId().equals(holdId))) {
+            return Optional.of("CAPTURED");
+        }
+        return released.stream().anyMatch(h -> h.holdId().equals(holdId)) ? Optional.of("RELEASED") : Optional.empty();
+    }
+
+    @Override
+    public Optional<UUID> holdIdOf(IdempotencyKey originalKey) {
+        Processed p = processed.get(originalKey);
+        return p == null ? Optional.empty() : Optional.ofNullable(p.holdId());
+    }
+
+    @Override
+    public List<UUID> activeHoldsUpTo(LocalDate businessDate, int max) {
+        return holds.stream().filter(h -> !h.businessDate().isAfter(businessDate)).map(Hold::holdId).limit(max)
+                .toList();
+    }
+
+    @Override
+    public long forcedExposure(String accountId) {
+        return holds.stream().filter(h -> h.accountId().equals(accountId) && h.standIn()).mapToLong(Hold::amount).sum();
+    }
+
+    @Override
+    public void markHoldCaptured(UUID holdId) {
+        Hold h = lockActiveHold(holdId).orElseThrow(() -> new IllegalStateException("hold no activo"));
+        holds.remove(h);
+        captured.add(h);
+    }
+
+    @Override
+    public long purgeProcessed(int retentionDays) {
+        return 0;
+    }
+
+    public List<Hold> captured() {
+        return List.copyOf(captured);
+    }
+
+    @Override
     public void markHoldReleased(UUID holdId) {
         Hold h = lockActiveHold(holdId).orElseThrow(() -> new IllegalStateException("hold no activo"));
         holds.remove(h);
@@ -183,7 +228,7 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
 
     @Override
     public long usedToday(String accountId, LocalDate businessDate) {
-        return holds.stream()
+        return java.util.stream.Stream.concat(holds.stream(), captured.stream())
                 .filter(h -> h.accountId().equals(accountId) && h.businessDate().equals(businessDate))
                 .mapToLong(Hold::amount).sum();
     }

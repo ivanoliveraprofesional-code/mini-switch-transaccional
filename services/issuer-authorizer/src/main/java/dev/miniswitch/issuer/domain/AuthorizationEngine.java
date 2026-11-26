@@ -409,6 +409,58 @@ public final class AuthorizationEngine {
         return response;
     }
 
+    // ------------------------------------------------------------------------------------------- captura (M5)
+
+    public enum CaptureEffect { CAPTURED, ALREADY_CAPTURED, NOT_FOUND, UNCOVERED }
+
+    public record CaptureResult(CaptureEffect effect, ResponseCode code, long amount) {
+    }
+
+    /** Captura del hold de la original con esa clave ({@code Switch.capture} en Lean). */
+    public CaptureResult capture(IdempotencyKey originalKey, LocalDate businessDate) {
+        return store.holdIdOf(originalKey).map(id -> captureHold(id, businessDate))
+                .orElse(new CaptureResult(CaptureEffect.NOT_FOUND, ResponseCode.UNABLE_TO_LOCATE, 0));
+    }
+
+    /**
+     * Clearing de un hold: la transitoria paga a la liquidacion con la red (journal CAPTURE) y el hold queda CAPTURED.
+     * El cliente no cambia (teorema 8b). Idempotente (8a): un hold ya capturado responde 00 sin efecto; uno liberado o
+     * inexistente, 25. Un hold de STIP que la cuenta no cubre no se captura (51): queda como exposicion para la
+     * conciliacion y se reintenta en el proximo clearing. Locks: cuenta → hold → cabeza (mismo orden que el reverso).
+     */
+    public CaptureResult captureHold(UUID holdId, LocalDate businessDate) {
+        return tx.inTransaction(() -> {
+            Optional<Hold> active = store.lockActiveHold(holdId);
+            if (active.isEmpty()) {
+                return "CAPTURED".equals(store.holdStatus(holdId).orElse(null))
+                        ? new CaptureResult(CaptureEffect.ALREADY_CAPTURED, ResponseCode.APPROVED, 0)
+                        : new CaptureResult(CaptureEffect.NOT_FOUND, ResponseCode.UNABLE_TO_LOCATE, 0);
+            }
+            Hold h = active.get();
+            if (h.standIn() && store.availableBalance(h.accountId()) + store.forcedExposure(h.accountId())
+                    - h.amount() < 0) {
+                log.warn("hold de STIP {} sin cobertura en la cuenta: no se captura (exposicion)", holdId);
+                return new CaptureResult(CaptureEffect.UNCOVERED, ResponseCode.INSUFFICIENT_FUNDS, h.amount());
+            }
+            Instant now = clock.instant();
+            PostedJournal posted = store.append(Journal.capture(h.amount(), h.rrn(), businessDate, now));
+            store.markHoldCaptured(h.holdId());
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("holdId", h.holdId().toString());
+            payload.put("accountId", h.accountId());
+            payload.put("amount", h.amount());
+            payload.put("rrn", h.rrn());
+            payload.put("terminalId", h.terminalId());
+            payload.put("stan", h.stan());
+            payload.put("holdBusinessDate", h.businessDate().toString());
+            payload.put("businessDate", businessDate.toString());
+            payload.put("journalSeq", posted.seq());
+            payload.put("standIn", h.standIn());
+            store.enqueue(new OutboxEvent(UUID.randomUUID(), h.accountId(), "HoldCaptured", payload, now));
+            return new CaptureResult(CaptureEffect.CAPTURED, ResponseCode.APPROVED, h.amount());
+        });
+    }
+
     // ------------------------------------------------------------------------------------------- utilidades
 
     private static AuthorizationResponse ack(AuthorizationRequest req) {

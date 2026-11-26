@@ -23,3 +23,6 @@ import Switch.Qr
 #print axioms Switch.Qr.token_consumed_at_most_once
 #print axioms Switch.Qr.exactly_one_final
 #print axioms Switch.Qr.every_session_closes
+#print axioms Switch.capture_idempotent
+#print axioms Switch.capture_never_changes_clients
+#print axioms Switch.reverse_without_hold_no_money

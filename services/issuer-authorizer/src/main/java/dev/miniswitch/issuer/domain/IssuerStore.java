@@ -92,4 +92,24 @@ public interface IssuerStore {
     void createHold(Hold hold);
 
     void enqueue(OutboxEvent event);
+
+    // ---------------------------------------------------------------- clearing (M5)
+
+    /** Estado del hold (ACTIVE, RELEASED, CAPTURED) sin bloquear nada. */
+    Optional<String> holdStatus(UUID holdId);
+
+    /** Hold creado por la original con esa clave (via processed_message.hold_id). */
+    Optional<UUID> holdIdOf(IdempotencyKey originalKey);
+
+    /** Holds activos con fecha de negocio hasta {@code businessDate}, en orden de creacion. */
+    java.util.List<UUID> activeHoldsUpTo(LocalDate businessDate, int max);
+
+    /** Exposicion por STIP de la cuenta: suma de holds forzados activos ({@code forcedFor} en Lean). */
+    long forcedExposure(String accountId);
+
+    /** ACTIVE -> CAPTURED. Falla si el hold no estaba activo. */
+    void markHoldCaptured(UUID holdId);
+
+    /** Borra registros de idempotencia mas viejos que la retencion (minimo 300 dias: la clave usa MMDD). */
+    long purgeProcessed(int retentionDays);
 }

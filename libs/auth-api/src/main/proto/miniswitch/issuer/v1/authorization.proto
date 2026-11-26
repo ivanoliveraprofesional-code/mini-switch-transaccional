@@ -24,6 +24,23 @@ service IssuerAuthorization {
   // Credito 0220 (codigo 21) de un deposito QR verificado (spec M3). Lo origina solo qr-service. Idempotente por
   // (terminal_id, stan, local_date, 0220): un reintento devuelve la respuesta original y no acredita dos veces.
   rpc Credit(AuthorizeRequest) returns (AuthorizeResponse);
+
+  // Clearing del dia (spec M5): captura todos los holds activos con fecha de negocio hasta business_date. Lo origina
+  // solo clearing-recon. Idempotente: correrlo dos veces no captura nada nuevo.
+  rpc Capture(CaptureRequest) returns (CaptureSummary);
+}
+
+message CaptureRequest {
+  string business_date = 1;   // YYYY-MM-DD
+}
+
+message CaptureSummary {
+  string business_date = 1;
+  int32 captured = 2;
+  int64 captured_amount_minor = 3;
+  int32 uncovered = 4;              // holds de STIP sin cobertura: quedan como exposicion
+  int64 uncovered_amount_minor = 5;
+  int32 already_captured = 6;
 }
 
 message AuthorizeRequest {
