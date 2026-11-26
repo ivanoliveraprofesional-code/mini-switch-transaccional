@@ -15,13 +15,17 @@ agentes bajo diseño y revisión humana.
 
 | Milestone | Estado |
 |---|---|
-| M0 | Repo, `CLAUDE.md`, esqueleto de servicios, **Dockerfile** e imágenes. Compose/CI/Terraform los arma el humano |
-| M1 | 0200/0210 + ledger + idempotencia, probado **de punta a punta** con Kafka y Postgres reales |
-| M2 | **Reversos 0420**, store-and-forward por Kafka, reverso antes que la original (teoremas 3 y 3b). Pendiente: STIP, reversos parciales, SAF durable en el gateway |
-| Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard y alertas |
-| M3–M6 | No empezados (ver [Qué falta](#qué-falta)) |
+| M0 | Repo git (en `D:`), `CLAUDE.md`, Dockerfile e imágenes, **Compose completo** con observabilidad, **CI** (workflow + `scripts/ci.sh`) |
+| M1 | 0200/0210 + ledger + idempotencia + **PIN verificado en el CDE** (propuesta A, ADR 0024) |
+| M2 | Reversos 0420 totales y **parciales** (campo 95), SAF **durable** en el gateway, reverso antes que la original, **STIP** sin PIN con advices 0120 (ADR 0025) |
+| M3 | **QR** de un solo uso (EMVCo + HMAC), máquina de estados (teorema 4), saga con el emisor, depósitos verificados (ADR 0026) |
+| M5 | **Clearing** (captura), verificación independiente y anclaje de la cadena, archivo, **conciliación tripartita**, purga de idempotencia |
+| Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (39 paneles) y 17 alertas |
+| Lean | **22 teoremas** sin `sorryAx`; Java == Lean por tests basados en modelo (emisor y QR) |
+| M4, M6 | No empezados: chaos tests y carga (M4); Terraform en aws-emulator, pentest y write-up (M6) |
 
-Specs y ADRs son **borradores del agente pendientes de revisión humana** (estado `Propuesto`).
+Specs y ADRs nuevos son **borradores del agente pendientes de revisión humana** (estado `Propuesto`), salvo el
+ADR 0024 (PIN), decidido por el humano. Operación local, demo y CI: [docs/operacion-local.md](docs/operacion-local.md).
 
 ## Diagramas
 
@@ -419,30 +423,24 @@ lectura, sin capabilities y con 512 MB; el 100 % de su stdout es JSON. Tamaños:
 ## Qué falta
 
 **Decisiones pendientes del humano**
-- Verificación de PIN: hoy se traduce pero no se verifica. Propuestas en
-  [`docs/specs/pin-verificacion-propuestas.md`](docs/specs/pin-verificacion-propuestas.md) (recomendación: servicio de
-  verificación en el CDE con PVV/offset por token, y verificación en el adquirente como fallback de STIP).
-- Revisión de specs M1/M2 y ADRs 0002–0007, 0011, 0021–0023 (todos `Propuesto`).
+- Revisión de specs (M2, M3, M5) y ADRs `Propuesto` (0002–0007, 0011, 0021–0023, 0025, 0026).
+- Remoto del repo: hoy vive solo en local; el workflow de CI queda listo para cuando tenga remoto (fijar las actions
+  por SHA al publicarlo).
 
-**M2 (restante)**
-- SAF durable en el gateway: si Kafka está caído, los reversos quedan en memoria y se pierden si el gateway reinicia
-  (hay métrica y alerta).
-- STIP con límites reducidos y advices 0120; reversos parciales (campo 95, dispensado parcial).
+**Seguridad (lo más importante que falta)**
+- **mTLS** en terminales, gRPC, Kafka, vault, qr-service y recon (ADR 0018): hoy la identidad interna es un header
+  (`X-Caller`) que solo protege la segmentación de red.
+- **OAuth 2.1 / FAPI 2.0** para la wallet (hoy el `walletId` va en la ruta) y rate limiting por usuario.
+- KMS real, DUKPT, pgaudit, control dual, runbooks; archivo de clearing a S3 con object lock.
 
-**Infraestructura y pipeline (a cargo del humano)**
-- Docker Compose, CI (con `lake build` y `-Dlean.model.required=true`), Terraform, Helm.
-- Colector OpenTelemetry, Prometheus, Loki, Tempo y Grafana (el dashboard y las alertas ya están).
-- Supply chain: gitleaks, SBOM + Trivy sobre las imágenes, Semgrep, checkov, fuzzing Jazzer, ZAP.
-- El proyecto no es un repositorio git todavía.
-
-**Seguridad**
-- mTLS en terminales, gRPC, Kafka y token-vault (ADR 0018); el vault identifica al llamador por header.
-- KMS real, DUKPT, pgaudit, control dual, runbooks, anclas externas de la cadena de hash.
+**Funcional**
+- Contracargos y devoluciones de `DEBITO_SIN_DISPENSADO` (fuera del switch); reverso parcial de una extracción QR.
+- Contador diario de STIP compartido entre instancias del router (hoy en memoria).
+- El evento del outbox abre una traza nueva: falta enlazarlo con la autorización original.
 
 **Milestones siguientes**
-- **M3** QR, **M4** chaos (Toxiproxy) y carga a 500 TPS, **M5** clearing, conciliación y purga de
-  `processed_message`, **M6** Terraform en el emulador, pentest y write-up.
-- El evento del outbox abre una traza nueva: falta enlazarlo con la autorización original.
+- **M4** chaos tests (Toxiproxy) y carga a 500 TPS; **M6** Terraform en el emulador, pentest desde ARTEX y write-up.
+- Terraform y Helm: a cargo del humano.
 
 ## Requisitos y build
 - JDK 21, Docker (Testcontainers). Maven no hace falta: `./mvnw` (o `mvnw.cmd` en Windows).

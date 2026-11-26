@@ -103,6 +103,81 @@ class IssuerGrpcServiceTest {
                 .as("solo los aprobados suman volumen").isEqualTo(1);
     }
 
+    /** Observador generico para los RPC que no devuelven AuthorizeResponse. */
+    static final class Recorder<T> implements StreamObserver<T> {
+        final List<T> values = new ArrayList<>();
+        Throwable error;
+
+        @Override
+        public void onNext(T v) {
+            values.add(v);
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            error = t;
+        }
+
+        @Override
+        public void onCompleted() {
+        }
+    }
+
+    @Test
+    void creditoAcreditaUnaVezYRechazaLoQueNoEsUnCredito() {
+        var svc = new IssuerGrpcService(engine, SwitchTelemetry.noop(), meters);
+        var credit = new AuthorizationRequest("0220", "210000", new PanToken(TOKEN), Money.of(5_000, "032"),
+                "1125134900", "000010", "104900", "1125", "533010000010", "QRSRV001", "ATM00001", null);
+        Capture ok = new Capture();
+        svc.credit(AuthorizationMessages.toProto(credit), ok);
+        assertThat(ok.values).singleElement().satisfies(r -> assertThat(r.getResponseCode()).isEqualTo("00"));
+        Capture again = new Capture();
+        svc.credit(AuthorizationMessages.toProto(credit), again);
+        assertThat(store.balanceOf("ACC-1")).isEqualTo(35_000);
+        Capture notCredit = new Capture();
+        svc.credit(AuthorizationMessages.toProto(withdrawal("000011", 1)), notCredit);
+        assertThat(Status.fromThrowable(notCredit.error).getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+    }
+
+    @Test
+    void captureDelDiaConExclusionesFechaInvalidaYSinClearingHabilitado() {
+        engine.authorize(withdrawal("000001", 10_000));
+        engine.authorize(withdrawal("000002", 2_000));
+        var svc = new IssuerGrpcService(engine, new dev.miniswitch.issuer.domain.ClearingService(store, engine),
+                SwitchTelemetry.noop(), meters);
+        var out = new Recorder<dev.miniswitch.api.issuer.v1.CaptureSummary>();
+        svc.capture(dev.miniswitch.api.issuer.v1.CaptureRequest.newBuilder().setBusinessDate("2026-11-25")
+                .addExclude(dev.miniswitch.api.issuer.v1.HoldRef.newBuilder().setTerminalId("ATM00001").setStan("000002"))
+                .build(), out);
+        assertThat(out.values).singleElement().satisfies(s -> {
+            assertThat(s.getCaptured()).isEqualTo(1);
+            assertThat(s.getCapturedAmountMinor()).isEqualTo(10_000);
+        });
+        assertThat(meters.counter("switch.issuer.captured_holds").count()).isEqualTo(1);
+
+        var bad = new Recorder<dev.miniswitch.api.issuer.v1.CaptureSummary>();
+        svc.capture(dev.miniswitch.api.issuer.v1.CaptureRequest.newBuilder().setBusinessDate("25/11").build(), bad);
+        assertThat(Status.fromThrowable(bad.error).getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+
+        var off = new Recorder<dev.miniswitch.api.issuer.v1.CaptureSummary>();
+        new IssuerGrpcService(engine).capture(dev.miniswitch.api.issuer.v1.CaptureRequest.newBuilder()
+                .setBusinessDate("2026-11-25").build(), off);
+        assertThat(Status.fromThrowable(off.error).getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
+    }
+
+    @Test
+    void laPurgaProgramadaNoTiraElProcesoSiLaBaseFalla() {
+        var clearing = new dev.miniswitch.issuer.domain.ClearingService(store, engine);
+        new dev.miniswitch.issuer.config.IssuerConfiguration.PurgeJob(clearing, 400).run();
+        var broken = new dev.miniswitch.issuer.domain.ClearingService(new InMemoryIssuerStore() {
+            @Override
+            public long purgeProcessed(int retentionDays) {
+                throw new IllegalStateException("la base rechaza");
+            }
+        }, engine);
+        new dev.miniswitch.issuer.config.IssuerConfiguration.PurgeJob(broken, 10).run();
+    }
+
     @Test
     void solicitudInvalidaEsInvalidArgument() {
         Capture out = new Capture();
