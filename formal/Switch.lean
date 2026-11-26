@@ -1,6 +1,7 @@
 import Switch.Ledger
 import Switch.Authorizer
 import Switch.HashChain
+import Switch.Qr
 
 /-! Auditoria de axiomas: ningun teorema puede depender de `sorryAx`. El pipeline falla si aparece. -/
 #print axioms Switch.ledger_always_balanced
@@ -17,3 +18,8 @@ import Switch.HashChain
 #print axioms Switch.advise_idempotent
 #print axioms Switch.pin_blocked_no_money
 #print axioms Switch.advice_then_late_original_no_double_debit
+#print axioms Switch.credit_idempotent
+#print axioms Switch.credit_collision_no_effect
+#print axioms Switch.Qr.token_consumed_at_most_once
+#print axioms Switch.Qr.exactly_one_final
+#print axioms Switch.Qr.every_session_closes

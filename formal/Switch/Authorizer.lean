@@ -190,6 +190,27 @@ def fund (s : State) (a : AccountId) (amt : Nat) : State :=
   if isSystem a then s
   else { s with journals := post s.journals [⟨a, (amt : Int)⟩, ⟨fundingSource, -(amt : Int)⟩] }
 
+/-- Asiento del credito de un deposito QR verificado (M3). La caja de las terminales se abstrae con la fuente externa
+    `fundingSource` (en Java es SYS-ATM-CASH): la comparacion Java == Lean es sobre clientes y la suma del ledger. -/
+def creditJournal (a : AccountId) (amt : Int) : Journal := [⟨a, amt⟩, ⟨fundingSource, -amt⟩]
+
+/-- Decision del credito (0220, spec M3): 13 → 14 → asiento. Sin limite diario ni fondos: entra dinero. -/
+def decideCredit (s : State) (r : Request) : State × Resp :=
+  if r.amount ≤ 0 then (s, .invalidAmount)
+  else match findAccount r.account s.accounts with
+    | none => (s, .invalidCard)
+    | some acc =>
+      if isSystem acc.id then (s, .invalidCard)
+      else ({ s with journals := post s.journals (creditJournal acc.id r.amount) }, .approved)
+
+/-- Credito con idempotencia: misma clave y misma huella ⇒ misma respuesta; distinta huella ⇒ 94 sin efecto. -/
+def credit (s : State) (r : Request) : State × Resp :=
+  match lookupProcessed r.key s.processed with
+  | some p => (s, if p.fingerprint = r.fingerprint then p.resp else .duplicateCollision)
+  | none =>
+    let d := decideCredit s r
+    ({ d.1 with processed := ⟨r.key, r.fingerprint, d.2⟩ :: d.1.processed }, d.2)
+
 /-! ## Reversos (M2) -/
 
 /-- Primer hold con esa clave (a lo sumo hay uno: la clave de la original se procesa una vez). -/
@@ -261,6 +282,7 @@ inductive Op where
   | auth (r : Request)
   | rev (r : Request)
   | adv (r : Request)
+  | credit (r : Request)
   deriving Repr
 
 def step (s : State) : Op → State
@@ -269,6 +291,7 @@ def step (s : State) : Op → State
   | .auth r => (authorize s r).1
   | .rev r => (reverse s r).1
   | .adv r => (advise s r).1
+  | .credit r => (credit s r).1
 
 def run (s : State) (ops : List Op) : State := ops.foldl step s
 
@@ -404,6 +427,27 @@ theorem advise_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals
           · exact h
           · exact post_preserves_zero _ _ h
 
+theorem creditJournal_balanced (a : AccountId) (amt : Int) : sumEntries (creditJournal a amt) = 0 := by
+  simp only [creditJournal, sumEntries]; omega
+
+theorem decideCredit_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals = 0) :
+    ledgerSum (decideCredit s r).1.journals = 0 := by
+  unfold decideCredit
+  split
+  · exact h
+  · split
+    · exact h
+    · split
+      · exact h
+      · exact post_preserves_zero _ _ h
+
+theorem credit_preserves_sum (s : State) (r : Request) (h : ledgerSum s.journals = 0) :
+    ledgerSum (credit s r).1.journals = 0 := by
+  unfold credit
+  split
+  · exact h
+  · exact decideCredit_preserves_sum s r h
+
 theorem step_preserves_sum (s : State) (op : Op) (h : ledgerSum s.journals = 0) :
     ledgerSum (step s op).journals = 0 := by
   cases op with
@@ -416,6 +460,7 @@ theorem step_preserves_sum (s : State) (op : Op) (h : ledgerSum s.journals = 0) 
   | auth r => exact authorize_preserves_sum s r h
   | rev r => exact reverse_preserves_sum s r h
   | adv r => exact advise_preserves_sum s r h
+  | credit r => exact credit_preserves_sum s r h
 
 theorem run_preserves_sum (ops : List Op) :
     ∀ s : State, ledgerSum s.journals = 0 → ledgerSum (run s ops).journals = 0 := by
@@ -667,6 +712,35 @@ theorem advise_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonn
           · exact ⟨h, hh⟩
           · exact forced_ok _ _ hpos
 
+theorem decideCredit_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonneg s) :
+    NonNegative (decideCredit s r).1 ∧ HoldsNonneg (decideCredit s r).1 := by
+  unfold decideCredit
+  split
+  · exact ⟨h, hh⟩
+  · rename_i hamt
+    split
+    · exact ⟨h, hh⟩
+    · rename_i acc _
+      split
+      · exact ⟨h, hh⟩
+      · refine ⟨?_, hh⟩
+        intro b hb
+        have h1 : fundingSource ≠ b := by
+          intro heq; subst heq; simp [isSystem] at hb
+        simp only [available, post, creditJournal_balanced, ite_true, balanceOf_append]
+        have hb0 := h b hb
+        simp only [available] at hb0
+        by_cases hab : acc.id = b
+        · subst hab; simp [creditJournal, balanceOf, entriesBalanceOf, h1]; omega
+        · simp [creditJournal, balanceOf, entriesBalanceOf, hab, h1]; omega
+
+theorem credit_inv (s : State) (r : Request) (h : NonNegative s) (hh : HoldsNonneg s) :
+    NonNegative (credit s r).1 ∧ HoldsNonneg (credit s r).1 := by
+  unfold credit
+  split
+  · exact ⟨h, hh⟩
+  · exact decideCredit_inv s r h hh
+
 theorem step_inv (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg s) :
     NonNegative (step s op) ∧ HoldsNonneg (step s op) := by
   cases op with
@@ -695,6 +769,7 @@ theorem step_inv (s : State) (op : Op) (h : NonNegative s) (hh : HoldsNonneg s) 
   | auth r => exact authorize_inv s r h hh
   | rev r => exact reverse_inv s r h hh
   | adv r => exact advise_inv s r h hh
+  | credit r => exact credit_inv s r h hh
 
 /-- **Teorema 5b.** Despues de cualquier secuencia, el disponible de un cliente nunca baja de menos su exposicion
     STIP; en particular, sin advices de STIP nunca es negativo. -/
@@ -771,5 +846,21 @@ theorem advice_then_late_original_no_double_debit (s : State) (r : Request) (acc
     · simp [hsys] at h1
     · omega
   simp [advise, authorize, hm, hacc, hc, hnone, hanone, forcedHold, lookupProcessed, standIn, advAck]
+
+/-! ## Credito de depositos QR (M3) -/
+
+/-- **Teorema 2''.** Procesar dos veces el mismo credito (0220) no cambia el estado y devuelve la misma respuesta: un
+    deposito verificado se acredita una sola vez aunque qr-service reintente. -/
+theorem credit_idempotent (s : State) (r : Request) :
+    credit (credit s r).1 r = credit s r := by
+  cases hl : lookupProcessed r.key s.processed with
+  | some p => simp [credit, hl]
+  | none => simp [credit, hl, lookupProcessed]
+
+/-- Misma clave con distinta huella: 94 y ningun efecto (ni ledger ni registro). -/
+theorem credit_collision_no_effect (s : State) (r : Request) (p : Processed)
+    (hl : lookupProcessed r.key s.processed = some p) (hf : p.fingerprint ≠ r.fingerprint) :
+    credit s r = (s, .duplicateCollision) := by
+  simp [credit, hl, hf]
 
 end Switch

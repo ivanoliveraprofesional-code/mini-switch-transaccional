@@ -20,6 +20,10 @@ service IssuerAuthorization {
   // Advice 0120 de STIP (spec M2): el emisor registra un hold forzado (la red ya entrego el dinero) salvo que la
   // original ya este aprobada o reversada. Idempotente por la clave del advice. Siempre 00 salvo colision (94).
   rpc Advise(AdviceRequest) returns (AuthorizeResponse);
+
+  // Credito 0220 (codigo 21) de un deposito QR verificado (spec M3). Lo origina solo qr-service. Idempotente por
+  // (terminal_id, stan, local_date, 0220): un reintento devuelve la respuesta original y no acredita dos veces.
+  rpc Credit(AuthorizeRequest) returns (AuthorizeResponse);
 }
 
 message AuthorizeRequest {

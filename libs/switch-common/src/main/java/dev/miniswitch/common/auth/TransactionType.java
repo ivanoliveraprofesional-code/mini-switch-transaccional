@@ -6,7 +6,9 @@ package dev.miniswitch.common.auth;
 public enum TransactionType {
     PURCHASE("00"),
     WITHDRAWAL("01"),
-    BALANCE_INQUIRY("31");
+    BALANCE_INQUIRY("31"),
+    /** Deposito (M3): solo como credito 0220 de un deposito QR verificado, nunca como 0200. */
+    DEPOSIT("21");
 
     private final String code;
 

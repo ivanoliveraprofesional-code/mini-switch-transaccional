@@ -88,8 +88,8 @@ public final class AuthorizationEngine {
     // ------------------------------------------------------------------------------------------- autorizacion
 
     public AuthorizationResponse authorize(AuthorizationRequest req) {
-        if (req.isReversal() || req.isAdvice()) {
-            throw new IllegalArgumentException("un reverso o advice no se autoriza: " + req.mti());
+        if (req.isReversal() || req.isAdvice() || req.isCredit()) {
+            throw new IllegalArgumentException("un reverso, advice o credito no se autoriza: " + req.mti());
         }
         return tx.inTransaction(() -> process(req));
     }
@@ -115,6 +115,10 @@ public final class AuthorizationEngine {
     private Decision decide(AuthorizationRequest req) {
         TransactionType type = req.transactionType();
         long amount = req.amount().minorUnits();
+        if (type == TransactionType.DEPOSIT) {
+            // Un deposito nunca se autoriza como 0200: el dinero entra solo verificado, por credit() (spec M3).
+            return Decision.of(AuthorizationResponse.declined(ResponseCode.INVALID_TRANSACTION, req));
+        }
         if (type != TransactionType.BALANCE_INQUIRY && amount <= 0) {
             return Decision.of(AuthorizationResponse.declined(ResponseCode.INVALID_AMOUNT, req));
         }
@@ -337,6 +341,72 @@ public final class AuthorizationEngine {
         Map<String, Object> payload = holdPayload(hold, original, posted);
         payload.put("standIn", true);
         store.enqueue(new OutboxEvent(UUID.randomUUID(), ca.accountId(), "HoldPlaced", payload, now));
+    }
+
+    // ------------------------------------------------------------------------------------------- credito (M3)
+
+    /**
+     * 0220 / codigo 21: credito de un deposito QR ya verificado (spec M3; {@code Switch.credit} en Lean). Misma
+     * idempotencia que el 0200 (misma clave y huella ⇒ misma respuesta; distinta huella ⇒ 94 sin efecto) y mismo orden
+     * de locks. Decision: 13 → 14 → 57 → asiento DEPOSIT (cliente +x, SYS-ATM-CASH −x). Sin limite ni fondos: entra
+     * dinero, y ya verificado por qr-service.
+     */
+    public AuthorizationResponse credit(AuthorizationRequest req) {
+        if (!req.isCredit()) {
+            throw new IllegalArgumentException("no es un credito 0220 de deposito: " + req.mti());
+        }
+        return tx.inTransaction(() -> processCredit(req));
+    }
+
+    private AuthorizationResponse processCredit(AuthorizationRequest req) {
+        IdempotencyKey key = req.idempotencyKey();
+        String fingerprint = req.fingerprint();
+        IssuerStore.ClaimResult claim = store.claim(key, fingerprint, req.rrn());
+        if (claim instanceof IssuerStore.AlreadyProcessed done) {
+            if (done.fingerprint().equals(fingerprint)) {
+                log.info("credito duplicado {}: se reenvia la respuesta original", key);
+                return done.response();
+            }
+            log.warn("colision de clave de idempotencia {} en un credito: 94 sin efecto", key);
+            return AuthorizationResponse.declined(ResponseCode.DUPLICATE_TRANSMISSION, req);
+        }
+        AuthorizationResponse response = decideCredit(req);
+        store.complete(key, response, null);
+        log.info("credito {} rrn={} -> {}", key, req.rrn(), response.responseCode().code());
+        return response;
+    }
+
+    private AuthorizationResponse decideCredit(AuthorizationRequest req) {
+        long amount = req.amount().minorUnits();
+        if (amount <= 0) {
+            return AuthorizationResponse.declined(ResponseCode.INVALID_AMOUNT, req);
+        }
+        var found = store.lockCardAccount(req.panToken().value());
+        if (found.isEmpty()) {
+            return AuthorizationResponse.declined(ResponseCode.INVALID_CARD, req);
+        }
+        CardAccount ca = found.get();
+        if (!ca.cardActive() || !ca.accountActive() || !ca.currency().equals(req.amount().currency())) {
+            return AuthorizationResponse.declined(ResponseCode.TRANSACTION_NOT_PERMITTED, req);
+        }
+        Instant now = clock.instant();
+        LocalDate businessDate = LocalDate.now(clock);
+        long available = store.availableBalance(ca.accountId());
+        PostedJournal posted = store.append(Journal.deposit(ca.accountId(), amount, req.rrn(), businessDate, now));
+        AuthorizationResponse response = approved(req, Math.addExact(available, amount));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("accountId", ca.accountId());
+        payload.put("panToken", req.panToken().value());
+        payload.put("amount", amount);
+        payload.put("currency", req.amount().currency());
+        payload.put("rrn", req.rrn());
+        payload.put("terminalId", req.terminalId());
+        payload.put("stan", req.stan());
+        payload.put("journalSeq", posted.seq());
+        payload.put("businessDate", businessDate.toString());
+        payload.put("authorizationId", response.authorizationId());
+        store.enqueue(new OutboxEvent(UUID.randomUUID(), ca.accountId(), "DepositCredited", payload, now));
+        return response;
     }
 
     // ------------------------------------------------------------------------------------------- utilidades

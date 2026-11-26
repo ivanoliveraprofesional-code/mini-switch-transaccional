@@ -84,6 +84,11 @@ public record AuthorizationRequest(
         return new IdempotencyKey(terminalId, stan, localDate, new Mti(mti).base());
     }
 
+    /** 0220 con codigo 21: credito de un deposito QR verificado (spec M3, `Switch.credit` en Lean). */
+    public boolean isCredit() {
+        return new Mti(mti).base().equals("0220") && transactionType() == TransactionType.DEPOSIT;
+    }
+
     /** 0400/0401/0420/0421: reverso de una solicitud financiera (spec M2). */
     public boolean isReversal() {
         String base = new Mti(mti).base();

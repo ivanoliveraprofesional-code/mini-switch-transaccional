@@ -153,4 +153,35 @@ public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizati
             MDC.remove("rrn");
         }
     }
+
+    @Override
+    public void credit(AuthorizeRequest request, StreamObserver<AuthorizeResponse> out) {
+        MDC.put("rrn", request.getRrn());
+        try (var u = telemetry.start("issuer.credit", request.getRrn())) {
+            u.high("rrn", request.getRrn()).high("terminal_id", request.getTerminalId());
+            try {
+                AuthorizationRequest req;
+                try {
+                    req = AuthorizationMessages.fromProto(request);
+                    if (!req.isCredit()) {
+                        throw new IllegalArgumentException("no es un credito");
+                    }
+                } catch (IllegalArgumentException | NullPointerException e) {
+                    u.low("outcome", "invalid");
+                    out.onError(Status.INVALID_ARGUMENT.withDescription("credito invalido").asRuntimeException());
+                    return;
+                }
+                AuthorizationResponse resp = engine.credit(req);
+                u.outcome(resp.responseCode().code());
+                out.onNext(AuthorizationMessages.toProto(resp));
+                out.onCompleted();
+            } catch (RuntimeException e) {
+                log.error("error procesando el credito rrn={}", request.getRrn(), e);
+                u.error(e);
+                out.onError(Status.INTERNAL.withDescription("error interno").asRuntimeException());
+            }
+        } finally {
+            MDC.remove("rrn");
+        }
+    }
 }

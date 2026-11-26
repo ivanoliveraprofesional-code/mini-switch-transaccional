@@ -9,6 +9,8 @@ public final class SystemAccounts {
     public static final String FUNDING = "SYS-FUNDING";
     /** Liquidacion con la red (clearing, M5). */
     public static final String SETTLEMENT = "SYS-SETTLEMENT";
+    /** Caja de las terminales: contrapartida de los depositos (M3), se concilia con los arqueos (M5). */
+    public static final String ATM_CASH = "SYS-ATM-CASH";
 
     private SystemAccounts() {
     }

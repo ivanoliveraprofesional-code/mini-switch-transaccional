@@ -53,6 +53,11 @@ public record Journal(UUID journalId, JournalKind kind, String reference, LocalD
                 List.of(new Posting(accountId, amount), new Posting(SystemAccounts.FUNDING, -amount)));
     }
 
+    public static Journal deposit(String accountId, long amount, String reference, LocalDate businessDate, Instant now) {
+        return new Journal(UUID.randomUUID(), JournalKind.DEPOSIT, reference, businessDate, now,
+                List.of(new Posting(accountId, amount), new Posting(SystemAccounts.ATM_CASH, -amount)));
+    }
+
     public static final class UnbalancedJournalException extends IllegalArgumentException {
         public UnbalancedJournalException(String message) {
             super(message);

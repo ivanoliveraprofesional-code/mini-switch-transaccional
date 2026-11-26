@@ -9,6 +9,8 @@ import Switch
     AUTH <terminal> <stan> <huella> <cuenta> <importe> <mac 0|1> <pinOk 0|1>
     REV  <terminal> <stan> <huella> <cuenta> <importe> <mac 0|1> <dispensado>   (0420 de la original terminal/stan)
     ADV  <terminal> <stan> <huella> <cuenta> <importe>                         (0120 de STIP de esa original)
+    CRED <terminal> <stan> <huella> <cuenta> <importe>                         (0220: credito de un deposito QR)
+    QR   <w|d> <evento> ...   maquina de estados QR desde CREATED -> "QRS <estado> <aceptados 0/1> <escaneos>"
   Salida: una linea por comando ("OK" o el codigo de respuesta ISO) y al final, por cada cuenta
   abierta, "BAL <cuenta> <disponible> <holds> <intentos PIN>", seguido de "SUM <suma del ledger>".
 -/
@@ -20,6 +22,17 @@ def parseInt? (s : String) : Option Int :=
 /-- La clave es la de la original (kind 0): el 0420 y el 0120 repiten terminal y STAN del 0200 (spec M2). -/
 def request (t stan fp a : Nat) (amt : Int) (mac pinOk : Bool) (keep : Int) : Request :=
   ⟨⟨t, stan, 0⟩, fp, a, amt, mac, pinOk, keep⟩
+
+def parseQrEv : String → Option Qr.Ev
+  | "scan" => some .scan | "approve" => some .approve | "decline" => some .decline | "unknown" => some .unknown
+  | "dispensed" => some .dispensed | "notDispensed" => some .notDispensed | "count" => some .count
+  | "verify" => some .verify | "reject" => some .reject | "expire" => some .expire
+  | _ => none
+
+def qrStName : Qr.St → String
+  | .created => "CREATED" | .scanned => "SCANNED" | .authorized => "AUTHORIZED" | .dispensed => "DISPENSED"
+  | .declined => "DECLINED" | .expired => "EXPIRED" | .reversed => "REVERSED"
+  | .pending => "PENDING_VERIFICATION" | .credited => "CREDITED" | .rejected => "REJECTED"
 
 def exec (s : State) (line : String) : Option (State × String) :=
   match (line.splitOn " ").filter (· ≠ "") with
@@ -44,6 +57,16 @@ def exec (s : State) (line : String) : Option (State × String) :=
       let a ← a.toNat?; let amt ← parseInt? amt
       let (s', resp) := advise s (request t stan fp a amt true true 0)
       pure (s', resp.code)
+  | ["CRED", t, stan, fp, a, amt] => do
+      let t ← t.toNat?; let stan ← stan.toNat?; let fp ← fp.toNat?
+      let a ← a.toNat?; let amt ← parseInt? amt
+      let (s', resp) := credit s ⟨⟨t, stan, 3⟩, fp, a, amt, true, true, 0⟩
+      pure (s', resp.code)
+  | "QR" :: kind :: evs => do
+      let k ← match kind with | "w" => some Qr.Kind.withdrawal | "d" => some Qr.Kind.deposit | _ => none
+      let evs ← evs.mapM parseQrEv
+      let bits := String.mk ((Qr.accepted k .created evs).map (fun b => if b then '1' else '0'))
+      pure (s, s!"QRS {qrStName (Qr.runSt k .created evs)} {if bits.isEmpty then "-" else bits} {Qr.acceptedScans k .created evs}")
   | [] => none
   | _ => none
 

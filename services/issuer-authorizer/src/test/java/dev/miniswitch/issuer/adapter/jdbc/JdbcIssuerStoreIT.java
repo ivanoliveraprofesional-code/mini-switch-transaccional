@@ -309,6 +309,23 @@ class JdbcIssuerStoreIT {
         assertThat(reader.totalSum()).isZero();
     }
 
+    @Test
+    void c12_creditoDeDepositoQrConcurrenteSeAcreditaUnaSolaVezContraLaCajaDeTerminales() throws Exception {
+        String[] c = newCustomer(0, 1_000_000);
+        AuthorizationRequest credit = new AuthorizationRequest("0220", "210000", new PanToken(c[1]),
+                Money.of(7_500, "032"), "1125134900", "000012", "104900", "1125", "000000000012", "QRSRV001",
+                "ATM00001", null);
+        List<AuthorizationResponse> results = runConcurrently(8, () -> engine.credit(credit));
+        assertThat(results).allMatch(r -> r.responseCode() == ResponseCode.APPROVED);
+        assertThat(db.app().sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
+                .param("a", c[0]).query(Long.class).single()).isEqualTo(7_500);
+        assertThat(db.app().sql("""
+                        SELECT count(*) FROM ledger_journal j JOIN ledger_entry e ON e.journal_id = j.journal_id
+                        WHERE j.kind = 'DEPOSIT' AND e.account_id = 'SYS-ATM-CASH' AND j.reference = :r""")
+                .param("r", credit.rrn()).query(Long.class).single()).isEqualTo(1);
+        assertThat(reader.totalSum()).isZero();
+    }
+
     private static <T> List<T> runConcurrently(int n, Callable<T> task) throws Exception {
         try (ExecutorService pool = Executors.newFixedThreadPool(n)) {
             CountDownLatch start = new CountDownLatch(1);

@@ -8,5 +8,7 @@ public enum JournalKind {
     /** Liberacion de retencion (reverso, M2): SYS-HOLDS -x, cliente +x. */
     HOLD_RELEASE,
     /** Captura en clearing (M5): SYS-HOLDS -x, SYS-SETTLEMENT +x. */
-    CAPTURE
+    CAPTURE,
+    /** Credito de un deposito QR verificado (M3): cliente +x, SYS-ATM-CASH -x. */
+    DEPOSIT
 }

@@ -57,7 +57,11 @@ class LeanModelProperties {
     static final String PIN_BAD = "00000000000000BB";
 
     sealed interface Op permits Open, Fund, Auth, Rev, Adv, RevOfPrevious, AdvOfPrevious, AuthThenReverse,
-            AdviceBeforeOriginal, ReverseBeforeOriginal, PinAttack {
+            AdviceBeforeOriginal, ReverseBeforeOriginal, PinAttack, Credit {
+    }
+
+    /** Credito 0220 de un deposito QR verificado (M3). */
+    record Credit(int terminal, int stan, long account, long amount) implements Op {
     }
 
     record Open(long account, long limit, boolean pin) implements Op {
@@ -208,7 +212,11 @@ class LeanModelProperties {
                 .as(ReverseBeforeOriginal::new);
         Arbitrary<Op> pinAttack = Combinators.combine(Arbitraries.integers().between(1, 2),
                 Arbitraries.integers().between(81, 96), Arbitraries.longs().between(1, 5_000)).as(PinAttack::new);
+        Arbitrary<Op> credit = Combinators.combine(Arbitraries.integers().between(1, 2),
+                Arbitraries.integers().between(1, 4), account,
+                Arbitraries.longs().between(0, 20_000).edgeCases(c -> c.includeOnly(0L))).as(Credit::new);
         Arbitrary<List<Op>> body = Arbitraries.frequencyOf(
+                Tuple.of(1, credit),
                 Tuple.of(1, reverseFirst), Tuple.of(1, pinAttack),
                 Tuple.of(2, fund), Tuple.of(4, auth), Tuple.of(1, rev), Tuple.of(2, revOfPrevious),
                 Tuple.of(1, advOfPrevious), Tuple.of(1, authThenReverse), Tuple.of(1, adviceFirst))
@@ -248,6 +256,11 @@ class LeanModelProperties {
             c.check(AuthorizationEngine.AdviceEffect.ALREADY_DECIDED).count((Integer n) -> n > 0);
             c.check(AuthorizationEngine.AdviceEffect.DUPLICATE).count((Integer n) -> n > 0);
         });
+        Statistics.label("respuesta del credito").coverage(c -> {
+            for (String code : List.of("00", "13", "14", "94")) {
+                c.check(code).count((Integer n) -> n > 0);
+            }
+        });
         Statistics.label("respuesta del 0200").coverage(c -> {
             for (String code : List.of("00", "12", "14", "51", "55", "61", "75", "94")) {
                 c.check(code).count((Integer n) -> n > 0);
@@ -259,7 +272,8 @@ class LeanModelProperties {
 
     private static AuthorizationRequest request(String mti, int terminal, int stan, long account, long amount,
                                                 String pinBlock) {
-        return new AuthorizationRequest(mti, "011000", new PanToken(token(account)), Money.of(amount, "032"),
+        String processingCode = mti.equals("0220") ? "210000" : "011000";
+        return new AuthorizationRequest(mti, processingCode, new PanToken(token(account)), Money.of(amount, "032"),
                 "1125130000", String.format("%06d", stan), "100000", "1125", String.format("RRN%09d", stan),
                 "TERM000" + terminal, null, pinBlock);
     }
@@ -319,6 +333,12 @@ class LeanModelProperties {
                     Statistics.label("efecto del advice").collect(result.effect());
                     out.add(result.response().responseCode().code());
                 }
+                case Credit c -> {
+                    String code = engine.credit(request("0220", c.terminal(), c.stan(), c.account(), c.amount(), null))
+                            .responseCode().code();
+                    Statistics.label("respuesta del credito").collect(code);
+                    out.add(code);
+                }
                 default -> throw new IllegalStateException("sin resolver: " + op);
             }
         }
@@ -350,6 +370,8 @@ class LeanModelProperties {
                             + r.account() + " " + r.amount() + " " + (r.macValid() ? 1 : 0) + " " + r.keep();
                     case Adv a -> "ADV " + a.terminal() + " " + a.stan() + " " + fp(a.account(), a.amount()) + " "
                             + a.account() + " " + a.amount();
+                    case Credit c -> "CRED " + c.terminal() + " " + c.stan() + " " + fp(c.account(), c.amount()) + " "
+                            + c.account() + " " + c.amount();
                     default -> throw new IllegalStateException("sin resolver: " + op);
                 });
                 w.write('\n');
