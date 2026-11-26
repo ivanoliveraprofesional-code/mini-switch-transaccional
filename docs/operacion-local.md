@@ -18,14 +18,15 @@ carpeta **Mini Switch**. Ahí están las métricas (Prometheus), los logs (Loki,
 | acquirer-gateway | edge, cde, app, obs | `127.0.0.1:8583` (ISO 8583 de terminales) |
 | token-vault | cde, pin, obs | `127.0.0.1:18091` (solo para `demo.sh`) |
 | qr-service | public, app, qr, obs | `127.0.0.1:8092` (API de wallet y terminales, M3) |
+| clearing-recon | app, recon, obs | `127.0.0.1:8093` (journals de terminal y corrida manual, M5) |
 | issuer-authorizer | app, pin, obs | — |
 | switch-router | app, obs | — |
-| postgres-issuer / postgres-vault / postgres-qr | app+admin / cde / qr+admin | `127.0.0.1:15432` y `15433` (solo para `demo.sh`) |
+| postgres-issuer / -vault / -qr / -recon | app+admin / cde / qr+admin / recon | `127.0.0.1:15432` y `15433` (solo para `demo.sh`) |
 | kafka (KRaft, 1 nodo) | app | — |
 | otel-collector, tempo, prometheus, loki, promtail | obs | — |
 | grafana | obs | `127.0.0.1:3000` |
 
-`cde`, `app`, `pin` y `qr` son redes `internal` (sin salida). qr-service no esta en `cde` ni en `pin`: nunca ve un PAN. La red `pin` existe solo para issuer → vault
+`cde`, `app`, `pin`, `qr` y `recon` son redes `internal` (sin salida). qr-service no esta en `cde` ni en `pin`: nunca ve un PAN. La red `pin` existe solo para issuer → vault
 (`/v1/pin/verify`, ADR 0024): el router y la base del issuer no ven el vault.
 
 Contenedores del switch: `read_only`, `cap_drop: ALL`, `no-new-privileges`, `/tmp` en tmpfs `noexec`, usuario 65532.

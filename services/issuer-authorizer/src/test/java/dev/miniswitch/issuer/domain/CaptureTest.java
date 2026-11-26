@@ -144,5 +144,10 @@ class CaptureTest {
         assertThat(clearing.captureDay(TODAY.minusDays(1)).captured()).isZero();
         assertThat(store.holds()).hasSize(1);
         assertThat(clearing.purgeProcessed(400)).isZero();
+        var withHold = engine.authorize(withdrawal("000002", 1_000));
+        assertThat(withHold.responseCode()).isEqualTo(ResponseCode.APPROVED);
+        assertThat(clearing.captureDay(TODAY, java.util.Set.of(ClearingService.ref("ATM00001", "000002"))).captured())
+                .as("excluido por qr-service").isEqualTo(1);
+        assertThat(store.holds()).singleElement().extracting(Hold::stan).isEqualTo("000002");
     }
 }

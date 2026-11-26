@@ -198,6 +198,29 @@ class QrServiceTest {
                 .isEqualTo(State.DISPENSED);
     }
 
+    @Test
+    void elClearingNoPuedeCapturarExtraccionesSinConfirmarNiConReversoPendiente() {
+        var open = qr.createWithdrawal(WALLET, 10_000, "032");
+        var notDispensed = qr.createWithdrawal(WALLET, 7_000, "032");
+        var deposit = qr.createDeposit(WALLET, 3_000, "032");
+        qr.scan(ATM, open.qr());
+        qr.scan(ATM, notDispensed.qr());
+        qr.scan(ATM, deposit.qr());
+        qr.count(ATM, deposit.sessionId(), 3_000);
+        issuer.onReverse = r -> new IssuerPort.Unknown("UNAVAILABLE");
+        qr.dispense(ATM, notDispensed.sessionId(), false);
+        qr.relay(10);
+        assertThat(qr.notCapturable(100)).extracting(QrSession::id)
+                .containsExactlyInAnyOrder(open.sessionId(), notDispensed.sessionId());
+        assertThat(qr.openForReconciliation(100)).extracting(QrSession::id)
+                .containsExactlyInAnyOrder(open.sessionId(), deposit.sessionId());
+        issuer.onReverse = r -> FakeIssuer.approve(r, "000000");
+        clock.advance(Duration.ofMinutes(10));
+        qr.relay(10);
+        assertThat(qr.notCapturable(100)).extracting(QrSession::id).containsExactly(open.sessionId());
+        assertThat(qr.acquirerTerminal()).isEqualTo("QRSRV001");
+    }
+
     // ------------------------------------------------------------------ deposito
 
     @Test

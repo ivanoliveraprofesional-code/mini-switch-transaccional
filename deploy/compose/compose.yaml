@@ -32,10 +32,13 @@ networks:
   admin:  {}                   # solo para publicar en 127.0.0.1 la base del issuer y el vault (alta de tarjetas demo)
   qr:     { internal: true }   # qr-service y su base
   public: {}                   # wallet y terminales -> qr-service (M3)
+  recon:  { internal: true }   # clearing-recon y su base (M5)
 
 volumes:
   issuer-db: {}
   qr-db: {}
+  recon-db: {}
+  clearing-files: {}
   vault-db: {}
   kafka-data: {}
   gateway-saf: {}
@@ -221,6 +224,52 @@ services:
     depends_on:
       postgres-qr: { condition: service_healthy }
       issuer-authorizer: { condition: service_healthy }
+    mem_limit: 512m
+
+  # ------------------------------------------------------------------------------------------------ clearing (M5)
+  postgres-recon:
+    image: postgres:17-alpine
+    networks: [recon]
+    environment:
+      POSTGRES_DB: recon
+      POSTGRES_USER: ${RECON_DB_OWNER:-recon_owner}
+      POSTGRES_PASSWORD: ${RECON_DB_OWNER_PASSWORD:?}
+      RECON_APP_PASSWORD: ${RECON_DB_APP_PASSWORD:?}
+    volumes:
+      - recon-db:/var/lib/postgresql/data
+      - ./postgres/recon-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d recon"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  clearing-recon:
+    <<: *hardening
+    image: mini-switch/clearing-recon:0.1.0-SNAPSHOT
+    networks: [app, recon, obs]   # ledger con recon_ro (solo lectura), Kafka, emisor y qr-service por app
+    environment:
+      <<: *telemetry
+      RECON_DB_URL: jdbc:postgresql://postgres-recon:5432/recon
+      RECON_DB_USER: recon_app
+      RECON_DB_PASSWORD: ${RECON_DB_APP_PASSWORD:?}
+      RECON_FLYWAY_ENABLED: "true"
+      RECON_MIGRATOR_USER: ${RECON_DB_OWNER:-recon_owner}
+      RECON_MIGRATOR_PASSWORD: ${RECON_DB_OWNER_PASSWORD:?}
+      RECON_LEDGER_URL: jdbc:postgresql://postgres-issuer:5432/issuer
+      RECON_LEDGER_USER: recon_ro
+      RECON_LEDGER_PASSWORD: ${RECON_DB_PASSWORD:?}
+      ISSUER_A_TARGET: issuer-authorizer:9090
+      QR_URL: http://qr-service:8092
+      KAFKA_BOOTSTRAP: kafka:9092
+      RECON_CLEARING_DIR: /var/lib/mini-switch/clearing
+    volumes: ["clearing-files:/var/lib/mini-switch/clearing"]
+    ports: ["127.0.0.1:8093:8093"]   # reportes de terminal y disparo manual de la corrida (demo)
+    depends_on:
+      postgres-recon: { condition: service_healthy }
+      issuer-authorizer: { condition: service_healthy }
+      qr-service: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
     mem_limit: 512m
 
   # ------------------------------------------------------------------------------------------------ observabilidad

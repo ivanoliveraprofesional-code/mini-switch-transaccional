@@ -1,10 +1,42 @@
+server:
+  port: ${RECON_PORT:8093}
+  error:
+    include-message: never
+    include-stacktrace: never
+
 spring:
   application:
     name: clearing-recon
   threads:
     virtual:
       enabled: true
+  datasource:
+    url: ${RECON_DB_URL:jdbc:postgresql://localhost:5435/recon}
+    username: ${RECON_DB_USER:recon_app}
+    password: ${RECON_DB_PASSWORD:}
+  flyway:
+    locations: classpath:db/migration/recon
+    enabled: ${RECON_FLYWAY_ENABLED:false}
+    user: ${RECON_MIGRATOR_USER:}
+    password: ${RECON_MIGRATOR_PASSWORD:}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
-# Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).
-server:
-  port: ${MANAGEMENT_PORT:8081}
+recon:
+  ledger:
+    url: ${RECON_LEDGER_URL:jdbc:postgresql://localhost:5432/issuer}
+    user: ${RECON_LEDGER_USER:recon_ro}
+    password: ${RECON_LEDGER_PASSWORD:}
+  issuer-target: ${ISSUER_A_TARGET:localhost:9090}
+  issuer-deadline: 120s
+  qr-url: ${QR_URL:http://localhost:8092}
+  qr-acquirer-terminal: QRSRV001
+  business-zone: America/Argentina/Buenos_Aires
+  clearing:
+    dir: ${RECON_CLEARING_DIR:/var/lib/mini-switch/clearing}
+    cron: "0 0 2 * * *"

@@ -21,6 +21,9 @@ declare -A wanted=(
   [QR_DB_OWNER_PASSWORD]="$(rand_pw)"
   [QR_DB_APP_PASSWORD]="$(rand_pw)"
   [QR_TOKEN_KEY]="$(rand_b64)"
+  [RECON_DB_OWNER]=recon_owner
+  [RECON_DB_OWNER_PASSWORD]="$(rand_pw)"
+  [RECON_DB_APP_PASSWORD]="$(rand_pw)"
   [GRAFANA_ADMIN_PASSWORD]="$(rand_pw)"
 )
 

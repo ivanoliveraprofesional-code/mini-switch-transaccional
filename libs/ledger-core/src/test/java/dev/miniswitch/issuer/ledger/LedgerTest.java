@@ -82,6 +82,31 @@ class LedgerTest {
     }
 
     @Test
+    void laVerificacionIncrementalDesdeUnAnclaDetectaUnaCadenaQueNoEncadena() {
+        List<PostedJournal> chain = new ArrayList<>();
+        String prev = HashChain.GENESIS;
+        for (int i = 0; i < 4; i++) {
+            PostedJournal pj = HashChain.link(prev, i, Journal.capture(100 + i, "rrn" + i, DAY, NOW));
+            chain.add(pj);
+            prev = pj.entryHash();
+        }
+        ChainVerifier ok = ChainVerifier.fromAnchor(2, chain.get(1).entryHash());
+        ok.accept(chain.get(2));
+        ok.accept(chain.get(3));
+        assertThat(ok.result().valid()).isTrue();
+        assertThat(ok.result().headHash()).isEqualTo(prev);
+
+        ChainVerifier wrongAnchor = ChainVerifier.fromAnchor(2, chain.get(0).entryHash());
+        wrongAnchor.accept(chain.get(2));
+        assertThat(wrongAnchor.result().valid()).isFalse();
+        assertThat(wrongAnchor.result().reason()).contains("prev_hash");
+
+        ChainVerifier gap = ChainVerifier.fromAnchor(1, chain.get(0).entryHash());
+        gap.accept(chain.get(2));
+        assertThat(gap.result().reason()).contains("seq");
+    }
+
+    @Test
     void serializacionCanonicaEscapaSeparadores() {
         Journal a = new Journal(UUID.fromString("00000000-0000-0000-0000-000000000001"), JournalKind.HOLD,
                 "a|b", DAY, NOW, List.of(new Posting("X", 1), new Posting("Y", -1)));

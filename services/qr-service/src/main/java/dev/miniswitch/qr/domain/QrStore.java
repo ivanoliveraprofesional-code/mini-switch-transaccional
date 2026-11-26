@@ -45,6 +45,9 @@ public interface QrStore {
     /** Sesiones en un estado (para la conciliacion de M5). */
     List<QrSession> inState(State state, int max);
 
+    /** Sesiones con un reverso encolado que el emisor todavia no acuso (sus holds no se pueden capturar). */
+    List<QrSession> withPendingReversal(int max);
+
     record IssuerCommand(UUID id, UUID sessionId, Type type, int attempts) {
         public enum Type { REVERSE, CREDIT }
     }

@@ -1,0 +1,22 @@
+# clearing-recon (M5)
+
+Clearing diario y conciliación tripartita. Fuera del CDE: solo tokens. Spec: `docs/specs/M5-clearing.md`.
+
+- Núcleo sin Spring: `domain/DailyClearing` (orquesta), `Reconciler` (función pura con las reglas R1–R10),
+  `ClearingFile` (archivo determinista con ancla). Los adaptadores están en `adapter/`.
+- **Orden de la corrida (no cambiarlo: es por la plata)**: cerrar sesiones QR con evidencia → `relay` de qr-service →
+  `notCapturable` → `Capture` excluyendo esos holds → verificar cadena → anclar → archivo → conciliar. Un reverso que
+  llega después de capturar no devuelve dinero (teorema 8c).
+- El ledger se lee con `recon_ro` (solo SELECT, datasource `readOnly`). La conciliación **nunca** escribe el ledger:
+  pide la captura al emisor por gRPC.
+- Cadena: se recalcula **toda** desde el génesis con `libs/ledger-core` (mismo formato canónico v1 que el emisor) y se
+  comparan las anclas guardadas. Si falla: `LEDGER_INVALIDO`, sin archivo. No optimizar a "solo desde la última ancla":
+  eso deja pasar un asiento viejo alterado sin tocar los hashes (lo atrapó `ClearingReconIT`).
+- Repetible: la corrida es una función de los hechos. Las excepciones del día se reemplazan; las anclas son append-only.
+- Reportes de terminal inmutables (mismo contenido = idempotente, otro = 409).
+- Métricas como gauges de la última corrida (`switch_recon_chain_valid`, `switch_recon_exceptions{kind}`): repetir la
+  corrida no infla nada. Alertas en `observability/prometheus/alerts.yml`.
+- Tests: `ReconcilerTest`, `DailyClearingTest`, `ClearingFileTest`, `ClearingReconIT` (Postgres del emisor con V1–V7 +
+  el propio), `e2e-tests/ClearingEndToEndIT` (todo real con Kafka).
+- Pendiente: mTLS para la subida de journals de terminal (CN == terminal) y para gRPC/HTTP (ADR 0018); archivo a S3
+  con object lock; contracargos de `DEBITO_SIN_DISPENSADO` fuera del switch.

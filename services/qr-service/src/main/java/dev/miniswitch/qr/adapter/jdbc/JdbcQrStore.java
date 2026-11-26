@@ -135,6 +135,15 @@ public class JdbcQrStore implements QrStore {
     }
 
     @Override
+    public List<QrSession> withPendingReversal(int max) {
+        return db.sql("SELECT " + COLUMNS + """
+                         FROM qr_session WHERE id IN (SELECT session_id FROM qr_issuer_command
+                                                      WHERE type = 'REVERSE' AND status = 'PENDING')
+                        ORDER BY created_at LIMIT :max""")
+                .param("max", max).query(JdbcQrStore::map).list();
+    }
+
+    @Override
     public List<QrSession> inState(State state, int max) {
         return db.sql("SELECT " + COLUMNS + " FROM qr_session WHERE state = :s ORDER BY created_at LIMIT :max")
                 .param("s", state.name()).param("max", max).query(JdbcQrStore::map).list();

@@ -129,6 +129,41 @@ public class QrController {
         return transition("reconcile", () -> qr.reconcile(id, body.outcome(), body.verifiedMinor()));
     }
 
+    /** Vista interna para la conciliacion: incluye los datos ISO con los que el emisor conoce la operacion. */
+    record ReconView(UUID sessionId, String kind, String state, String terminalId, String acquirerTerminal,
+                     String stan, String rrn, long amountMinor, Long countedMinor) {
+    }
+
+    @GetMapping("/internal/v1/qr/sessions/open")
+    public java.util.List<ReconView> open(@RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
+        requireRecon(caller);
+        return qr.openForReconciliation(10_000).stream().map(this::recon).toList();
+    }
+
+    @GetMapping("/internal/v1/qr/holds/not-capturable")
+    public java.util.List<ReconView> notCapturable(
+            @RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
+        requireRecon(caller);
+        return qr.notCapturable(10_000).stream().map(this::recon).toList();
+    }
+
+    @PostMapping("/internal/v1/qr/relay")
+    public Map<String, Integer> relay(@RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
+        requireRecon(caller);
+        return Map.of("delivered", qr.relay(1_000));
+    }
+
+    private ReconView recon(QrSession s) {
+        return new ReconView(s.id(), s.kind().name(), s.state().name(), s.terminalId(), qr.acquirerTerminal(),
+                s.stan(), s.rrn(), s.amountMinor(), s.countedMinor());
+    }
+
+    private static void requireRecon(String caller) {
+        if (!RECON_CALLERS.contains(caller)) {
+            throw new QrService.ForbiddenException();
+        }
+    }
+
     private SessionView transition(String name, Supplier<QrSession> action) {
         try (var u = telemetry.start("qr." + name, null)) {
             QrSession s = action.get();

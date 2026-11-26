@@ -32,6 +32,13 @@ service IssuerAuthorization {
 
 message CaptureRequest {
   string business_date = 1;   // YYYY-MM-DD
+  // Holds que NO se capturan en esta corrida (p. ej. extracciones QR sin confirmar o con reverso pendiente).
+  repeated HoldRef exclude = 2;
+}
+
+message HoldRef {
+  string terminal_id = 1;
+  string stan = 2;
 }
 
 message CaptureSummary {

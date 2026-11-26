@@ -26,4 +26,9 @@ curl -sf -X POST "$qr_api/v1/terminals/ATM00001/qr/sessions/$session/dispense" -
 echo -n "segundo escaneo del mismo QR -> HTTP "
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "$qr_api/v1/terminals/ATM00002/qr/scan" \
   -H 'Content-Type: application/json' -d "{\"qr\":\"$qr\"}"
+echo "--- clearing y conciliacion (M5) del dia: captura, cadena de hash, archivo anclado, excepciones"
+today=$(TZ=America/Argentina/Buenos_Aires date +%F)
+curl -sf -X POST "http://127.0.0.1:8093/internal/v1/clearing/$today/run" \
+  | sed -E 's/.*"chainValid":([a-z]+).*"captured":([0-9]+).*"fileName":"([^"]*)".*"fileLines":([0-9]+).*"exceptions":([0-9]+).*/cadena valida=\1  capturados=\2  archivo=\3 (\4 renglones)  excepciones=\5/'
+echo "(sin journal de la terminal cargado, los retiros del dia quedan como TERMINAL_SIN_REPORTE: es lo esperado)"
 echo "Grafana: http://127.0.0.1:3000 (admin / GRAFANA_ADMIN_PASSWORD de deploy/compose/.env) -> Mini Switch"

@@ -31,7 +31,18 @@ public final class ClearingService {
     }
 
     public Summary captureDay(LocalDate businessDate) {
-        List<UUID> ids = store.activeHoldsUpTo(businessDate, MAX_PER_RUN);
+        return captureDay(businessDate, java.util.Set.of());
+    }
+
+    /**
+     * @param excluded "terminal/stan" de holds que no se capturan en esta corrida: extracciones QR sin confirmar o con
+     *                 reverso pendiente (las informa qr-service). Capturarlas haria que su reverso ya no devuelva plata
+     *                 (teorema 8c).
+     */
+    public Summary captureDay(LocalDate businessDate, java.util.Set<String> excluded) {
+        List<UUID> ids = store.activeHoldsUpTo(businessDate, MAX_PER_RUN).stream()
+                .filter(h -> !excluded.contains(ref(h.terminalId(), h.stan())))
+                .map(Hold::holdId).toList();
         int captured = 0;
         int uncovered = 0;
         int already = 0;
@@ -57,6 +68,10 @@ public final class ClearingService {
         log.info("clearing {}: {} holds capturados ({}), {} sin cobertura de STIP ({})", businessDate, captured,
                 capturedAmount, uncovered, uncoveredAmount);
         return new Summary(businessDate, captured, capturedAmount, uncovered, uncoveredAmount, already);
+    }
+
+    public static String ref(String terminalId, String stan) {
+        return terminalId.trim() + "/" + stan;
     }
 
     /** Purga de registros de idempotencia viejos (la base impone el minimo de 300 dias). */

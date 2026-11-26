@@ -444,7 +444,7 @@ public final class AuthorizationEngine {
             }
             Instant now = clock.instant();
             PostedJournal posted = store.append(Journal.capture(h.amount(), h.rrn(), businessDate, now));
-            store.markHoldCaptured(h.holdId());
+            store.markHoldCaptured(h.holdId(), posted.journal().journalId());
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("holdId", h.holdId().toString());
             payload.put("accountId", h.accountId());

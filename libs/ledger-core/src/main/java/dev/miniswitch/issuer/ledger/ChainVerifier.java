@@ -21,6 +21,21 @@ public final class ChainVerifier {
 
     private String expectedPrev = HashChain.GENESIS;
     private long expectedSeq = 1;
+
+    /** Verificador desde el genesis. */
+    public ChainVerifier() {
+    }
+
+    /**
+     * Verificador incremental desde un ancla ya verificada (seq, entry_hash): el primer journal que se acepte tiene que
+     * ser {@code anchorSeq + 1} y encadenar con {@code anchorHash}. Lo usa la conciliacion diaria.
+     */
+    public static ChainVerifier fromAnchor(long anchorSeq, String anchorHash) {
+        ChainVerifier v = new ChainVerifier();
+        v.expectedSeq = anchorSeq + 1;
+        v.expectedPrev = anchorHash;
+        return v;
+    }
     private long count;
     private Result failure;
 

@@ -43,6 +43,6 @@ target "qr-service" {
 }
 target "clearing-recon" {
   inherits = ["_base"]
-  args     = { SERVICE = "clearing-recon", PORTS = "8081" }
+  args     = { SERVICE = "clearing-recon", PORTS = "8093 8081" }
   tags     = ["${REGISTRY}/clearing-recon:${VERSION}"]
 }

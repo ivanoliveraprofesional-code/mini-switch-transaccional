@@ -120,3 +120,19 @@ detalles de implementación y lista de pendientes.
   trigger); `QrProperties` sin defaults rompía el arranque sin `application.yml`.
 - Demo en Compose: STAN inicial por corrida (repetir STAN en el día con otro contenido es 94, correcto); wallet enrolada
   con tarjeta virtual sin PIN; QR autorizado, dispensado y 409 al reusarlo.
+- **M5 (clearing y conciliación) implementado.** Spec `docs/specs/M5-clearing.md`. Lean: `Switch.capture` con holds
+  capturados que siguen contando para el límite diario; `capture_idempotent`, `capture_never_changes_clients`,
+  `reverse_without_hold_no_money` (22 teoremas, ninguno con `sorryAx`). Emisor: `captureHold`/`ClearingService`, rpc
+  `Capture` con exclusiones, V7 (enlace hold → journal CAPTURE, purga con mínimo de 300 días por `SECURITY DEFINER`).
+  `libs/ledger-core`: el ledger sale del servicio para que la conciliación verifique con el mismo formato canónico.
+  clearing-recon: event store (Kafka), journals de terminal inmutables, cadena recalculada desde el génesis + anclas,
+  archivo determinista con trailer anclado, reglas R1–R10, cierre de QR, métricas y alertas.
+- Tests M5: `CaptureTest` 8, `LeanModelProperties` con capturas (Java == Lean, los 4 efectos), `JdbcIssuerStoreIT`
+  c13, `ReconcilerTest` 11, `DailyClearingTest` 6, `ClearingFileTest` 2, `ClearingReconIT` 3, `ClearingEndToEndIT` 1
+  (día completo con todo real). Cobertura clearing-recon 85 % líneas / 82 % ramas.
+- Defectos atrapados: (1) **modelo Lean**: un hold liberado por reverso total (importe 0) se "capturaba"; Java ya decía
+  25. (2) Lean no contaba lo capturado para el límite diario (Java sí): se agregó `settled`. (3) **Riesgo de plata en el
+  diseño de la corrida**: capturar una extracción QR sin confirmar o con reverso pendiente haría que el reverso no
+  devuelva nada; se resolvió con el orden de la corrida y exclusiones. (4) La verificación incremental desde la última
+  ancla dejaba pasar un asiento viejo alterado sin tocar los hashes: ahora se recalcula toda la cadena
+  (`ClearingReconIT`). (5) Volumen de clearing de root en la imagen (mismo caso que el SAF).

@@ -209,7 +209,9 @@ public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizati
         }
         try (var u = telemetry.start("issuer.clearing", null)) {
             try {
-                ClearingService.Summary s = clearing.captureDay(day);
+                java.util.Set<String> excluded = new java.util.HashSet<>();
+                request.getExcludeList().forEach(r -> excluded.add(ClearingService.ref(r.getTerminalId(), r.getStan())));
+                ClearingService.Summary s = clearing.captureDay(day, excluded);
                 u.low("outcome", s.uncovered() > 0 ? "with_exposure" : "ok");
                 meters.counter("switch.issuer.captured_holds").increment(s.captured());
                 out.onNext(dev.miniswitch.api.issuer.v1.CaptureSummary.newBuilder()

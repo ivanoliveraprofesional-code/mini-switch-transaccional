@@ -249,6 +249,28 @@ public final class QrService {
         };
     }
 
+    /** Terminal ISO de qr-service ante el emisor (la clave de sus holds). */
+    public String acquirerTerminal() {
+        return settings.acquirerTerminal();
+    }
+
+    /** Sesiones que esperan evidencia de la terminal: extracciones AUTHORIZED y depositos PENDING_VERIFICATION. */
+    public List<QrSession> openForReconciliation(int max) {
+        List<QrSession> out = new java.util.ArrayList<>(store.inState(State.AUTHORIZED, max));
+        out.addAll(store.inState(State.PENDING_VERIFICATION, max));
+        return out;
+    }
+
+    /**
+     * Extracciones cuyo hold el clearing NO puede capturar: sin confirmar (AUTHORIZED) o con un reverso que el emisor
+     * todavia no acuso. Si se capturaran, el reverso ya no devolveria la plata (teorema 8c).
+     */
+    public List<QrSession> notCapturable(int max) {
+        List<QrSession> out = new java.util.ArrayList<>(store.inState(State.AUTHORIZED, max));
+        store.withPendingReversal(max).stream().filter(s -> s.kind() == Kind.WITHDRAWAL).forEach(out::add);
+        return out;
+    }
+
     private QrSession close(QrSession s, Event event) {
         State target = QrStateMachine.next(s.kind(), s.state(), event)
                 .orElseThrow(() -> new ConflictException("transicion no permitida desde " + s.state()));

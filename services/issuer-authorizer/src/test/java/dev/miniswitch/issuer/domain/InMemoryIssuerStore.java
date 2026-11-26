@@ -140,9 +140,8 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
     }
 
     @Override
-    public List<UUID> activeHoldsUpTo(LocalDate businessDate, int max) {
-        return holds.stream().filter(h -> !h.businessDate().isAfter(businessDate)).map(Hold::holdId).limit(max)
-                .toList();
+    public List<Hold> activeHoldsUpTo(LocalDate businessDate, int max) {
+        return holds.stream().filter(h -> !h.businessDate().isAfter(businessDate)).limit(max).toList();
     }
 
     @Override
@@ -151,7 +150,7 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
     }
 
     @Override
-    public void markHoldCaptured(UUID holdId) {
+    public void markHoldCaptured(UUID holdId, UUID captureJournalId) {
         Hold h = lockActiveHold(holdId).orElseThrow(() -> new IllegalStateException("hold no activo"));
         holds.remove(h);
         captured.add(h);

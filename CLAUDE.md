@@ -35,7 +35,8 @@ services/switch-router     ruteo por BIN â†’ gRPC al emisor con deadline; reenvÃ
 services/issuer-authorizer ledger encadenado por hash, holds, idempotencia, outbox
 services/terminal-simulator ATM simulado
 services/qr-service     QR de un solo uso (M3): maquina de estados (teorema 4), saga con el emisor, outbox
-services/clearing-recon  esqueleto (M5)
+services/clearing-recon  clearing diario (M5): captura, cadena verificada y anclada, archivo, conciliacion tripartita
+libs/ledger-core       ledger de doble entrada + cadena de hash (formato v1): lo escribe el emisor, lo verifica el recon
 formal/                modelo Lean 4 + teoremas + ejecutable para tests basados en modelo
 e2e-tests/             tests de punta a punta (Kafka + 2 Postgres reales) y cobertura agregada
 observability/         dashboard Grafana (generado) y alertas Prometheus
@@ -64,4 +65,4 @@ Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainer
 
 ## Fuera de alcance por ahora
 Terraform y Helm: los arma el humano. mTLS (ADR 0018), OAuth/FAPI de la wallet, reverso parcial de una extraccion QR,
-clearing (M5).
+contracargos (fuera del switch), M4 (chaos tests; la observabilidad ya esta) y M6 (Terraform en aws-emulator + pentest).

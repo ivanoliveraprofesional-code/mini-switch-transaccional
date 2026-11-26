@@ -15,3 +15,4 @@ scrape_configs:
           - issuer-authorizer:8081
           - token-vault:8081
           - qr-service:8081
+          - clearing-recon:8081

@@ -153,11 +153,19 @@ public class JdbcIssuerStore implements IssuerStore {
     }
 
     @Override
-    public java.util.List<UUID> activeHoldsUpTo(LocalDate businessDate, int max) {
+    public java.util.List<Hold> activeHoldsUpTo(LocalDate businessDate, int max) {
         return jdbc.sql("""
-                        SELECT hold_id FROM hold WHERE status = 'ACTIVE' AND business_date <= :d
+                        SELECT hold_id, account_id, amount_minor, business_date, rrn, terminal_id, stan, journal_id,
+                               stand_in, created_at
+                          FROM hold WHERE status = 'ACTIVE' AND business_date <= :d
                          ORDER BY created_at, hold_id LIMIT :max""")
-                .param("d", businessDate).param("max", max).query(UUID.class).list();
+                .param("d", businessDate).param("max", max)
+                .query((rs, n) -> new Hold(rs.getObject("hold_id", UUID.class), rs.getString("account_id"),
+                        rs.getLong("amount_minor"), rs.getObject("business_date", LocalDate.class),
+                        rs.getString("rrn"), rs.getString("terminal_id"), rs.getString("stan"),
+                        rs.getObject("journal_id", UUID.class),
+                        rs.getObject("created_at", java.time.OffsetDateTime.class).toInstant(), rs.getBoolean("stand_in")))
+                .list();
     }
 
     @Override
@@ -169,9 +177,11 @@ public class JdbcIssuerStore implements IssuerStore {
     }
 
     @Override
-    public void markHoldCaptured(UUID holdId) {
-        int updated = jdbc.sql("UPDATE hold SET status = 'CAPTURED' WHERE hold_id = :id AND status = 'ACTIVE'")
-                .param("id", holdId).update();
+    public void markHoldCaptured(UUID holdId, UUID captureJournalId) {
+        int updated = jdbc.sql("""
+                        UPDATE hold SET status = 'CAPTURED', capture_journal_id = :j
+                         WHERE hold_id = :id AND status = 'ACTIVE'""")
+                .param("j", captureJournalId).param("id", holdId).update();
         if (updated != 1) {
             throw new IllegalStateException("el hold " + holdId + " no estaba activo");
         }

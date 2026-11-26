@@ -2,6 +2,10 @@
 
 CREATE INDEX hold_active_day_idx ON hold (business_date, created_at) WHERE status = 'ACTIVE';
 
+-- Cada hold capturado apunta a su journal CAPTURE: el archivo de clearing sale del ledger, no de los eventos.
+ALTER TABLE hold ADD COLUMN capture_journal_id uuid UNIQUE REFERENCES ledger_journal (journal_id);
+ALTER TABLE hold ADD CONSTRAINT hold_captured_has_journal CHECK ((status = 'CAPTURED') = (capture_journal_id IS NOT NULL));
+
 -- La clave de idempotencia usa local_date MMDD (campo 13): se repite cada anio. Retener al menos 300 dias evita que
 -- una clave vieja choque con una nueva, y es mucho mas que cualquier ventana de reintento (segundos) o de reverso.
 -- issuer_app no tiene DELETE sobre processed_message: solo puede purgar con esta funcion, que impone el minimo.

@@ -101,14 +101,14 @@ public interface IssuerStore {
     /** Hold creado por la original con esa clave (via processed_message.hold_id). */
     Optional<UUID> holdIdOf(IdempotencyKey originalKey);
 
-    /** Holds activos con fecha de negocio hasta {@code businessDate}, en orden de creacion. */
-    java.util.List<UUID> activeHoldsUpTo(LocalDate businessDate, int max);
+    /** Holds activos con fecha de negocio hasta {@code businessDate}, en orden de creacion (sin bloquear). */
+    java.util.List<Hold> activeHoldsUpTo(LocalDate businessDate, int max);
 
     /** Exposicion por STIP de la cuenta: suma de holds forzados activos ({@code forcedFor} en Lean). */
     long forcedExposure(String accountId);
 
-    /** ACTIVE -> CAPTURED. Falla si el hold no estaba activo. */
-    void markHoldCaptured(UUID holdId);
+    /** ACTIVE -> CAPTURED, con el journal CAPTURE que lo liquida. Falla si el hold no estaba activo. */
+    void markHoldCaptured(UUID holdId, UUID captureJournalId);
 
     /** Borra registros de idempotencia mas viejos que la retencion (minimo 300 dias: la clave usa MMDD). */
     long purgeProcessed(int retentionDays);

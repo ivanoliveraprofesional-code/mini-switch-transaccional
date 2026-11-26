@@ -125,6 +125,13 @@ final class InMemoryQrStore implements QrStore, TransactionRunner {
     }
 
     @Override
+    public synchronized List<QrSession> withPendingReversal(int max) {
+        return commands.values().stream()
+                .filter(c -> !c.done() && c.type() == IssuerCommand.Type.REVERSE)
+                .map(c -> sessions.get(c.sessionId())).limit(max).toList();
+    }
+
+    @Override
     public synchronized List<QrSession> inState(State state, int max) {
         return sessions.values().stream().filter(s -> s.state() == state).limit(max).toList();
     }

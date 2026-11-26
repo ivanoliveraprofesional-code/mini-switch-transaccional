@@ -87,6 +87,18 @@ ts("Saga con el emisor", [
 ], "reqps", 16, 8, 8, "El outbox de qr-service reintenta hasta que el emisor acusa; el emisor es idempotente");
 next(8);
 
+// ----------------------------------------------------------------- Clearing (M5)
+row("Clearing y conciliacion (M5)");
+stat("Cadena del ledger (ultima conciliacion)", `min(switch_recon_chain_valid{${ENV}})`, "short", 0, 6,
+  { mode: "absolute", steps: [{ color: "red", value: null }, { color: "green", value: 1 }] },
+  "1 = la cadena de hash recalculada desde el genesis verifica y las anclas coinciden");
+stat("Holds capturados", `max(switch_recon_captured_holds{${ENV}})`, "short", 6, 6, undefined,
+  "Ultima corrida de clearing");
+ts("Excepciones de conciliacion por tipo", [
+  [`sum by (kind) (switch_recon_exceptions{${ENV}})`, "{{kind}}"],
+], "short", 12, 12, 8, "DISPENSADO_SIN_DEBITO = perdida; DEBITO_SIN_DISPENSADO = devolucion; STIP_SIN_COBERTURA = cobranza");
+next(8);
+
 // ----------------------------------------------------------------- Seguridad
 row("Seguridad");
 ts("MAC invalidos (63) y errores de PIN (55)", [

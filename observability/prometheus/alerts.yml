@@ -98,3 +98,22 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Muchos reversos llegan antes que su original: latencia anormal entre gateway y emisor"
+      # ------------------------------------------------------------------ clearing y conciliacion (M5)
+      - alert: LedgerChainInvalid
+        expr: min(switch_recon_chain_valid) == 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "La cadena de hash del ledger no verifico en la conciliacion: posible manipulacion retroactiva (no se emitio archivo de clearing)"
+      - alert: ReconLossDetected
+        expr: sum(switch_recon_exceptions{kind=~"DISPENSADO_SIN_DEBITO|DEBITO_SIN_DISPENSADO|DISPENSADO_PARCIAL"}) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "La conciliacion encontro diferencias entre lo debitado y lo dispensado: revisar recon_exception"
+      - alert: StipExposureUncovered
+        expr: sum(switch_recon_exceptions{kind="STIP_SIN_COBERTURA"}) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Holds de STIP sin cobertura: exposicion a cobrar"

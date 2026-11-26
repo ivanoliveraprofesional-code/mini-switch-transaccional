@@ -58,7 +58,7 @@ RUN jdeps --ignore-missing-deps -q --recursive --multi-release 21 --print-module
 # 5) Health check (solo java.base).
 COPY --link docker/HealthCheck.java /tmp/health/
 RUN javac --release 21 -d /health /tmp/health/HealthCheck.java \
- && mkdir -p /data/saf
+ && mkdir -p /data/saf /data/clearing
 # Falla el build si la JRE recortada no tiene lo que se carga por nombre (y que jdeps no ve).
 RUN mkdir -p /tmp/jrecheck \
  && printf '%s\n' 'public class JreCheck { public static void main(String[] a) {' \
