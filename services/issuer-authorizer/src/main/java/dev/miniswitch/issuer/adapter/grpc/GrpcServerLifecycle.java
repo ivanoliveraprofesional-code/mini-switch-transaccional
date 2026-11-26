@@ -3,6 +3,10 @@ package dev.miniswitch.issuer.adapter.grpc;
 import dev.miniswitch.issuer.config.IssuerProperties;
 import dev.miniswitch.issuer.domain.AuthorizationEngine;
 import dev.miniswitch.observability.SwitchTelemetry;
+import dev.miniswitch.tls.grpc.GrpcAllowlist;
+import dev.miniswitch.tls.grpc.GrpcTls;
+import dev.miniswitch.tls.spring.SwitchTls;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.grpc.ObservationGrpcServerInterceptor;
 import io.micrometer.observation.ObservationRegistry;
@@ -21,9 +25,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Levanta el servidor gRPC con virtual threads.
- * PENDIENTE (ADR 0018): mTLS con allowlist de identidades (solo switch-router). Hoy escucha en texto plano
- * y solo debe exponerse en la red interna net-app.
+ * Levanta el servidor gRPC con virtual threads y mTLS (ADR 0018): TLS 1.3 con certificado de cliente obligatorio de
+ * la CA de servicios y allowlist por RPC ({@link IssuerAccess}). Sin TLS (solo desarrollo) escucha en texto plano y
+ * sin allowlist.
  */
 @Component
 public class GrpcServerLifecycle implements SmartLifecycle {
@@ -36,11 +40,13 @@ public class GrpcServerLifecycle implements SmartLifecycle {
     private final MeterRegistry meters;
     private final ObservationRegistry observations;
     private final dev.miniswitch.issuer.domain.ClearingService clearing;
+    private final SwitchTls tls;
     private Server server;
 
     public GrpcServerLifecycle(IssuerProperties props, AuthorizationEngine engine, SwitchTelemetry telemetry,
                                MeterRegistry meters, ObjectProvider<ObservationRegistry> observations,
-                               ObjectProvider<dev.miniswitch.issuer.domain.ClearingService> clearing) {
+                               ObjectProvider<dev.miniswitch.issuer.domain.ClearingService> clearing, SwitchTls tls) {
+        this.tls = tls;
         this.clearing = clearing.getIfAvailable();
         this.props = props;
         this.engine = engine;
@@ -56,20 +62,31 @@ public class GrpcServerLifecycle implements SmartLifecycle {
             return;
         }
         HealthStatusManager health = new HealthStatusManager();
-        server = NettyServerBuilder.forPort(props.grpcPort())
+        NettyServerBuilder builder = NettyServerBuilder.forPort(props.grpcPort())
                 .executor(Executors.newVirtualThreadPerTaskExecutor())
                 .addService(new IssuerGrpcService(engine, clearing, telemetry, meters))
                 // span de servidor gRPC: continua la traza del router (traceparent/baggage en la metadata)
                 .intercept(new ObservationGrpcServerInterceptor(observations))
                 .addService(health.getHealthService())
-                .maxInboundMessageSize(16 * 1024)
-                .build();
+                .maxInboundMessageSize(16 * 1024);
+        if (tls.enabled()) {
+            // El ultimo interceptor agregado corre primero: la allowlist decide antes que todo lo demas.
+            builder.sslContext(GrpcTls.server(tls.material()))
+                    .intercept(new GrpcAllowlist(IssuerAccess.ALLOWLIST, tls.verifier(), this::countAccess));
+        }
+        server = builder.build();
         try {
             server.start();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        log.info("servidor gRPC escuchando en {}", props.grpcPort());
+        log.info("servidor gRPC escuchando en {} ({})", props.grpcPort(), tls.enabled() ? "mTLS" : "TEXTO PLANO");
+    }
+
+    private void countAccess(String method, String identity, String outcome) {
+        Counter.builder("switch.issuer.grpc.access").description("llamadas gRPC por identidad mTLS y resultado")
+                .tag("method", method).tag("identity", "allowed".equals(outcome) ? identity : "rejected")
+                .tag("outcome", outcome).register(meters).increment();
     }
 
     @Override

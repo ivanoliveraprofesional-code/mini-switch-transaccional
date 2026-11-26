@@ -15,6 +15,7 @@ import dev.miniswitch.iso8583.IsoFormatException;
 import dev.miniswitch.iso8583.MessageAuthentication;
 import dev.miniswitch.iso8583.Responses;
 import dev.miniswitch.observability.SwitchTelemetry;
+import dev.miniswitch.tls.PeerIdentity;
 import org.jpos.iso.ISOException;
 import org.jpos.iso.ISOMsg;
 import org.slf4j.Logger;
@@ -29,6 +30,8 @@ import java.util.Optional;
  * el mensaje se descarta). Orden (spec M1, seccion gateway):
  * <ol>
  *   <li>unpack — si falla, se descarta (no hay MTI para responder).</li>
+ *   <li>con mTLS: el campo 41 tiene que ser la terminal del certificado de la conexion; si no, se descarta sin
+ *       responder (ADR 0018). Va antes del MAC porque el campo 41 elige la TAK.</li>
  *   <li>0800 → 0810 (echo / sign-on).</li>
  *   <li>verificar MAC con la clave de la terminal (campo 41) — si falla, 63 SIN efecto (teorema 7).</li>
  *   <li>parse del 0200 / 0400 / 0420 — si falla, 30.</li>
@@ -83,7 +86,13 @@ public final class MessageProcessor {
     private record Reply(byte[] bytes, String responseCode) {
     }
 
+    /** Sin mTLS (desarrollo y tests): no hay identidad de conexion contra la cual chequear el campo 41. */
     public Optional<byte[]> process(byte[] raw) {
+        return process(raw, null);
+    }
+
+    /** {@code connection}: terminal autenticada por mTLS ({@code null} sin TLS). */
+    public Optional<byte[]> process(byte[] raw, PeerIdentity connection) {
         ISOMsg msg;
         try {
             msg = IsoCodec.unpack(raw);
@@ -102,6 +111,13 @@ public final class MessageProcessor {
             String terminal = field(msg, Fields.TERMINAL_ID);
             u.low("mti", mti).high("rrn", rrn).high("terminal_id", terminal == null ? null : terminal.trim())
                     .high("stan", field(msg, Fields.STAN));
+            if (connection != null && (terminal == null || !connection.isTerminal(terminal.trim()))) {
+                // Una terminal autenticada mandando en nombre de otra: no se responde ni se procesa (ADR 0018).
+                log.warn("campo 41 {} por la conexion de {}: mensaje descartado", terminal == null ? "-" : terminal.trim(),
+                        connection);
+                u.low("outcome", "identity_mismatch");
+                return Optional.empty();
+            }
             try {
                 Reply reply;
                 if (mti.equals("0800")) {

@@ -20,8 +20,10 @@ agentes bajo diseño y revisión humana.
 | M2 | Reversos 0420 totales y **parciales** (campo 95), SAF **durable** en el gateway, reverso antes que la original, **STIP** sin PIN con advices 0120 (ADR 0025) |
 | M3 | **QR** de un solo uso (EMVCo + HMAC), máquina de estados (teorema 4), saga con el emisor, depósitos verificados (ADR 0026) |
 | M5 | **Clearing** (captura), verificación independiente y anclaje de la cadena, archivo, **conciliación tripartita**, purga de idempotencia |
-| Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (39 paneles) y 17 alertas |
+| Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (39 paneles) y 18 alertas |
 | Lean | **22 teoremas** sin `sorryAx`; Java == Lean por tests basados en modelo (emisor y QR) |
+| Seguridad | **mTLS** (ADR 0018): terminales (CA propia, campo 41 atado al certificado), gRPC y HTTP interno con identidad SPIFFE y allowlist por operación; destokenización HTTP cerrada |
+| M2 (cont.) | Acumulado diario de **STIP compartido** entre instancias del router en Postgres (ADR 0027) |
 | M4, M6 | No empezados: chaos tests y carga (M4); Terraform en aws-emulator, pentest y write-up (M6) |
 
 Specs y ADRs **aceptados por el humano** (ADR 0024 el 2026-11-25; el resto el 2026-11-26).
@@ -427,14 +429,13 @@ lectura, sin capabilities y con 512 MB; el 100 % de su stdout es JSON. Tamaños:
   por SHA al publicarlo).
 
 **Seguridad (lo más importante que falta)**
-- **mTLS** en terminales, gRPC, Kafka, vault, qr-service y recon (ADR 0018): hoy la identidad interna es un header
-  (`X-Caller`) que solo protege la segmentación de red.
+- **TLS en Kafka (con ACL por topic) y Postgres** (`sslmode=verify-full`): siguiente etapa del ADR 0018. Terminales,
+  gRPC y HTTP interno ya van por mTLS con identidad SPIFFE y allowlist por operación.
 - **OAuth 2.1 / FAPI 2.0** para la wallet (hoy el `walletId` va en la ruta) y rate limiting por usuario.
 - KMS real, DUKPT, pgaudit, control dual, runbooks; archivo de clearing a S3 con object lock.
 
 **Funcional**
 - Contracargos y devoluciones de `DEBITO_SIN_DISPENSADO` (fuera del switch); reverso parcial de una extracción QR.
-- Contador diario de STIP compartido entre instancias del router (hoy en memoria).
 - El evento del outbox abre una traza nueva: falta enlazarlo con la autorización original.
 
 **Milestones siguientes**
@@ -464,7 +465,7 @@ Simulador de terminal: `java -cp ... dev.miniswitch.simulator.SimulatorMain loca
 ### Entorno completo local (switch + observabilidad) y CI
 
 ```bash
-./scripts/dev-secrets.sh && docker buildx bake
+./scripts/dev-secrets.sh && ./scripts/dev-pki.sh && docker buildx bake
 docker compose -f deploy/compose/compose.yaml up -d --wait
 ./scripts/demo.sh          # tarjetas de prueba + 3 retiros; Grafana en http://127.0.0.1:3000
 ./scripts/ci.sh            # el mismo pipeline que .github/workflows/ci.yml

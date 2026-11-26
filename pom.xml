@@ -25,6 +25,8 @@
     <module>libs/auth-api</module>
     <module>libs/switch-observability</module>
     <module>libs/ledger-core</module>
+    <module>libs/switch-tls-testing</module>
+    <module>libs/switch-tls</module>
     <module>services/hsm-mock</module>
     <module>services/token-vault</module>
     <module>services/issuer-authorizer</module>
@@ -84,6 +86,11 @@
         <version>${bouncycastle.version}</version>
       </dependency>
       <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcpkix-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
         <groupId>net.jqwik</groupId>
         <artifactId>jqwik</artifactId>
         <version>${jqwik.version}</version>
@@ -127,6 +134,16 @@
       <dependency>
         <groupId>dev.miniswitch</groupId>
         <artifactId>ledger-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.miniswitch</groupId>
+        <artifactId>switch-tls</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.miniswitch</groupId>
+        <artifactId>switch-tls-testing</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

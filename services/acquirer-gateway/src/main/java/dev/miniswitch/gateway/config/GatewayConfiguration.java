@@ -103,14 +103,16 @@ public class GatewayConfiguration {
     }
 
     @Bean
-    SmartLifecycle isoServer(MessageProcessor processor, GatewayProperties p) {
+    SmartLifecycle isoServer(MessageProcessor processor, GatewayProperties p,
+                             dev.miniswitch.tls.spring.SwitchTls tls) {
         return new SmartLifecycle() {
             private IsoTcpServer server;
 
             @Override
             public void start() {
+                // mTLS de terminales (ADR 0018): necesita la CA de terminales (SWITCH_TLS_TERMINAL_CA).
                 server = new IsoTcpServer(processor, new FrameCodec(p.maxFrameLength()), p.maxConnections(),
-                        (int) p.idleTimeout().toMillis());
+                        (int) p.idleTimeout().toMillis(), tls.materialOrNull());
                 try {
                     server.start(p.host(), p.port());
                 } catch (IOException e) {

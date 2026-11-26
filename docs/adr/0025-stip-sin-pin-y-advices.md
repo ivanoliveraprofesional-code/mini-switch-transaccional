@@ -20,4 +20,5 @@ con la verificación de PIN en el CDE contra el PVV del emisor (ADR 0024), sin e
 ## Consecuencias
 - La cuenta puede quedar negativa por STIP: el teorema 5b se reformuló como "disponible + exposición STIP ≥ 0" (sin
   STIP, el disponible nunca es negativo).
-- El acumulado diario de STIP vive en memoria de cada instancia del router (pendiente: contador compartido).
+- El acumulado diario de STIP vive en memoria de cada instancia del router. **Resuelto por ADR 0027**: acumulado
+  compartido en Postgres con reserva atomica.

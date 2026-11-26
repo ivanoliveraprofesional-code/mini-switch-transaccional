@@ -29,6 +29,10 @@
       <artifactId>hsm-mock</artifactId>
     </dependency>
     <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>switch-tls</artifactId>
+    </dependency>
+    <dependency>
       <groupId>ch.qos.logback</groupId>
       <artifactId>logback-classic</artifactId>
     </dependency>

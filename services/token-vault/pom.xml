@@ -20,6 +20,10 @@
     </dependency>
     <dependency>
       <groupId>dev.miniswitch</groupId>
+      <artifactId>switch-tls</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
       <artifactId>switch-common</artifactId>
     </dependency>
     <dependency>
@@ -55,6 +59,11 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>switch-tls-testing</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

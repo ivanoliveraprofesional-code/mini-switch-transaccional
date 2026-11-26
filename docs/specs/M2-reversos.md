@@ -123,6 +123,17 @@ ciclo.
 
 Un reverso de una operacion de STIP libera el hold forzado como cualquier otro.
 
+## Acumulado diario de STIP compartido (ADR 0027)
+El limite diario de STIP por tarjeta vale para todo el router, no por instancia. La reserva es un upsert condicionado
+en la base del router (`stip_daily_usage`), atomico entre instancias.
+
+| Id | Criterio | Test |
+|---|---|---|
+| S1 | Con dos instancias del router sobre la misma base y reservas concurrentes, lo aprobado nunca supera el limite | `RouterStipIT.s1_*` |
+| S2 | Base del router caida: STIP rechaza (91), nunca aprueba sin registrar el consumo | `RouterStipIT.s2_*`, `StandInTest` |
+| S3 | Si el advice no se puede guardar, la reserva se devuelve | `RouterStipIT.s3_*` |
+| S4 | Tarjetas distintas y dias distintos no comparten acumulado; el dia lo da el reloj del router | `RouterStipIT.s4_*` |
+| S5 | `router_app` solo toca su tabla de acumulados | `RouterStipIT.s5_*` |
+
 ## Pendientes
-- Contador diario de STIP compartido entre instancias del router (hoy en memoria de cada instancia).
 - Alerta de reversos con efecto nulo por huella distinta (posible fraude o terminal defectuosa).

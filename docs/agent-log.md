@@ -169,3 +169,58 @@ mergear la rama. Se autorizó bajar y subir contenedores libremente (ARTEX queda
   (disco) después de que Kafka aceptó: la excepción salía del loop y ningún reverso más llegaba a Kafka. Ahora se
   loguea y sigue (sin el acuse, el reverso se reenvía al reiniciar; el emisor es idempotente). Test de regresión
   `unAcuseFallidoEnElJournalNoDetieneAlPublicador` (fallaba antes del arreglo).
+
+---
+
+## 2026-11-26 — Sesión 6: specs y ADRs aceptados, mTLS (ADR 0018) y acumulado de STIP compartido (ADR 0027)
+
+**Pedido humano:** rama nueva desde `main` (main estable, ramas mergeadas se borran); aceptar los ADRs y specs
+propuestos, probar la regresión y seguir con mTLS y el contador diario de STIP. Rama `feat/mtls-stip-compartido`.
+
+- **Aceptación**: ADR 0002–0007, 0011, 0021–0023, 0025, 0026 y specs M1, M2, ISO 8583, M3, M5 pasan a Aceptado. Se
+  corrigió documentación vencida (anclas, SAF durable, teoremas 3/4/8, Trivy en CI, dos `[ABIERTO]` de M1 ya
+  resueltos). Regresión verde.
+- **Hallazgo**: el ADR 0018 estaba citado en el código y los documentos, pero el archivo no existía. Se redactó.
+- **mTLS (ADR 0018)**: `libs/switch-tls` (PEM → SSLContext TLS 1.3, identidad SPIFFE en el SAN URI validada contra la
+  CA de su tipo, allowlist gRPC denegar-por-defecto, auto-config Spring con HTTPS por SSL bundle y `RestClient` con
+  certificado) y `libs/switch-tls-testing` (PKI efímera con BouncyCastle, solo tests). Dos CA: servicios y terminales.
+  - Emisor: gRPC con certificado obligatorio y `IssuerAccess` por RPC; el gateway no puede llamarlo aunque tenga un
+    certificado válido (arquitectura §7.6).
+  - Gateway: 8583 por TLS con la CA de terminales; el campo 41 tiene que ser la terminal del certificado (antes del
+    MAC, porque el campo 41 elige la TAK); si no, se descarta sin responder.
+  - Vault, qr-service, recon: HTTPS de negocio; `X-Caller` reemplazado por la identidad del certificado. Management
+    (8081) sigue en texto plano dentro de la red.
+  - Falla cerrada: sin material el servicio no arranca; `switch.tls.enabled=false` es explícito y avisa INSEGURO.
+- **Hallazgos de seguridad del relevamiento**: (1) `POST /v1/tokens` del vault no controlaba al llamador (oráculo
+  PAN → token para cualquiera en la red): ahora solo gateway y provisionador. (2) **`POST /v1/detokenize` devolvía el
+  PAN en claro a cualquiera que mandara un `X-Caller`, y ningún servicio lo usa**: queda cerrado (allowlist vacía),
+  cada intento cuenta como `forbidden` y dispara `DetokenizationAbuse`. Alerta nueva `UnauthorizedServiceCall`.
+- **Trampa evitada**: `pinVerification` reemplazaba la request factory del `RestClient` y habría perdido el mTLS del
+  customizer en silencio; ahora toda factory propia sale de `SwitchTls.httpRequestFactory` (regla en `CLAUDE.md`).
+- **Acumulado de STIP compartido (ADR 0027)**: base Postgres propia del router, upsert condicionado atómico entre
+  instancias, falla cerrada (base caída ⇒ 91), `router_app` con mínimo privilegio, purga diaria, health del router sin
+  la base. `RouterStipIT`: dos instancias, 40 reservas concurrentes de 3.000 contra 50.000 ⇒ exactamente 16.
+- Tests: QrServiceIT, ClearingReconIT y los 3 E2E corren con **mTLS real** (cada actor con su certificado; el E2E
+  principal con la base del router). Negativos: sin certificado, CA equivocada, vencido, sin identidad, identidad fuera
+  de la allowlist, terminal operando en nombre de otra, texto plano.
+- Compose: `scripts/dev-pki.sh` (cada contenedor monta solo su directorio), HTTPS entre servicios, base del router,
+  demo con certificados.
+- Defectos atrapados: la cobertura de `switch-tls` (72 %/52 %) no pasaba el piso del build; faltaban los caminos de
+  error y el modo inseguro, que en una librería de seguridad importan (ahora 91 %/87 %). En Git Bash `openssl` no
+  puede abrir `<(...)` ni recibir `/CN=` sin `MSYS_NO_PATHCONV`. Spring liga `SWITCH_TLS_TERMINAL_CA` a
+  `terminal.ca`, no a `terminal-ca`: fallback explícito con test.
+- **Incidente**: al borrar el worktree mergeado se borró también `deploy/compose/.env` (ignorado por git, vivía ahí),
+  con las claves de las bases y del vault del Compose. Eran solo de desarrollo; se regeneraron y hubo que recrear los
+  volúmenes de datos de demo. Lección: antes de `git worktree remove`, revisar los archivos ignorados.
+- Resultado: `./mvnw verify -Dlean.model.required=true` BUILD SUCCESS, 317 tests, 0 fallas, E2E 18/18; Lean 22
+  teoremas sin `sorryAx`; cobertura agregada 92,9 % líneas / 83,2 % ramas.
+- **Prueba en contenedores** (17 contenedores healthy, los 6 servicios con mTLS): retiros a 220–350 ms, QR (409 al
+  reusar, 403 al operar en nombre de otra terminal), clearing con cadena valida; una terminal con el certificado de
+  ATM00002 declarando ATM00001 queda sin respuesta y Prometheus muestra `outcome="identity_mismatch"`.
+- Defectos atrapados por el entorno real: (1) el **entrenamiento de AppCDS** del Dockerfile arranca la app y, con TLS
+  fallando cerrado, la imagen no se construia: `-Dswitch.tls.enabled=false` solo en ese RUN. (2) El `curl` de Windows
+  (Schannel) no acepta certificados de cliente PEM: el demo usa curl en un contenedor dentro de la red del Compose.
+- **Hallazgo de arranque en frio**: el primer retiro despues de un `up` desde cero tardo 20 s en el emisor (JVM fria,
+  primeros handshakes, disco HDD); el router corto a los 8 s, el gateway respondio 91 y su 0420 libero el hold
+  (`RELEASED`): degrado seguro, sin perdida. Mitigacion pendiente (M4): warm-up antes de marcar ready.
+- Pendiente: TLS en Kafka (con ACL por topic) y Postgres; recarga de certificados sin reinicio; OAuth/FAPI de la wallet.

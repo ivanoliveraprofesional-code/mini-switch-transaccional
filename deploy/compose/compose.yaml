@@ -1,13 +1,15 @@
 # Mini Switch Transaccional — entorno local completo (switch + observabilidad).
 #
 #   ./scripts/dev-secrets.sh                 # genera deploy/compose/.env con claves aleatorias (no va a git)
+#   ./scripts/dev-pki.sh                    # PKI local de mTLS (ADR 0018) en deploy/compose/pki (no va a git)
 #   docker buildx bake                       # imagenes de los servicios
 #   docker compose -f deploy/compose/compose.yaml up -d
 #   ./scripts/demo.sh                        # alta de tarjetas de prueba y retiros desde el simulador de terminal
 #
 # Seguridad (tambien en local): segmentacion de red por zona (cde / app / pin / obs), contenedores no root con
 # filesystem de solo lectura, sin capabilities y sin escalada de privilegios, secretos solo por .env local, y solo el
-# gateway (ISO 8583) y Grafana publicados, en 127.0.0.1. Lo que todavia falta (mTLS, ADR 0018) esta en el README.
+# gateway (ISO 8583) y Grafana publicados, en 127.0.0.1. mTLS (ADR 0018): ./scripts/dev-pki.sh genera la PKI local y
+# cada servicio monta SOLO su directorio en /run/secrets/tls. Kafka y Postgres siguen sin TLS (siguiente etapa).
 
 name: mini-switch
 
@@ -23,6 +25,13 @@ x-telemetry: &telemetry
   DEPLOY_ENV: compose
   TRACING_SAMPLING_PROBABILITY: "1.0"
 
+x-tls: &tls
+  SWITCH_TLS_ENABLED: "true"
+  SWITCH_TLS_CERT: /run/secrets/tls/cert.pem
+  SWITCH_TLS_KEY: /run/secrets/tls/key.pem
+  SWITCH_TLS_CA: /run/secrets/tls/ca.pem
+  SWITCH_TLS_TERMINAL_CA: /run/secrets/tls/terminal-ca.pem
+
 networks:
   cde:    { internal: true }   # PAN: gateway, token-vault, base del vault
   app:    { internal: true }   # tokens: gateway, router, issuer, Kafka, base del issuer
@@ -33,11 +42,13 @@ networks:
   qr:     { internal: true }   # qr-service y su base
   public: {}                   # wallet y terminales -> qr-service (M3)
   recon:  { internal: true }   # clearing-recon y su base (M5)
+  router: { internal: true }   # switch-router y su base (acumulado de STIP, ADR 0027)
 
 volumes:
   issuer-db: {}
   qr-db: {}
   recon-db: {}
+  router-db: {}
   clearing-files: {}
   vault-db: {}
   kafka-data: {}
@@ -124,14 +135,15 @@ services:
     image: mini-switch/token-vault:0.1.0-SNAPSHOT
     networks: [cde, pin, obs]
     environment:
-      <<: *telemetry
+      <<: [*telemetry, *tls]
       VAULT_DB_URL: jdbc:postgresql://postgres-vault:5432/vault
       VAULT_DB_USER: ${VAULT_DB_OWNER:-vault_owner}
       VAULT_DB_PASSWORD: ${VAULT_DB_OWNER_PASSWORD:?}
       VAULT_FLYWAY_ENABLED: "true"
       VAULT_KEK: ${VAULT_KEK:?}
       VAULT_INDEX_KEY: ${VAULT_INDEX_KEY:?}
-    ports: ["127.0.0.1:18091:8091"]   # solo para scripts/demo.sh (tokenizar tarjetas de prueba)
+    volumes: ["./pki/token-vault:/run/secrets/tls:ro"]
+    ports: ["127.0.0.1:18091:8091"]   # solo para scripts/demo.sh (tokenizar tarjetas de prueba, con svc/demo-provisioner)
     depends_on:
       postgres-vault: { condition: service_healthy }
     mem_limit: 512m
@@ -141,7 +153,7 @@ services:
     image: mini-switch/issuer-authorizer:0.1.0-SNAPSHOT
     networks: [app, pin, obs]
     environment:
-      <<: *telemetry
+      <<: [*telemetry, *tls]
       ISSUER_DB_URL: jdbc:postgresql://postgres-issuer:5432/issuer
       ISSUER_DB_USER: issuer_app
       ISSUER_DB_PASSWORD: ${ISSUER_DB_APP_PASSWORD:?}
@@ -149,23 +161,49 @@ services:
       ISSUER_MIGRATOR_USER: ${ISSUER_DB_OWNER:-issuer_owner}
       ISSUER_MIGRATOR_PASSWORD: ${ISSUER_DB_OWNER_PASSWORD:?}
       ISSUER_OUTBOX_RELAY: "true"
-      ISSUER_PIN_VAULT_URL: http://token-vault:8091
+      ISSUER_PIN_VAULT_URL: https://token-vault:8091
       KAFKA_BOOTSTRAP: kafka:9092
+    volumes: ["./pki/issuer-authorizer:/run/secrets/tls:ro"]
     depends_on:
       postgres-issuer: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
       token-vault: { condition: service_healthy }
     mem_limit: 512m
 
+  postgres-router:
+    image: postgres:17-alpine
+    networks: [router]
+    environment:
+      POSTGRES_DB: router
+      POSTGRES_USER: ${ROUTER_DB_OWNER:-router_owner}
+      POSTGRES_PASSWORD: ${ROUTER_DB_OWNER_PASSWORD:?}
+      ROUTER_APP_PASSWORD: ${ROUTER_DB_APP_PASSWORD:?}
+    volumes:
+      - router-db:/var/lib/postgresql/data
+      - ./postgres/router-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d router"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
   switch-router:
     <<: *hardening
     image: mini-switch/switch-router:0.1.0-SNAPSHOT
-    networks: [app, obs]
+    networks: [app, router, obs]
     environment:
-      <<: *telemetry
+      <<: [*telemetry, *tls]
       KAFKA_BOOTSTRAP: kafka:9092
       ISSUER_A_TARGET: issuer-authorizer:9090
+      ROUTER_DB_URL: jdbc:postgresql://postgres-router:5432/router
+      ROUTER_DB_USER: router_app
+      ROUTER_DB_PASSWORD: ${ROUTER_DB_APP_PASSWORD:?}
+      ROUTER_FLYWAY_ENABLED: "true"
+      ROUTER_MIGRATOR_USER: ${ROUTER_DB_OWNER:-router_owner}
+      ROUTER_MIGRATOR_PASSWORD: ${ROUTER_DB_OWNER_PASSWORD:?}
+    volumes: ["./pki/switch-router:/run/secrets/tls:ro"]
     depends_on:
+      postgres-router: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
       issuer-authorizer: { condition: service_healthy }
     mem_limit: 512m
@@ -175,12 +213,14 @@ services:
     image: mini-switch/acquirer-gateway:0.1.0-SNAPSHOT
     networks: [edge, cde, app, obs]
     environment:
-      <<: *telemetry
+      <<: [*telemetry, *tls]
       KAFKA_BOOTSTRAP: kafka:9092
-      TOKEN_VAULT_URL: http://token-vault:8091
+      TOKEN_VAULT_URL: https://token-vault:8091
       GATEWAY_SAF_DIR: /var/lib/mini-switch/saf
-    volumes: ["gateway-saf:/var/lib/mini-switch/saf"]   # journal durable del SAF de reversos
-    ports: ["127.0.0.1:8583:8583"]                       # terminales ISO 8583
+    volumes:
+      - "gateway-saf:/var/lib/mini-switch/saf"          # journal durable del SAF de reversos
+      - "./pki/acquirer-gateway:/run/secrets/tls:ro"
+    ports: ["127.0.0.1:8583:8583"]                       # terminales ISO 8583 por mTLS (CA de terminales)
     depends_on:
       kafka-init: { condition: service_completed_successfully }
       token-vault: { condition: service_healthy }
@@ -211,7 +251,7 @@ services:
     image: mini-switch/qr-service:0.1.0-SNAPSHOT
     networks: [public, app, qr, obs]   # sin cde ni pin: nunca ve un PAN
     environment:
-      <<: *telemetry
+      <<: [*telemetry, *tls]
       QR_DB_URL: jdbc:postgresql://postgres-qr:5432/qr
       QR_DB_USER: qr_app
       QR_DB_PASSWORD: ${QR_DB_APP_PASSWORD:?}
@@ -220,7 +260,8 @@ services:
       QR_MIGRATOR_PASSWORD: ${QR_DB_OWNER_PASSWORD:?}
       QR_TOKEN_KEY: ${QR_TOKEN_KEY:?}
       ISSUER_A_TARGET: issuer-authorizer:9090
-    ports: ["127.0.0.1:8092:8092"]   # API de wallet y terminales
+    volumes: ["./pki/qr-service:/run/secrets/tls:ro"]
+    ports: ["127.0.0.1:8092:8092"]   # API de wallet y terminales (HTTPS; terminales con su certificado)
     depends_on:
       postgres-qr: { condition: service_healthy }
       issuer-authorizer: { condition: service_healthy }
@@ -249,7 +290,7 @@ services:
     image: mini-switch/clearing-recon:0.1.0-SNAPSHOT
     networks: [app, recon, obs]   # ledger con recon_ro (solo lectura), Kafka, emisor y qr-service por app
     environment:
-      <<: *telemetry
+      <<: [*telemetry, *tls]
       RECON_DB_URL: jdbc:postgresql://postgres-recon:5432/recon
       RECON_DB_USER: recon_app
       RECON_DB_PASSWORD: ${RECON_DB_APP_PASSWORD:?}
@@ -260,11 +301,13 @@ services:
       RECON_LEDGER_USER: recon_ro
       RECON_LEDGER_PASSWORD: ${RECON_DB_PASSWORD:?}
       ISSUER_A_TARGET: issuer-authorizer:9090
-      QR_URL: http://qr-service:8092
+      QR_URL: https://qr-service:8092
       KAFKA_BOOTSTRAP: kafka:9092
       RECON_CLEARING_DIR: /var/lib/mini-switch/clearing
-    volumes: ["clearing-files:/var/lib/mini-switch/clearing"]
-    ports: ["127.0.0.1:8093:8093"]   # reportes de terminal y disparo manual de la corrida (demo)
+    volumes:
+      - "clearing-files:/var/lib/mini-switch/clearing"
+      - "./pki/clearing-recon:/run/secrets/tls:ro"
+    ports: ["127.0.0.1:8093:8093"]   # journal de terminal y corrida manual (HTTPS; terminal o svc/ops)
     depends_on:
       postgres-recon: { condition: service_healthy }
       issuer-authorizer: { condition: service_healthy }

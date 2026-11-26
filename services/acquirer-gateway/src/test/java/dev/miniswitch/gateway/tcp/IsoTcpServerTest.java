@@ -33,7 +33,7 @@ class IsoTcpServerTest {
         FrameCodec frames = new FrameCodec(2048);
         KeyAlias tak = KeyAlias.terminalMacKey("ATM00001");
 
-        try (IsoTcpServer server = new IsoTcpServer(processor, frames, 4, 5_000)) {
+        try (IsoTcpServer server = new IsoTcpServer(processor::process, frames, 4, 5_000)) {
             int port = server.start("127.0.0.1", 0);
             try (Socket s = new Socket("127.0.0.1", port)) {
                 OutputStream out = s.getOutputStream();
@@ -55,7 +55,7 @@ class IsoTcpServerTest {
     @Test
     void unErrorInesperadoDelProcesadorCierraEsaConexionYElServidorSigueAtendiendo() throws Exception {
         boolean[] fallar = {true};
-        IsoTcpServer.FrameHandler handler = frame -> {
+        IsoTcpServer.FrameHandler handler = (frame, peer) -> {
             if (fallar[0]) {
                 throw new IllegalStateException("falla simulada");
             }
@@ -87,7 +87,7 @@ class IsoTcpServerTest {
 
     @Test
     void lasConexionesQueExcedenElLimiteSeCierranDeInmediato() throws Exception {
-        try (IsoTcpServer server = new IsoTcpServer(echoOnly(), new FrameCodec(2048), 1, 5_000)) {
+        try (IsoTcpServer server = new IsoTcpServer(echoOnly()::process, new FrameCodec(2048), 1, 5_000)) {
             int port = server.start("127.0.0.1", 0);
             try (Socket primera = new Socket("127.0.0.1", port)) {
                 primera.getOutputStream().flush();
@@ -104,7 +104,7 @@ class IsoTcpServerTest {
     @Test
     void unaConexionInactivaSeCierraPorTimeoutYLosMensajesDescartadosNoRespondenNada() throws Exception {
         FrameCodec frames = new FrameCodec(2048);
-        try (IsoTcpServer server = new IsoTcpServer(echoOnly(), frames, 4, 300)) {
+        try (IsoTcpServer server = new IsoTcpServer(echoOnly()::process, frames, 4, 300)) {
             int port = server.start("127.0.0.1", 0);
             try (Socket s = new Socket("127.0.0.1", port)) {
                 s.setSoTimeout(5_000);
@@ -118,6 +118,6 @@ class IsoTcpServerTest {
 
     @Test
     void cerrarElServidorAntesDeArrancarNoFalla() throws Exception {
-        new IsoTcpServer(echoOnly(), new FrameCodec(2048), 1, 1_000).close();
+        new IsoTcpServer(echoOnly()::process, new FrameCodec(2048), 1, 1_000).close();
     }
 }

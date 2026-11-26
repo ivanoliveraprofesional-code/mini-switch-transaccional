@@ -83,7 +83,8 @@ class IssuerGrpcServiceTest {
         return new GrpcServerLifecycle(new IssuerProperties("America/Argentina/Buenos_Aires", port,
                 new IssuerProperties.Outbox(false, 500, 100)), engine, SwitchTelemetry.noop(), meters,
                 new StaticListableBeanFactory().getBeanProvider(ObservationRegistry.class),
-                new StaticListableBeanFactory().getBeanProvider(dev.miniswitch.issuer.domain.ClearingService.class));
+                new StaticListableBeanFactory().getBeanProvider(dev.miniswitch.issuer.domain.ClearingService.class),
+                dev.miniswitch.tls.spring.SwitchTls.insecure("issuer-authorizer"));
     }
 
     @Test

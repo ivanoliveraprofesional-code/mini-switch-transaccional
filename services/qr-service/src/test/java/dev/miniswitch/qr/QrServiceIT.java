@@ -8,6 +8,9 @@ import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.auth.AuthorizationResponse;
 import dev.miniswitch.common.iso.ResponseCode;
 import dev.miniswitch.qr.domain.QrService;
+import dev.miniswitch.tls.TlsMaterial;
+import dev.miniswitch.tls.grpc.GrpcTls;
+import dev.miniswitch.tls.testing.TestPki;
 import io.grpc.Server;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.StreamObserver;
@@ -18,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -26,8 +30,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import javax.net.ssl.SSLContext;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -57,13 +64,17 @@ class QrServiceIT {
             .withDatabaseName("qr").withInitScript("qr-roles.sql")
             .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
 
+    /** PKI efimera: todo el trafico de este test va por mTLS real (ADR 0018). */
+    static final TestPki PKI;
     static final FakeIssuer ISSUER = new FakeIssuer();
     static final Server GRPC;
 
     static {
         try {
-            GRPC = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0)).addService(ISSUER).build()
-                    .start();
+            PKI = TestPki.create(Files.createTempDirectory("qr-it-pki"));
+            GRPC = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
+                    .sslContext(GrpcTls.server(material(PKI.service("issuer-authorizer"))))
+                    .addService(ISSUER).build().start();
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -77,7 +88,8 @@ class QrServiceIT {
         r.add("spring.flyway.enabled", () -> "true");
         r.add("spring.flyway.user", PG::getUsername);
         r.add("spring.flyway.password", PG::getPassword);
-        r.add("qr.issuer-target", () -> "127.0.0.1:" + GRPC.getPort());
+        r.add("qr.issuer-target", () -> "localhost:" + GRPC.getPort());
+        PKI.service("qr-service").springProperties().forEach((k, v) -> r.add(k, () -> v));
         r.add("qr.token-key-base64", () -> Base64.getEncoder().encodeToString(new byte[32]));
     }
 
@@ -91,15 +103,39 @@ class QrServiceIT {
     @Autowired
     QrService qrService;
 
-    RestClient http;
+    RestClient wallet;
+    RestClient atm1;
+    RestClient atm2;
+    RestClient recon;
+    RestClient gateway;
     JdbcClient owner;
 
-    @BeforeEach
-    void setUp() {
-        http = RestClient.builder().baseUrl("http://127.0.0.1:" + port)
+    static TlsMaterial material(TestPki.Material m) {
+        return TlsMaterial.load(m.cert(), m.key(), m.ca(), m.terminalCa());
+    }
+
+    /** Cliente HTTPS con la identidad dada; {@code null} = sin certificado (la wallet: OAuth pendiente). */
+    RestClient client(TestPki.Material who) throws Exception {
+        SSLContext ctx = who == null ? SSLContext.getInstance(TlsMaterial.PROTOCOL) : material(who)
+                .sslContext(TlsMaterial.Trust.SERVICES);
+        if (who == null) {
+            ctx.init(null, material(PKI.service("probe")).trustManagers(TlsMaterial.Trust.SERVICES), null);
+        }
+        HttpClient hc = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).sslContext(ctx).build();
+        return RestClient.builder().baseUrl("https://localhost:" + port)
+                .requestFactory(new JdkClientHttpRequestFactory(hc))
                 .defaultStatusHandler(HttpStatusCode::isError, (req, res) -> {
                     throw new HttpError(res.getStatusCode().value());
                 }).build();
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        wallet = client(null);
+        atm1 = client(PKI.terminal("ATM00001"));
+        atm2 = client(PKI.terminal("ATM00002"));
+        recon = client(PKI.service("clearing-recon"));
+        gateway = client(PKI.service("acquirer-gateway"));
         owner = JdbcClient.create(new org.springframework.jdbc.datasource.DriverManagerDataSource(PG.getJdbcUrl(),
                 PG.getUsername(), PG.getPassword()));
         owner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES ('W-IT', '4111110000001112') "
@@ -108,33 +144,31 @@ class QrServiceIT {
     }
 
     @SuppressWarnings("unchecked")
-    Map<String, Object> post(String path, Object body, String... headers) {
-        var spec = http.post().uri(path).body(body);
-        for (int i = 0; i < headers.length; i += 2) {
-            spec = spec.header(headers[i], headers[i + 1]);
-        }
-        return spec.retrieve().body(Map.class);
+    static Map<String, Object> post(RestClient as, String path, Object body) {
+        return as.post().uri(path).body(body).retrieve().body(Map.class);
     }
 
     @Test
     void extraccionDePuntaAPuntaPorHttpConHistorialEnPostgres() {
-        var created = post("/v1/wallets/W-IT/qr/withdrawals", Map.of("amountMinor", 15_000, "currency", "032"));
+        var created = post(wallet, "/v1/wallets/W-IT/qr/withdrawals",
+                Map.of("amountMinor", 15_000, "currency", "032"));
         String id = (String) created.get("sessionId");
-        var scan = post("/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.get("qr")));
+        var scan = post(atm1, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.get("qr")));
         assertThat(scan.get("state")).isEqualTo("AUTHORIZED");
         assertThat(ISSUER.authorizations).singleElement()
                 .satisfies(r -> assertThat(r.cardAcceptorId()).isEqualTo("ATM00001"));
-        var done = post("/v1/terminals/ATM00001/qr/sessions/" + id + "/dispense", Map.of("dispensed", true));
+        var done = post(atm1, "/v1/terminals/ATM00001/qr/sessions/" + id + "/dispense",
+                Map.of("dispensed", true));
         assertThat(done.get("state")).isEqualTo("DISPENSED");
         assertThat(owner.sql("SELECT event FROM qr_session_event WHERE session_id = :id ORDER BY seq")
                 .param("id", UUID.fromString(id)).query(String.class).list())
                 .containsExactly("SCAN", "APPROVE", "DISPENSED");
         // reusar el QR: 409; QR basura: 422; wallet ajena: 404
-        assertThatThrownBy(() -> post("/v1/terminals/ATM00002/qr/scan", Map.of("qr", created.get("qr"))))
+        assertThatThrownBy(() -> post(atm2, "/v1/terminals/ATM00002/qr/scan", Map.of("qr", created.get("qr"))))
                 .isEqualTo(new HttpError(409));
-        assertThatThrownBy(() -> post("/v1/terminals/ATM00002/qr/scan", Map.of("qr", "000201")))
+        assertThatThrownBy(() -> post(atm2, "/v1/terminals/ATM00002/qr/scan", Map.of("qr", "000201")))
                 .isEqualTo(new HttpError(422));
-        assertThatThrownBy(() -> http.get().uri("/v1/wallets/W-OTRA/qr/sessions/" + id).retrieve().body(Map.class))
+        assertThatThrownBy(() -> wallet.get().uri("/v1/wallets/W-OTRA/qr/sessions/" + id).retrieve().body(Map.class))
                 .isEqualTo(new HttpError(404));
     }
 
@@ -170,18 +204,39 @@ class QrServiceIT {
     void depositoVerificadoPorLaConciliacionSeAcreditaUnaVezYSoloConElLlamadorPermitido() {
         var created = qrService.createDeposit("W-IT", 30_000, "032");
         qrService.scan("ATM00001", created.qr());
-        post("/v1/terminals/ATM00001/qr/sessions/" + created.sessionId() + "/count", Map.of("countedMinor", 30_000));
+        post(atm1, "/v1/terminals/ATM00001/qr/sessions/" + created.sessionId() + "/count",
+                Map.of("countedMinor", 30_000));
         String path = "/internal/v1/qr/sessions/" + created.sessionId() + "/reconciliation";
         Map<String, Object> body = Map.of("outcome", "VERIFIED", "verifiedMinor", 30_000);
-        assertThatThrownBy(() -> post(path, body)).isEqualTo(new HttpError(403));
-        assertThat(post(path, body, "X-Caller", "clearing-recon").get("state")).isEqualTo("CREDITED");
-        assertThat(post(path, body, "X-Caller", "clearing-recon").get("state")).isEqualTo("CREDITED");
+        assertThatThrownBy(() -> post(gateway, path, body)).isEqualTo(new HttpError(403));
+        assertThatThrownBy(() -> post(atm1, path, body)).isEqualTo(new HttpError(403));
+        assertThat(post(recon, path, body).get("state")).isEqualTo("CREDITED");
+        assertThat(post(recon, path, body).get("state")).isEqualTo("CREDITED");
         assertThat(qrService.relay(10)).isEqualTo(1);
         assertThat(qrService.relay(10)).isZero();
         assertThat(ISSUER.credits).singleElement().satisfies(c -> {
             assertThat(c.isCredit()).isTrue();
             assertThat(c.amount().minorUnits()).isEqualTo(30_000);
         });
+    }
+
+    @Test
+    void unaTerminalSoloOperaEnSuNombreYLaApiInternaEsSoloDeLaConciliacion() {
+        var created = qrService.createWithdrawal("W-IT", 3_000, "032");
+        // ATM00001 con su certificado intentando escanear como ATM00002: 403 y el token sigue sin consumir.
+        assertThatThrownBy(() -> post(atm1, "/v1/terminals/ATM00002/qr/scan", Map.of("qr", created.qr())))
+                .isEqualTo(new HttpError(403));
+        assertThat(ISSUER.authorizations).isEmpty();
+        // La wallet (sin certificado) no llega a la API de terminales ni a la interna.
+        assertThatThrownBy(() -> post(wallet, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.qr())))
+                .isEqualTo(new HttpError(403));
+        assertThatThrownBy(() -> post(atm1, "/internal/v1/qr/relay", Map.of())).isEqualTo(new HttpError(403));
+        assertThatThrownBy(() -> wallet.get().uri("/internal/v1/qr/sessions/open").retrieve().body(String.class))
+                .isEqualTo(new HttpError(403));
+        assertThat(recon.get().uri("/internal/v1/qr/sessions/open").retrieve().body(String.class)).isNotNull();
+        // Y la terminal legitima si puede.
+        assertThat(post(atm1, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.qr())).get("state"))
+                .isEqualTo("AUTHORIZED");
     }
 
     @Test

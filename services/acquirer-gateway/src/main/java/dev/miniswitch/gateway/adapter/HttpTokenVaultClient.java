@@ -9,7 +9,7 @@ import org.springframework.web.client.RestClientException;
 import java.util.Map;
 
 /**
- * Cliente de token-vault. Solo viaja por net-cde (ADR 0009); mTLS pendiente (ADR 0018).
+ * Cliente de token-vault. Solo viaja por net-cde (ADR 0009), con mTLS e identidad svc/acquirer-gateway (ADR 0018).
  * Ningun mensaje de error incluye el PAN.
  */
 public class HttpTokenVaultClient implements TokenizationClient {

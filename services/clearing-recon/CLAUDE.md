@@ -18,5 +18,7 @@ Clearing diario y conciliación tripartita. Fuera del CDE: solo tokens. Spec: `d
   corrida no infla nada. Alertas en `observability/prometheus/alerts.yml`.
 - Tests: `ReconcilerTest`, `DailyClearingTest`, `ClearingFileTest`, `ClearingReconIT` (Postgres del emisor con V1–V7 +
   el propio), `e2e-tests/ClearingEndToEndIT` (todo real con Kafka).
-- Pendiente: mTLS para la subida de journals de terminal (CN == terminal) y para gRPC/HTTP (ADR 0018); archivo a S3
+- mTLS (ADR 0018): HTTPS con certificado obligatorio; el journal lo sube solo `terminal/<id>` == id de la ruta y
+  `/internal/**` es de `svc/ops`. Al emisor (gRPC) y a qr-service (HTTPS) va como `svc/clearing-recon`.
+- Pendiente: archivo a S3
   con object lock; contracargos de `DEBITO_SIN_DISPENSADO` fuera del switch.

@@ -21,3 +21,7 @@ Autoriza contra cuentas. Fuera del CDE: solo ve tokens.
 - Tests: `AuthorizationEngineTest` + `ReversalTest` + `PinStipPartialTest` (aceptación, en memoria), `LedgerTest`, `LeanModelProperties` (Java vs Lean,
   con cobertura obligatoria de los 5 efectos del reverso),
   `JdbcIssuerStoreIT` (Postgres real: concurrencia, permisos, triggers, manipulación, original vs reverso concurrentes).
+- mTLS (ADR 0018): el gRPC exige certificado de la CA de servicios y aplica `IssuerAccess.ALLOWLIST` por RPC
+  (Authorize/Reverse: router y qr-service; Advise: router; Credit: qr-service; Capture: clearing-recon). Cambiar la tabla
+  es una decisión de seguridad (ADR). Al vault (PIN) va como `svc/issuer-authorizer` con `SwitchTls.httpRequestFactory`.
+  Tests: `IssuerGrpcMtlsTest`.

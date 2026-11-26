@@ -20,6 +20,11 @@ Nada de código, configuraciones, nombres internos ni especificaciones de ningú
 6. **Sin claves en claro** en código, config o logs: operar por `KeyAlias`. `DevKeys` es solo dev/test.
 7. **Dinero en `long` de unidades menores**, nunca punto flotante; sumas con `Math.addExact`.
 8. **Solo el gateway origina reversos** (ADR 0007). Timeouts: terminal 30 s > gateway 12 s > router 10 s > issuer 8 s.
+9. **Identidad por mTLS, nunca por un header** (ADR 0018): la identidad sale del SAN URI SPIFFE del certificado y solo
+   vale si la firmó la CA de su tipo (servicios o terminales). Cada servidor aplica su allowlist (denegar por
+   defecto). TLS falla cerrado: sin material el servicio no arranca. `X-Caller` solo existe en el modo inseguro de
+   desarrollo (`switch.tls.enabled=false`). Si se reemplaza la request factory de un `RestClient`, usar
+   `SwitchTls.httpRequestFactory` o se pierde el mTLS.
 
 ## Estructura
 ```
@@ -28,6 +33,8 @@ libs/iso8583           perfil ISO 8583 sobre jPOS 2.1.10, framing 2 bytes, MAC, 
 libs/payment-crypto    interfaces MacService / PinTranslator / KeyManager
 libs/auth-api          contrato gRPC router→issuer (Authorize, Reverse) y topics Kafka
 libs/switch-observability  auto-config de telemetría: OTLP, Prometheus :8081, baggage rrn, defaults
+libs/switch-tls        mTLS (ADR 0018): material PEM, identidad SPIFFE por CA, allowlist gRPC, auto-config Spring
+libs/switch-tls-testing  solo tests: PKI efímera (TestPki); nunca en scope compile
 services/hsm-mock      HSM simulado (AES-CMAC, ISO 9564 formato 0 con TDES) — didáctico
 services/token-vault   única bóveda del PAN (envelope encryption, índice HMAC)
 services/acquirer-gateway  TCP ISO 8583 → MAC → tokenizar → PIN → Kafka request/reply; origina 0420 (SAF)
@@ -64,5 +71,6 @@ Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainer
 - Mensajes de excepción nunca incluyen PAN, PIN, claves ni el contenido crudo de un mensaje.
 
 ## Fuera de alcance por ahora
-Terraform y Helm: los arma el humano. mTLS (ADR 0018), OAuth/FAPI de la wallet, reverso parcial de una extraccion QR,
-contracargos (fuera del switch), M4 (chaos tests; la observabilidad ya esta) y M6 (Terraform en aws-emulator + pentest).
+Terraform y Helm: los arma el humano. TLS en Kafka y Postgres (siguiente etapa del ADR 0018), OAuth/FAPI de la wallet,
+reverso parcial de una extraccion QR, contracargos (fuera del switch), M4 (chaos tests; la observabilidad ya esta) y
+M6 (Terraform en aws-emulator + pentest).

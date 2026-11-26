@@ -40,3 +40,12 @@ recon:
   clearing:
     dir: ${RECON_CLEARING_DIR:/var/lib/mini-switch/clearing}
     cron: "0 0 2 * * *"
+
+# mTLS (ADR 0018): HTTPS de negocio. Terminales (journal) y svc/ops (corridas) presentan certificado; cada endpoint
+# decide por la identidad. Sin certificado no hay handshake.
+switch:
+  tls:
+    http:
+      server-enabled: true
+      client-auth: need
+      trust: services-and-terminals

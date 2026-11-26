@@ -4,13 +4,14 @@ import dev.miniswitch.common.pan.PanToken;
 import dev.miniswitch.crypto.EncryptedPinBlock;
 import dev.miniswitch.crypto.KeyAlias;
 import dev.miniswitch.crypto.PinVerifier;
+import dev.miniswitch.tls.spring.HttpCallers;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,7 +23,7 @@ import java.util.Map;
  *
  * <p>El emisor solo conoce el token y el PVV; el vault destokeniza en memoria (auditado, proposito
  * {@code pin-verify}) y el HSM verifica. El PAN y el PIN nunca salen de aca: la respuesta es un booleano.
- * Solo {@code issuer-authorizer} puede llamar (PENDIENTE ADR 0018: identidad por mTLS en lugar del header).
+ * Solo {@code svc/issuer-authorizer} puede llamar: identidad por el certificado mTLS (ADR 0018).
  */
 @RestController
 @RequestMapping("/v1/pin")
@@ -35,8 +36,11 @@ public class PinController {
     private final PinProperties props;
     private final MeterRegistry meters;
     private final TokenController.RateLimiter limiter;
+    private final HttpCallers callers;
 
-    public PinController(TokenVault vault, PinVerifier hsm, PinProperties props, MeterRegistry meters) {
+    public PinController(TokenVault vault, PinVerifier hsm, PinProperties props, MeterRegistry meters,
+                         HttpCallers callers) {
+        this.callers = callers;
         this.vault = vault;
         this.hsm = hsm;
         this.props = props;
@@ -53,8 +57,8 @@ public class PinController {
 
     @PostMapping("/verify")
     public ResponseEntity<Map<String, Object>> verify(@RequestBody VerifyRequest req,
-            @RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
-        if (!ALLOWED_CALLER.equals(caller)) {
+            HttpServletRequest request) {
+        if (!callers.isService(request, ALLOWED_CALLER)) {
             count("forbidden");
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
@@ -71,7 +75,7 @@ public class PinController {
             count("bad_request");
             return ResponseEntity.badRequest().body(Map.of("error", "solicitud invalida"));
         }
-        var pan = vault.detokenize(token, caller, "pin-verify");
+        var pan = vault.detokenize(token, ALLOWED_CALLER, "pin-verify");
         if (pan.isEmpty()) {
             count("not_found");
             return ResponseEntity.notFound().build();

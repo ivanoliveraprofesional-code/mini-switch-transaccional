@@ -27,11 +27,17 @@ groups:
         annotations:
           summary: "MAC invalidos en aumento: posible terminal comprometida o ataque (runbook key-compromise)"
       - alert: DetokenizationAbuse
-        expr: sum(rate(switch_vault_detokenize_total{outcome=~"rate_limited|bad_request"}[5m])) > 0 or sum(rate(switch_vault_detokenize_total{caller="other"}[5m])) > 0
+        expr: sum(rate(switch_vault_detokenize_total{outcome=~"forbidden|rate_limited|bad_request"}[5m])) > 0 or sum(rate(switch_vault_detokenize_total{caller="other"}[5m])) > 0
         for: 1m
         labels: { severity: critical, team: security }
         annotations:
-          summary: "Destokenizaciones rechazadas o de un llamador desconocido (PCI DSS 10)"
+          summary: "Intentos de destokenizar: el endpoint esta cerrado (ADR 0018), cualquier intento es sospechoso (PCI DSS 10)"
+      - alert: UnauthorizedServiceCall
+        expr: sum by (method) (rate(switch_issuer_grpc_access_total{outcome="denied"}[5m])) > 0
+        for: 1m
+        labels: { severity: critical, team: security }
+        annotations:
+          summary: "Una identidad mTLS fuera de la allowlist llama al emisor: servicio comprometido o mal configurado (ADR 0018)"
       - alert: IdempotencyConflicts
         expr: sum(rate(switch_gateway_message_seconds_count{response_code="94"}[10m])) > 0.01
         for: 10m

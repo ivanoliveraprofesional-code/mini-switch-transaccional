@@ -7,7 +7,6 @@ import io.grpc.ManagedChannel;
 import io.micrometer.core.instrument.binder.grpc.ObservationGrpcClientInterceptor;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.ObjectProvider;
-import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import org.springframework.boot.autoconfigure.kafka.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,6 +23,7 @@ import dev.miniswitch.router.routing.IssuerGateway;
 import java.util.HashMap;
 import java.util.Map;
 
+@org.springframework.scheduling.annotation.EnableScheduling
 @Configuration(proxyBeanMethods = false)
 public class RouterConfiguration {
 
@@ -34,13 +34,57 @@ public class RouterConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    GrpcIssuerGateway issuerGateway(RouterProperties p, ObjectProvider<ObservationRegistry> observations) {
+    GrpcIssuerGateway issuerGateway(RouterProperties p, ObjectProvider<ObservationRegistry> observations,
+                                     dev.miniswitch.tls.spring.SwitchTls tls) {
         // Interceptor de Micrometer: span de cliente gRPC + traceparent/baggage en la metadata.
         var tracing = new ObservationGrpcClientInterceptor(observations.getIfAvailable(() -> ObservationRegistry.NOOP));
         Map<String, ManagedChannel> channels = new HashMap<>();
         p.issuers().forEach((id, target) -> channels.put(id,
-                NettyChannelBuilder.forTarget(target).usePlaintext().intercept(tracing).build()));
+                dev.miniswitch.tls.grpc.GrpcTls.channel(target, tls.materialOrNull()).intercept(tracing).build()));
         return new GrpcIssuerGateway(channels);
+    }
+
+    /**
+     * Acumulado diario de STIP (ADR 0027): compartido en Postgres por defecto. Sin base configurada el router no
+     * arranca; {@code router.stip.shared-counter=false} usa memoria (una sola instancia: desarrollo y tests).
+     */
+    @Bean
+    dev.miniswitch.router.routing.StipCounter stipCounter(
+            @Value("${router.stip.shared-counter:true}") boolean shared,
+            ObjectProvider<javax.sql.DataSource> dataSource) {
+        if (!shared) {
+            org.slf4j.LoggerFactory.getLogger(RouterConfiguration.class).warn("STIP con acumulado EN MEMORIA "
+                    + "(router.stip.shared-counter=false): con varias instancias el limite diario se multiplica");
+            return new dev.miniswitch.router.routing.StipCounter.InMemory();
+        }
+        javax.sql.DataSource ds = dataSource.getIfAvailable();
+        if (ds == null) {
+            throw new IllegalStateException("router.stip.shared-counter=true necesita la base del router "
+                    + "(ROUTER_DB_URL); solo en desarrollo: router.stip.shared-counter=false");
+        }
+        return new dev.miniswitch.router.adapter.JdbcStipCounter(
+                org.springframework.jdbc.core.simple.JdbcClient.create(ds));
+    }
+
+    /** Purga diaria de acumulados viejos (solo con el acumulado compartido). */
+    @Bean
+    StipPurgeJob stipPurgeJob(dev.miniswitch.router.routing.StipCounter counter,
+            @Value("${router.stip.business-zone:America/Argentina/Buenos_Aires}") String zone) {
+        return new StipPurgeJob(counter, java.time.ZoneId.of(zone));
+    }
+
+    public record StipPurgeJob(dev.miniswitch.router.routing.StipCounter counter, java.time.ZoneId zone) {
+        @org.springframework.scheduling.annotation.Scheduled(cron = "${router.stip.purge-cron:0 15 4 * * *}")
+        public void run() {
+            if (counter instanceof dev.miniswitch.router.adapter.JdbcStipCounter jdbc) {
+                try {
+                    jdbc.purgeBefore(java.time.LocalDate.now(zone).minusDays(7));
+                } catch (RuntimeException e) {
+                    org.slf4j.LoggerFactory.getLogger(StipPurgeJob.class)
+                            .error("fallo la purga del acumulado STIP", e);
+                }
+            }
+        }
     }
 
     /**
@@ -52,9 +96,10 @@ public class RouterConfiguration {
             @Value("${router.stip.enabled:true}") boolean stipEnabled,
             @Value("${router.stip.per-transaction-limit:20000}") long perTxn,
             @Value("${router.stip.daily-limit:50000}") long daily,
-            @Value("${router.stip.business-zone:America/Argentina/Buenos_Aires}") String zone) {
+            @Value("${router.stip.business-zone:America/Argentina/Buenos_Aires}") String zone,
+            dev.miniswitch.router.routing.StipCounter counter) {
         var stip = new dev.miniswitch.router.routing.StandInProcessor(stipEnabled, perTxn, daily,
-                java.time.Clock.system(java.time.ZoneId.of(zone)));
+                java.time.Clock.system(java.time.ZoneId.of(zone)), counter);
         var advices = new dev.miniswitch.router.adapter.KafkaAdviceSink(template, json, java.time.Duration.ofSeconds(2));
         return new RouterService(() -> table, issuers, p.issuerDeadline(), stip, advices);
     }

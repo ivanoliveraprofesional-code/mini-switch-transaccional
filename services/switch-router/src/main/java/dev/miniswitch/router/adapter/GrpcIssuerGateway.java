@@ -16,7 +16,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Cliente gRPC a los emisores. Un canal por emisor (multiplexado HTTP/2). Reintentar es seguro porque
  * el emisor es idempotente, pero dentro del deadline no se reintenta: lo hace la terminal.
- * PENDIENTE (ADR 0018): canales con mTLS y certificado de cliente del router.
+ * Los canales van con mTLS e identidad svc/switch-router (ADR 0018): el emisor solo le permite Authorize, Reverse y
+ * Advise.
  */
 public class GrpcIssuerGateway implements IssuerGateway, AutoCloseable {
 

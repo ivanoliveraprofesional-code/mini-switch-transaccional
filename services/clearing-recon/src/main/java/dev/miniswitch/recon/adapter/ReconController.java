@@ -4,6 +4,8 @@ import dev.miniswitch.recon.domain.DailyClearing;
 import dev.miniswitch.recon.domain.Model.ReconException;
 import dev.miniswitch.recon.domain.Model.TerminalReport;
 import dev.miniswitch.recon.domain.Ports;
+import dev.miniswitch.tls.spring.HttpCallers;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -19,8 +21,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * API de la conciliacion. PENDIENTE (ADR 0018): las terminales suben su journal por mTLS con CN == terminal; hoy la
- * red interna es la unica barrera.
+ * API de la conciliacion. Identidad por mTLS (ADR 0018): cada terminal sube solo su journal ({@code terminal/<id>} ==
+ * id de la ruta) y las corridas y consultas manuales son de {@code svc/ops}.
  */
 @RestController
 public class ReconController {
@@ -34,8 +36,13 @@ public class ReconController {
     private final DailyClearing clearing;
     private final Ports.ReconStore store;
     private final ReconMetrics metrics;
+    private final HttpCallers callers;
 
-    public ReconController(DailyClearing clearing, Ports.ReconStore store, ReconMetrics metrics) {
+    /** Identidad de operaciones (corridas manuales y consultas): {@code svc/ops}. */
+    static final String OPS = "ops";
+
+    public ReconController(DailyClearing clearing, Ports.ReconStore store, ReconMetrics metrics, HttpCallers callers) {
+        this.callers = callers;
         this.clearing = clearing;
         this.store = store;
         this.metrics = metrics;
@@ -43,9 +50,13 @@ public class ReconController {
 
     @PutMapping("/v1/terminals/{terminalId}/journal/{day}")
     public ResponseEntity<Map<String, String>> report(@PathVariable String terminalId, @PathVariable LocalDate day,
-                                                      @RequestBody ReportBody body) {
+                                                      @RequestBody ReportBody body, HttpServletRequest request) {
         if (!terminalId.matches("[A-Za-z0-9]{1,8}") || body == null || body.lines() == null) {
             throw new IllegalArgumentException("reporte invalido");
+        }
+        if (!callers.isTerminal(request, terminalId)) {
+            // Una terminal solo sube su propio journal: el id de la ruta es el de su certificado (ADR 0018).
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "prohibido"));
         }
         TerminalReport report = new TerminalReport(terminalId, day, body.lines());
         if (!store.saveReport(report)) {
@@ -55,14 +66,20 @@ public class ReconController {
     }
 
     @PostMapping("/internal/v1/clearing/{day}/run")
-    public Ports.RunSummary run(@PathVariable LocalDate day) {
+    public ResponseEntity<Ports.RunSummary> run(@PathVariable LocalDate day, HttpServletRequest request) {
+        if (!callers.isService(request, OPS)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         Ports.RunSummary run = clearing.run(day);
         metrics.record(run, store.exceptionsOf(day));
-        return run;
+        return ResponseEntity.ok(run);
     }
 
     @GetMapping("/internal/v1/clearing/{day}")
-    public ResponseEntity<DayView> day(@PathVariable LocalDate day) {
+    public ResponseEntity<DayView> day(@PathVariable LocalDate day, HttpServletRequest request) {
+        if (!callers.isService(request, OPS)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         return store.runOf(day).map(r -> ResponseEntity.ok(new DayView(r, store.exceptionsOf(day))))
                 .orElse(ResponseEntity.notFound().build());
     }

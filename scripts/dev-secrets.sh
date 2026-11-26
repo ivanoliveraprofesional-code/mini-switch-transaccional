@@ -24,6 +24,9 @@ declare -A wanted=(
   [RECON_DB_OWNER]=recon_owner
   [RECON_DB_OWNER_PASSWORD]="$(rand_pw)"
   [RECON_DB_APP_PASSWORD]="$(rand_pw)"
+  [ROUTER_DB_OWNER]=router_owner
+  [ROUTER_DB_OWNER_PASSWORD]="$(rand_pw)"
+  [ROUTER_DB_APP_PASSWORD]="$(rand_pw)"
   [GRAFANA_ADMIN_PASSWORD]="$(rand_pw)"
 )
 

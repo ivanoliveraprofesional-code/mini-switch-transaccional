@@ -131,7 +131,8 @@ class SwitchEndToEndIT {
         db.sql("CREATE ROLE issuer_app LOGIN PASSWORD '" + APP_PASSWORD + "'").update();
         Flyway.configure().dataSource(issuerOwner).locations("classpath:db/migration/issuer").load().migrate();
 
-        vault = start(TokenVaultApplication.class, Map.of(
+        Map<String, String> vaultProps = E2eTls.httpsService("token-vault", "need", "services");
+        vaultProps.putAll(Map.of(
                 "spring.application.name", "token-vault",
                 "spring.datasource.url", vaultDb.getJdbcUrl(),
                 "spring.datasource.username", vaultDb.getUsername(),
@@ -140,10 +141,11 @@ class SwitchEndToEndIT {
                 "spring.flyway.locations", "classpath:db/migration/vault",
                 "vault.kek-base64", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
                 "vault.index-key-base64", "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=")); // gitleaks:allow (clave fija solo de test)
+        vault = start(TokenVaultApplication.class, vaultProps);
         int vaultPort = Integer.parseInt(vault.getEnvironment().getProperty("local.server.port"));
 
         int grpcPort = freePort();
-        Map<String, String> issuerProps = new HashMap<>();
+        Map<String, String> issuerProps = E2eTls.service("issuer-authorizer");
         issuerProps.put("spring.application.name", "issuer-authorizer");
         issuerProps.put("spring.datasource.url", issuerDb.getJdbcUrl());
         issuerProps.put("spring.datasource.username", "issuer_app");
@@ -155,12 +157,23 @@ class SwitchEndToEndIT {
         issuerProps.put("issuer.outbox.relay-enabled", "true");
         issuerProps.put("issuer.outbox.poll-millis", "200");
         issuerProps.put("issuer.outbox.batch-size", "100");
-        issuerProps.put("issuer.pin.vault-url", "http://127.0.0.1:" + vaultPort);
+        issuerProps.put("issuer.pin.vault-url", E2eTls.https(vaultPort));
         issuer = start(IssuerAuthorizerApplication.class, issuerProps);
 
-        Map<String, String> routerProps = new HashMap<>();
+        Map<String, String> routerProps = E2eTls.service("switch-router");
         routerProps.put("spring.application.name", "switch-router");
-        routerProps.put("spring.autoconfigure.exclude", NO_DATABASE);
+        // Base propia del router (acumulado de STIP compartido, ADR 0027): otra base en el mismo Postgres del emisor
+        // para no sumar un contenedor; como en produccion, el owner migra y la app entra con router_app.
+        db.sql("CREATE DATABASE router").update();
+        db.sql("CREATE ROLE router_app LOGIN PASSWORD 'router-app-e2e-only'").update();
+        String routerDbUrl = issuerDb.getJdbcUrl().replace("/issuer", "/router");
+        routerProps.put("spring.datasource.url", routerDbUrl);
+        routerProps.put("spring.datasource.username", "router_app");
+        routerProps.put("spring.datasource.password", "router-app-e2e-only");
+        routerProps.put("spring.flyway.enabled", "true");
+        routerProps.put("spring.flyway.locations", "classpath:db/migration/router");
+        routerProps.put("spring.flyway.user", issuerDb.getUsername());
+        routerProps.put("spring.flyway.password", issuerDb.getPassword());
         routerProps.put("spring.kafka.bootstrap-servers", kafka.getBootstrapServers());
         routerProps.put("spring.kafka.consumer.group-id", "switch-router");
         routerProps.put("spring.kafka.consumer.auto-offset-reset", "earliest");
@@ -176,7 +189,8 @@ class SwitchEndToEndIT {
         router = start(RouterApplication.class, routerProps);
 
         gatewayPort = freePort();
-        gateway = start(GatewayApplication.class, Map.of(
+        Map<String, String> gatewayProps = E2eTls.service("acquirer-gateway");
+        gatewayProps.putAll(Map.of(
                 "spring.application.name", "acquirer-gateway",
                 "spring.autoconfigure.exclude", NO_DATABASE,
                 "spring.kafka.bootstrap-servers", kafka.getBootstrapServers(),
@@ -184,12 +198,14 @@ class SwitchEndToEndIT {
                 "gateway.host", "127.0.0.1",
                 "gateway.port", String.valueOf(gatewayPort),
                 "gateway.router-timeout", "12s",
-                "gateway.token-vault-url", "http://127.0.0.1:" + vaultPort));
+                "gateway.token-vault-url", E2eTls.https(vaultPort)));
+        gateway = start(GatewayApplication.class, gatewayProps);
 
         waitForKafkaAssignments();
 
         // Alta de tarjetas: el emisor conoce el token (nunca el PAN), como en la emision real.
-        RestClient vaultApi = RestClient.create("http://127.0.0.1:" + vaultPort);
+        // El alta la hace el provisionador (unico ademas del gateway que puede tokenizar, ADR 0018).
+        RestClient vaultApi = E2eTls.client(E2eTls.PKI.service("demo-provisioner"), E2eTls.https(vaultPort));
         customer("ACC-E2E-1", PAN, tokenize(vaultApi, PAN), 50_000, 200_000);
         customer("ACC-E2E-2", PAN_SIN_FONDOS, tokenize(vaultApi, PAN_SIN_FONDOS), 1_000, 500_000);
         customer("ACC-E2E-3", PAN_BLOQUEO, tokenize(vaultApi, PAN_BLOQUEO), 10_000, 500_000);
@@ -262,7 +278,7 @@ class SwitchEndToEndIT {
     }
 
     private Terminal terminal(String id, int firstStan) throws IOException {
-        return new Terminal(id, "127.0.0.1", gatewayPort, 30_000, firstStan, terminalClock);
+        return new Terminal(id, "localhost", gatewayPort, 30_000, firstStan, terminalClock, E2eTls.terminal(id));
     }
 
     private long holds(String account) {

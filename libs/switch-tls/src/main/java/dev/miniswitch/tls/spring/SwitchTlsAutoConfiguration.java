@@ -1,0 +1,133 @@
+package dev.miniswitch.tls.spring;
+
+import dev.miniswitch.tls.TlsMaterial;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.ssl.SslBundleRegistrar;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.ssl.SslBundle;
+import org.springframework.boot.ssl.SslBundleKey;
+import org.springframework.boot.ssl.SslOptions;
+import org.springframework.boot.ssl.SslStoreBundle;
+import org.springframework.boot.web.client.RestClientCustomizer;
+import org.springframework.boot.web.server.Ssl;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.boot.web.servlet.server.ConfigurableServletWebServerFactory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.env.Environment;
+import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
+
+/**
+ * mTLS para los servicios Spring (ADR 0018): carga el material, configura el HTTPS de negocio (si el servicio lo
+ * activa) y hace que todo {@link RestClient.Builder} del contexto presente el certificado del servicio.
+ */
+@AutoConfiguration
+@EnableConfigurationProperties(SwitchTlsProperties.class)
+public class SwitchTlsAutoConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(SwitchTlsAutoConfiguration.class);
+    static final String HTTP_BUNDLE = "switch-http";
+
+    @Bean
+    SwitchTls switchTls(SwitchTlsProperties p, Environment env) {
+        String identity = p.identity() != null ? p.identity() : env.getProperty("spring.application.name", "unknown");
+        if (!p.enabled()) {
+            log.warn("INSEGURO: mTLS deshabilitado (switch.tls.enabled=false). La identidad viaja en un header y "
+                    + "cualquiera en la red puede falsificarla. Solo para desarrollo y tests (ADR 0018).");
+            return SwitchTls.insecure(identity);
+        }
+        if (p.cert() == null || p.key() == null || p.ca() == null) {
+            throw new IllegalStateException("mTLS habilitado y falta material: configurar SWITCH_TLS_CERT, "
+                    + "SWITCH_TLS_KEY y SWITCH_TLS_CA (o SWITCH_TLS_ENABLED=false solo en desarrollo)");
+        }
+        // SWITCH_TLS_TERMINAL_CA no se liga solo a "terminal-ca" (Spring lo leeria como terminal.ca): se lee explicito.
+        java.nio.file.Path terminalCa = p.terminalCa();
+        String fromEnv = env.getProperty("SWITCH_TLS_TERMINAL_CA");
+        if (terminalCa == null && fromEnv != null && !fromEnv.isBlank()) {
+            terminalCa = java.nio.file.Path.of(fromEnv);
+        }
+        TlsMaterial material = TlsMaterial.load(p.cert(), p.key(), p.ca(), terminalCa);
+        log.info("mTLS habilitado: identidad svc/{}, TLS {}", identity, TlsMaterial.PROTOCOL);
+        return SwitchTls.enabled(material, identity);
+    }
+
+    @Bean
+    @ConditionalOnClass(RestClient.class)
+    RestClientCustomizer switchTlsRestClient(SwitchTls tls) {
+        return builder -> {
+            if (!tls.enabled()) {
+                builder.defaultHeader(HttpCallers.INSECURE_HEADER, tls.identity());
+                return;
+            }
+            builder.requestFactory(tls.httpRequestFactory(Duration.ofSeconds(5), null));
+        };
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    static class Servlet {
+
+        @Bean
+        HttpCallers httpCallers(SwitchTls tls) {
+            return new HttpCallers(tls);
+        }
+
+        @Bean
+        SslBundleRegistrar switchHttpBundle(SwitchTls tls, SwitchTlsProperties p) {
+            return registry -> {
+                if (tls.enabled() && p.http().serverEnabled()) {
+                    TlsMaterial m = tls.material();
+                    registry.registerBundle(HTTP_BUNDLE, SslBundle.of(
+                            SslStoreBundle.of(m.keyStore(), TlsMaterial.keyStorePassword(),
+                                    m.trustStore(p.http().trust())),
+                            SslBundleKey.of(TlsMaterial.keyStorePassword(), "switch"),
+                            SslOptions.of(null, new String[] {TlsMaterial.PROTOCOL})));
+                }
+            };
+        }
+
+        /** Despues del customizer de Spring Boot (que copia {@code server.ssl}), para que no lo pise. */
+        @Bean
+        WebServerFactoryCustomizer<ConfigurableServletWebServerFactory> switchTlsServer(SwitchTls tls,
+                                                                                         SwitchTlsProperties p) {
+            return new OrderedCustomizer(tls, p);
+        }
+    }
+
+    static final class OrderedCustomizer
+            implements WebServerFactoryCustomizer<ConfigurableServletWebServerFactory>, Ordered {
+
+        private final SwitchTls tls;
+        private final SwitchTlsProperties p;
+
+        OrderedCustomizer(SwitchTls tls, SwitchTlsProperties p) {
+            this.tls = tls;
+            this.p = p;
+        }
+
+        @Override
+        public void customize(ConfigurableServletWebServerFactory factory) {
+            if (!tls.enabled() || !p.http().serverEnabled()) {
+                return;
+            }
+            Ssl ssl = new Ssl();
+            ssl.setEnabled(true);
+            ssl.setBundle(HTTP_BUNDLE);
+            ssl.setClientAuth(p.http().clientAuth() == SwitchTlsProperties.ClientAuth.NEED
+                    ? Ssl.ClientAuth.NEED : Ssl.ClientAuth.WANT);
+            factory.setSsl(ssl);
+        }
+
+        @Override
+        public int getOrder() {
+            return Ordered.LOWEST_PRECEDENCE;
+        }
+    }
+}

@@ -32,9 +32,19 @@ class TokenControllerTest {
     SimpleMeterRegistry meters = new SimpleMeterRegistry();
     MockMvc http;
 
+    static final dev.miniswitch.tls.spring.HttpCallers CALLERS =
+            new dev.miniswitch.tls.spring.HttpCallers(dev.miniswitch.tls.spring.SwitchTls.insecure("token-vault"));
+
+    /** Con una allowlist de destokenizacion de prueba, para ejercitar el resto de las reglas. */
     MockMvc mvc(int perSecond) {
-        return MockMvcBuilders.standaloneSetup(
-                new TokenController(vault, new VaultProperties("k1", null, null, perSecond), meters)).build();
+        return MockMvcBuilders.standaloneSetup(new TokenController(vault, new VaultProperties("k1", null, null, perSecond),
+                meters, CALLERS, java.util.Set.of(dev.miniswitch.tls.PeerIdentity.service("acquirer-gateway")))).build();
+    }
+
+    /** La configuracion real: nadie puede destokenizar por HTTP. */
+    MockMvc productionMvc() {
+        return MockMvcBuilders.standaloneSetup(new TokenController(vault, new VaultProperties("k1", null, null, 50),
+                meters, CALLERS)).build();
     }
 
     @BeforeEach
@@ -50,14 +60,16 @@ class TokenControllerTest {
     @Test
     void tokenizaYDevuelveSoloElToken() throws Exception {
         when(vault.tokenize(any(Pan.class))).thenReturn(new PanToken(TOKEN));
-        http.perform(post("/v1/tokens").contentType(MediaType.APPLICATION_JSON).content("{\"pan\":\"" + PAN + "\"}"))
+        http.perform(post("/v1/tokens").header("X-Caller", "acquirer-gateway")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"pan\":\"" + PAN + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").value(TOKEN));
     }
 
     @Test
     void unPanInvalidoEsBadRequestSinEcoDelValor() throws Exception {
-        String body = http.perform(post("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
+        String body = http.perform(post("/v1/tokens").header("X-Caller", "acquirer-gateway")
+                .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"pan\":\"4111111111111112\"}"))
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
@@ -85,11 +97,16 @@ class TokenControllerTest {
     @Test
     void tokenDesconocidoEs404YUnLlamadorDesconocidoNoInflaLaCardinalidad() throws Exception {
         when(vault.detokenize(any(), anyString(), anyString())).thenReturn(Optional.empty());
-        http.perform(post("/v1/detokenize").header("X-Caller", "x".repeat(200))
+        http.perform(post("/v1/detokenize").header("X-Caller", "acquirer-gateway")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"token\":\"" + TOKEN + "\",\"purpose\":\"auditoria\"}"))
                 .andExpect(status().isNotFound());
-        assertThat(detokenizations("other", "not_found")).isEqualTo(1);
+        assertThat(detokenizations("acquirer-gateway", "not_found")).isEqualTo(1);
+        http.perform(post("/v1/detokenize").header("X-Caller", "x".repeat(200))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"" + TOKEN + "\",\"purpose\":\"auditoria\"}"))
+                .andExpect(status().isForbidden());
+        assertThat(detokenizations("other", "forbidden")).isEqualTo(1);
         assertThat(meters.find("switch.vault.detokenize").tag("caller", "x".repeat(200)).counter()).isNull();
     }
 
@@ -100,14 +117,15 @@ class TokenControllerTest {
         String body = "{\"token\":\"" + TOKEN + "\",\"purpose\":\"p\"}";
         int tooMany = 0;
         for (int i = 0; i < 5; i++) {
-            int s = limited.perform(post("/v1/detokenize").contentType(MediaType.APPLICATION_JSON).content(body))
+            int s = limited.perform(post("/v1/detokenize").header("X-Caller", "acquirer-gateway")
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andReturn().getResponse().getStatus();
             if (s == 429) {
                 tooMany++;
             }
         }
         assertThat(tooMany).isGreaterThanOrEqualTo(3);
-        assertThat(detokenizations("other", "rate_limited")).isEqualTo(tooMany);
+        assertThat(detokenizations("acquirer-gateway", "rate_limited")).isEqualTo(tooMany);
     }
 
     @Test
@@ -123,5 +141,30 @@ class TokenControllerTest {
         assertThat(rl.tryAcquire()).isFalse();
         Thread.sleep(1_050);
         assertThat(rl.tryAcquire()).isTrue();
+    }
+
+    @Test
+    void enLaConfiguracionRealNadieDestokenizaPorHttpYCadaIntentoSeCuenta() throws Exception {
+        when(vault.detokenize(any(), anyString(), anyString())).thenReturn(Optional.of(Pan.of(PAN)));
+        productionMvc().perform(post("/v1/detokenize").header("X-Caller", "acquirer-gateway")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"" + TOKEN + "\",\"purpose\":\"reverso\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(PAN))));
+        org.mockito.Mockito.verify(vault, org.mockito.Mockito.never()).detokenize(any(), anyString(), anyString());
+        assertThat(detokenizations("other", "forbidden")).isEqualTo(1);
+    }
+
+    @Test
+    void soloElGatewayYElProvisionadorTokenizan() throws Exception {
+        when(vault.tokenize(any(Pan.class))).thenReturn(new PanToken(TOKEN));
+        String body = "{\"pan\":\"" + PAN + "\"}";
+        productionMvc().perform(post("/v1/tokens").header("X-Caller", "demo-provisioner")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
+        productionMvc().perform(post("/v1/tokens").header("X-Caller", "issuer-authorizer")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        productionMvc().perform(post("/v1/tokens").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        org.mockito.Mockito.verify(vault, org.mockito.Mockito.times(1)).tokenize(any(Pan.class));
     }
 }

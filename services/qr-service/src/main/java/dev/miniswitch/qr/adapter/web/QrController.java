@@ -4,6 +4,8 @@ import dev.miniswitch.observability.SwitchTelemetry;
 import dev.miniswitch.qr.domain.QrService;
 import dev.miniswitch.qr.domain.QrSession;
 import dev.miniswitch.qr.domain.QrToken;
+import dev.miniswitch.tls.spring.HttpCallers;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -13,26 +15,24 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
  * API de M3. Wallet: crear y consultar sesiones. Terminal: escanear, confirmar dispensado, informar conteo.
  * Conciliacion (solo clearing-recon): cerrar sesiones abiertas con evidencia.
- * PENDIENTE (ADR 0018 y spec M3): OAuth 2.1/FAPI para la wallet y mTLS para terminales y servicios; hoy la identidad
- * del llamador interno es un header que solo la red interna puede alcanzar.
+ * Identidad por mTLS (ADR 0018): {@code /internal/**} solo {@code svc/clearing-recon}; {@code /v1/terminals/{id}/**}
+ * solo el certificado de esa misma terminal. PENDIENTE (spec M3): OAuth 2.1/FAPI para la wallet.
  */
 @RestController
 public class QrController {
 
     private static final Logger log = LoggerFactory.getLogger(QrController.class);
-    static final Set<String> RECON_CALLERS = Set.of("clearing-recon");
+    static final String RECON = "clearing-recon";
 
     record CreateRequest(long amountMinor, String currency) {
     }
@@ -62,10 +62,12 @@ public class QrController {
 
     private final QrService qr;
     private final SwitchTelemetry telemetry;
+    private final HttpCallers callers;
 
-    public QrController(QrService qr, SwitchTelemetry telemetry) {
+    public QrController(QrService qr, SwitchTelemetry telemetry, HttpCallers callers) {
         this.qr = qr;
         this.telemetry = telemetry;
+        this.callers = callers;
     }
 
     @PostMapping("/v1/wallets/{walletId}/qr/withdrawals")
@@ -94,7 +96,9 @@ public class QrController {
     }
 
     @PostMapping("/v1/terminals/{terminalId}/qr/scan")
-    public QrService.ScanResult scan(@PathVariable String terminalId, @RequestBody ScanRequest body) {
+    public QrService.ScanResult scan(@PathVariable String terminalId, @RequestBody ScanRequest body,
+                                    HttpServletRequest request) {
+        requireTerminal(request, terminalId);
         try (var u = telemetry.start("qr.scan", null)) {
             u.high("terminal_id", terminalId);
             QrService.ScanResult r = qr.scan(terminalId, body.qr());
@@ -108,21 +112,22 @@ public class QrController {
 
     @PostMapping("/v1/terminals/{terminalId}/qr/sessions/{id}/dispense")
     public SessionView dispense(@PathVariable String terminalId, @PathVariable UUID id,
-                                @RequestBody DispenseRequest body) {
+                                @RequestBody DispenseRequest body, HttpServletRequest request) {
+        requireTerminal(request, terminalId);
         return transition("dispense", () -> qr.dispense(terminalId, id, body.dispensed()));
     }
 
     @PostMapping("/v1/terminals/{terminalId}/qr/sessions/{id}/count")
-    public SessionView count(@PathVariable String terminalId, @PathVariable UUID id, @RequestBody CountRequest body) {
+    public SessionView count(@PathVariable String terminalId, @PathVariable UUID id, @RequestBody CountRequest body,
+                             HttpServletRequest request) {
+        requireTerminal(request, terminalId);
         return transition("count", () -> qr.count(terminalId, id, body.countedMinor()));
     }
 
     @PostMapping("/internal/v1/qr/sessions/{id}/reconciliation")
     public SessionView reconcile(@PathVariable UUID id, @RequestBody ReconciliationRequest body,
-                                 @RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
-        if (!RECON_CALLERS.contains(caller)) {
-            throw new QrService.ForbiddenException();
-        }
+                                 HttpServletRequest request) {
+        requireRecon(request);
         if (body.outcome() == null) {
             throw new IllegalArgumentException("falta el resultado");
         }
@@ -135,21 +140,20 @@ public class QrController {
     }
 
     @GetMapping("/internal/v1/qr/sessions/open")
-    public java.util.List<ReconView> open(@RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
-        requireRecon(caller);
+    public java.util.List<ReconView> open(HttpServletRequest request) {
+        requireRecon(request);
         return qr.openForReconciliation(10_000).stream().map(this::recon).toList();
     }
 
     @GetMapping("/internal/v1/qr/holds/not-capturable")
-    public java.util.List<ReconView> notCapturable(
-            @RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
-        requireRecon(caller);
+    public java.util.List<ReconView> notCapturable(HttpServletRequest request) {
+        requireRecon(request);
         return qr.notCapturable(10_000).stream().map(this::recon).toList();
     }
 
     @PostMapping("/internal/v1/qr/relay")
-    public Map<String, Integer> relay(@RequestHeader(value = "X-Caller", defaultValue = "unknown") String caller) {
-        requireRecon(caller);
+    public Map<String, Integer> relay(HttpServletRequest request) {
+        requireRecon(request);
         return Map.of("delivered", qr.relay(1_000));
     }
 
@@ -158,8 +162,15 @@ public class QrController {
                 s.stan(), s.rrn(), s.amountMinor(), s.countedMinor());
     }
 
-    private static void requireRecon(String caller) {
-        if (!RECON_CALLERS.contains(caller)) {
+    private void requireRecon(HttpServletRequest request) {
+        if (!callers.isService(request, RECON)) {
+            throw new QrService.ForbiddenException();
+        }
+    }
+
+    /** Una terminal solo puede operar en su nombre: el id de la ruta tiene que ser el de su certificado. */
+    private void requireTerminal(HttpServletRequest request, String terminalId) {
+        if (!callers.isTerminal(request, terminalId)) {
             throw new QrService.ForbiddenException();
         }
     }

@@ -25,3 +25,12 @@ vault:
   index-key-base64: ${VAULT_INDEX_KEY:}
   detokenize-per-second: 50
 
+
+# mTLS (ADR 0018): HTTPS de negocio con certificado de cliente obligatorio de la CA de servicios. Material por
+# SWITCH_TLS_CERT / SWITCH_TLS_KEY / SWITCH_TLS_CA. El puerto de management (8081) sigue en texto plano.
+switch:
+  tls:
+    http:
+      server-enabled: true
+      client-auth: need
+      trust: services

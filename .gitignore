@@ -69,3 +69,6 @@ docker-compose.override.yml
 
 # --- Claude Code / agentes ----------------------------------------------------
 .claude/worktrees/
+
+# --- PKI local de mTLS (scripts/dev-pki.sh, ADR 0018): nunca a git ---------------
+deploy/compose/pki/

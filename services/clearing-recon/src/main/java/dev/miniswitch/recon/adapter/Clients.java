@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-/** Adaptadores salientes de la conciliacion. PENDIENTE (ADR 0018): mTLS en gRPC y HTTP. */
+/** Adaptadores salientes de la conciliacion, con mTLS e identidad svc/clearing-recon en gRPC y HTTP (ADR 0018). */
 public final class Clients {
 
     private Clients() {
@@ -60,9 +60,8 @@ public final class Clients {
         }
     }
 
-    /** Endpoints internos de qr-service; la identidad va en X-Caller (mTLS pendiente). */
+    /** Endpoints internos de qr-service; la identidad es el certificado mTLS de svc/clearing-recon (ADR 0018). */
     public static final class HttpQrClient implements Ports.QrPort {
-        static final String CALLER = "clearing-recon";
         private final RestClient http;
 
         public HttpQrClient(RestClient http) {
@@ -71,7 +70,7 @@ public final class Clients {
 
         @Override
         public List<QrSession> open() {
-            return http.get().uri("/internal/v1/qr/sessions/open").header("X-Caller", CALLER).retrieve()
+            return http.get().uri("/internal/v1/qr/sessions/open").retrieve()
                     .body(new ParameterizedTypeReference<>() {
                     });
         }
@@ -82,18 +81,18 @@ public final class Clients {
             body.put("outcome", d.outcome());
             body.put("verifiedMinor", d.verifiedMinor());
             http.post().uri("/internal/v1/qr/sessions/{id}/reconciliation", d.sessionId())
-                    .header("X-Caller", CALLER).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().toBodilessEntity();
+                    .contentType(MediaType.APPLICATION_JSON).body(body).retrieve().toBodilessEntity();
         }
 
         @Override
         public int relay() {
-            Map<?, ?> r = http.post().uri("/internal/v1/qr/relay").header("X-Caller", CALLER).retrieve().body(Map.class);
+            Map<?, ?> r = http.post().uri("/internal/v1/qr/relay").retrieve().body(Map.class);
             return r == null ? 0 : ((Number) r.get("delivered")).intValue();
         }
 
         @Override
         public List<String> notCapturable() {
-            List<QrSession> sessions = http.get().uri("/internal/v1/qr/holds/not-capturable").header("X-Caller", CALLER)
+            List<QrSession> sessions = http.get().uri("/internal/v1/qr/holds/not-capturable")
                     .retrieve().body(new ParameterizedTypeReference<>() {
                     });
             return sessions == null ? List.of()

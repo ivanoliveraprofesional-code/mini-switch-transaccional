@@ -62,10 +62,10 @@ public class IssuerConfiguration {
     dev.miniswitch.issuer.domain.PinVerification pinVerification(
             org.springframework.web.client.RestClient.Builder http,
             @org.springframework.beans.factory.annotation.Value("${issuer.pin.vault-url:http://localhost:8091}") String url,
-            @org.springframework.beans.factory.annotation.Value("${issuer.pin.timeout:2s}") java.time.Duration timeout) {
-        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout((int) timeout.toMillis());
-        factory.setReadTimeout((int) timeout.toMillis());
+            @org.springframework.beans.factory.annotation.Value("${issuer.pin.timeout:2s}") java.time.Duration timeout,
+            dev.miniswitch.tls.spring.SwitchTls tls) {
+        // La factory propia lleva el mTLS (ADR 0018): reemplazarla por una sin TLS dejaria al emisor sin identidad.
+        var factory = tls.httpRequestFactory(timeout, timeout);
         return new dev.miniswitch.issuer.adapter.pin.HttpPinVerificationClient(
                 http.baseUrl(url).requestFactory(factory).build());
     }

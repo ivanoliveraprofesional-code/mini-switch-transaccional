@@ -50,7 +50,7 @@ class QrEndToEndIT {
     JdbcClient ledger;
     ConfigurableApplicationContext issuer;
     ConfigurableApplicationContext qr;
-    RestClient http;
+    String qrBase;
     QrService qrService;
 
     @BeforeAll
@@ -72,7 +72,7 @@ class QrEndToEndIT {
         Flyway.configure().dataSource(issuerOwner).locations("classpath:db/migration/issuer").load().migrate();
 
         int grpcPort = freePort();
-        Map<String, String> ip = new HashMap<>();
+        Map<String, String> ip = E2eTls.service("issuer-authorizer");
         ip.put("spring.application.name", "issuer-authorizer");
         ip.put("spring.datasource.url", issuerDb.getJdbcUrl());
         ip.put("spring.datasource.username", "issuer_app");
@@ -97,7 +97,7 @@ class QrEndToEndIT {
         JdbcClient qrOwner = JdbcClient.create(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 qrDb.getJdbcUrl(), qrDb.getUsername(), qrDb.getPassword()));
         qrOwner.sql("CREATE ROLE qr_app LOGIN PASSWORD 'qr_app_e2e'").update();
-        Map<String, String> qp = new HashMap<>();
+        Map<String, String> qp = E2eTls.httpsService("qr-service", "want", "services-and-terminals");
         qp.put("spring.application.name", "qr-service");
         qp.put("spring.datasource.url", qrDb.getJdbcUrl());
         qp.put("spring.datasource.username", "qr_app");
@@ -106,7 +106,7 @@ class QrEndToEndIT {
         qp.put("spring.flyway.locations", "classpath:db/migration/qr");
         qp.put("spring.flyway.user", qrDb.getUsername());
         qp.put("spring.flyway.password", qrDb.getPassword());
-        qp.put("qr.issuer-target", "127.0.0.1:" + grpcPort);
+        qp.put("qr.issuer-target", "localhost:" + grpcPort);
         qp.put("qr.token-key-base64", Base64.getEncoder().encodeToString(new byte[32]));
         qp.put("qr.relay-every", "1h"); // el test entrega el outbox a mano para ser determinista
         qp.put("qr.expire-every", "1h");
@@ -114,7 +114,7 @@ class QrEndToEndIT {
         qrOwner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES (:w, :t)").param("w", WALLET)
                 .param("t", token).update();
 
-        http = RestClient.create("http://127.0.0.1:" + qr.getEnvironment().getProperty("local.server.port"));
+        qrBase = E2eTls.https(Integer.parseInt(qr.getEnvironment().getProperty("local.server.port")));
         qrService = qr.getBean(QrService.class);
     }
 
@@ -147,9 +147,23 @@ class QrEndToEndIT {
         }
     }
 
+    /**
+     * Cada ruta con la identidad que la usaria en produccion (ADR 0018): la wallet sin certificado de cliente, cada
+     * terminal con el suyo y la API interna como svc/clearing-recon.
+     */
+    private RestClient as(String path) {
+        if (path.startsWith("/internal/")) {
+            return E2eTls.client(E2eTls.PKI.service("clearing-recon"), qrBase);
+        }
+        if (path.startsWith("/v1/terminals/")) {
+            return E2eTls.client(E2eTls.PKI.terminal(path.split("/")[3]), qrBase);
+        }
+        return E2eTls.client(null, qrBase);
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> post(String path, Object body) {
-        return http.post().uri(path).body(body).header("X-Caller", "clearing-recon").retrieve().body(Map.class);
+        return as(path).post().uri(path).body(body).retrieve().body(Map.class);
     }
 
     private long balance(String account) {

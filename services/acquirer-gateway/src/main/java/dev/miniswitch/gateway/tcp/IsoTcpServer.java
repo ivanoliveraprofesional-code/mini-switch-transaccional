@@ -2,8 +2,15 @@ package dev.miniswitch.gateway.tcp;
 
 import dev.miniswitch.gateway.processing.MessageProcessor;
 import dev.miniswitch.iso8583.FrameCodec;
+import dev.miniswitch.tls.IdentityVerifier;
+import dev.miniswitch.tls.PeerIdentity;
+import dev.miniswitch.tls.TlsMaterial;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -24,16 +31,22 @@ import java.util.concurrent.Semaphore;
  * Servidor TCP ISO 8583: un virtual thread por conexion persistente, framing de 2 bytes.
  * Backpressure: limite global de conexiones (las que exceden se cierran de inmediato) y timeout de
  * inactividad. Los mensajes de una conexion se procesan en orden (la terminal espera la respuesta).
- * PENDIENTE (ADR 0018): mTLS con certificado por terminal y chequeo CN == campo 41.
+ *
+ * <p>mTLS (ADR 0018): TLS 1.3 con certificado de cliente obligatorio de la CA de <b>terminales</b> (un certificado de
+ * servicio no sirve). La identidad {@code terminal/<id>} de la conexion viaja con cada frame y el procesador descarta
+ * los mensajes cuyo campo 41 no es esa terminal. Sin material TLS escucha en texto plano (solo desarrollo).
  */
 public final class IsoTcpServer implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(IsoTcpServer.class);
 
-    /** Lo que el servidor hace con cada frame recibido (en produccion, {@link MessageProcessor#process}). */
+    /**
+     * Lo que el servidor hace con cada frame recibido (en produccion, {@link MessageProcessor#process}).
+     * {@code connection} es la terminal autenticada por mTLS, o {@code null} sin TLS.
+     */
     @FunctionalInterface
     public interface FrameHandler {
-        Optional<byte[]> process(byte[] frame);
+        Optional<byte[]> process(byte[] frame, PeerIdentity connection);
     }
 
     private final FrameHandler processor;
@@ -41,13 +54,24 @@ public final class IsoTcpServer implements AutoCloseable {
     private final Semaphore connections;
     private final int idleTimeoutMillis;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final TlsMaterial tls;
+    private final IdentityVerifier verifier;
     private ServerSocket server;
 
-    public IsoTcpServer(MessageProcessor processor, FrameCodec frames, int maxConnections, int idleTimeoutMillis) {
-        this((FrameHandler) processor::process, frames, maxConnections, idleTimeoutMillis);
+    public IsoTcpServer(MessageProcessor processor, FrameCodec frames, int maxConnections, int idleTimeoutMillis,
+                        TlsMaterial tls) {
+        this((FrameHandler) processor::process, frames, maxConnections, idleTimeoutMillis, tls);
     }
 
+    /** Sin TLS: solo tests y desarrollo. */
     public IsoTcpServer(FrameHandler processor, FrameCodec frames, int maxConnections, int idleTimeoutMillis) {
+        this(processor, frames, maxConnections, idleTimeoutMillis, null);
+    }
+
+    public IsoTcpServer(FrameHandler processor, FrameCodec frames, int maxConnections, int idleTimeoutMillis,
+                        TlsMaterial tls) {
+        this.tls = tls;
+        this.verifier = tls == null ? null : tls.verifier();
         this.processor = processor;
         this.frames = frames;
         this.connections = new Semaphore(maxConnections);
@@ -55,11 +79,20 @@ public final class IsoTcpServer implements AutoCloseable {
     }
 
     public int start(String host, int port) throws IOException {
-        server = new ServerSocket(); // nosemgrep: java.lang.security.audit.crypto.unencrypted-socket.unencrypted-socket -- mTLS pendiente (ADR 0018)
+        if (tls != null) {
+            SSLServerSocket ssl = (SSLServerSocket) tls.sslContext(TlsMaterial.Trust.TERMINALS)
+                    .getServerSocketFactory().createServerSocket();
+            ssl.setNeedClientAuth(true);
+            ssl.setEnabledProtocols(new String[] {TlsMaterial.PROTOCOL});
+            server = ssl;
+        } else {
+            server = new ServerSocket(); // nosemgrep: java.lang.security.audit.crypto.unencrypted-socket.unencrypted-socket -- solo sin material TLS (desarrollo, ADR 0018)
+        }
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress(host, port), 128);
         executor.submit(this::acceptLoop);
-        log.info("gateway ISO 8583 escuchando en {}:{}", host, server.getLocalPort());
+        log.info("gateway ISO 8583 escuchando en {}:{} ({})", host, server.getLocalPort(),
+                tls != null ? "mTLS de terminales" : "TEXTO PLANO");
         return server.getLocalPort();
     }
 
@@ -91,6 +124,17 @@ public final class IsoTcpServer implements AutoCloseable {
         try (socket) {
             socket.setSoTimeout(idleTimeoutMillis);
             socket.setTcpNoDelay(true);
+            PeerIdentity connection = null;
+            if (socket instanceof SSLSocket ssl) {
+                ssl.startHandshake(); // con el timeout de inactividad ya puesto: un handshake colgado no retiene el hilo
+                connection = verifier.identify(ssl.getSession().getPeerCertificates())
+                        .filter(p -> p.kind() == PeerIdentity.Kind.TERMINAL).orElse(null);
+                if (connection == null) {
+                    log.warn("conexion TLS sin identidad de terminal valida desde {}: se cierra",
+                            socket.getRemoteSocketAddress());
+                    return;
+                }
+            }
             InputStream in = new BufferedInputStream(socket.getInputStream());
             OutputStream out = new BufferedOutputStream(socket.getOutputStream());
             while (true) {
@@ -98,7 +142,7 @@ public final class IsoTcpServer implements AutoCloseable {
                 if (frame == null) {
                     return;
                 }
-                Optional<byte[]> response = processor.process(frame);
+                Optional<byte[]> response = processor.process(frame, connection);
                 if (response.isPresent()) {
                     frames.write(out, response.get());
                 }
@@ -107,6 +151,8 @@ public final class IsoTcpServer implements AutoCloseable {
             log.info("conexion inactiva cerrada: {}", socket.getRemoteSocketAddress());
         } catch (FrameCodec.FrameTooLargeException e) {
             log.warn("frame invalido de {}: se cierra la conexion", socket.getRemoteSocketAddress());
+        } catch (SSLException e) {
+            log.warn("handshake TLS rechazado desde {} ({})", socket.getRemoteSocketAddress(), e.getClass().getSimpleName());
         } catch (SocketException e) {
             log.debug("conexion cerrada por el peer");
         } catch (IOException e) {

@@ -17,6 +17,19 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
     listener:
       concurrency: 4
+  # Base propia del router: solo el acumulado diario de STIP compartido entre instancias (ADR 0027).
+  datasource:
+    url: ${ROUTER_DB_URL:jdbc:postgresql://localhost:5436/router}
+    username: ${ROUTER_DB_USER:router_app}
+    password: ${ROUTER_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 8
+      connection-timeout: 2000   # STIP espera poco: sin base, 91 (falla cerrada)
+  flyway:
+    locations: classpath:db/migration/router
+    enabled: ${ROUTER_FLYWAY_ENABLED:false}
+    user: ${ROUTER_MIGRATOR_USER:}
+    password: ${ROUTER_MIGRATOR_PASSWORD:}
 
 router:
   issuer-deadline: 8s
@@ -30,6 +43,13 @@ router:
   issuers:
     issuer-a: ${ISSUER_A_TARGET:localhost:9090}
 
+
+# La base del router solo se usa para STIP: si se cae, el ruteo normal sigue (y STIP responde 91). No tiene que tirar
+# el health del router (Docker lo reiniciaria por algo que no le impide trabajar).
+management:
+  health:
+    db:
+      enabled: false
 
 # Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).
 server:

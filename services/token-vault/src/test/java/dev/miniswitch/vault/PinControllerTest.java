@@ -37,7 +37,8 @@ class PinControllerTest {
     final KeyAlias zpk = new KeyAlias(props.zonePinKey());
 
     MockMvc mvc(PinProperties p) {
-        return MockMvcBuilders.standaloneSetup(new PinController(vault, hsm, p, meters)).build();
+        return MockMvcBuilders.standaloneSetup(new PinController(vault, hsm, p, meters,
+                new dev.miniswitch.tls.spring.HttpCallers(dev.miniswitch.tls.spring.SwitchTls.insecure("token-vault")))).build();
     }
 
     String pinBlockHex(String pin) {

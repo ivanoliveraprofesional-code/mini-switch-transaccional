@@ -95,14 +95,38 @@ class StandInTest {
 
     @Test
     void siElAdviceNoSePuedeGuardarNoSeApruebaYNoConsumeLimite() {
-        StandInProcessor stip = new StandInProcessor(true, 20_000, 20_000, clock);
+        StipCounter.InMemory counter = new StipCounter.InMemory();
+        StandInProcessor stip = new StandInProcessor(true, 20_000, 20_000, clock, counter);
         RouterService r = router(stip);
         kafkaDown = true;
         assertThat(r.route(req("000000", "000001", 20_000, null)).responseCode())
                 .isEqualTo(ResponseCode.ISSUER_UNAVAILABLE);
-        assertThat(stip.used(TOKEN)).contains(0L);
+        assertThat(counter.used(TOKEN, java.time.LocalDate.now(clock))).isZero();
         kafkaDown = false;
         assertThat(r.route(req("000000", "000002", 20_000, null)).responseCode()).isEqualTo(ResponseCode.APPROVED);
+    }
+
+    @Test
+    void siNoSePuedeRegistrarElAcumuladoNoSeApruebaEnStip() {
+        StipCounter caido = new StipCounter() {
+            @Override
+            public boolean tryReserve(String panToken, java.time.LocalDate day, long amount, long dailyLimit) {
+                throw new IllegalStateException("base del router caida");
+            }
+
+            @Override
+            public void release(String panToken, java.time.LocalDate day, long amount) {
+                throw new IllegalStateException("base del router caida");
+            }
+        };
+        RouterService r = router(new StandInProcessor(true, 20_000, 50_000, clock, caido));
+        assertThat(r.route(req("000000", "000001", 1_000, null)).responseCode())
+                .isEqualTo(ResponseCode.ISSUER_UNAVAILABLE);
+        assertThat(RouterService.lastStandInDecision())
+                .contains(StandInProcessor.Decision.DECLINED_COUNTER_UNAVAILABLE);
+        assertThat(stored).as("sin acumulado registrado no hay advice ni aprobacion").isEmpty();
+        // undo con la base caida no explota (queda consumido, del lado conservador)
+        new StandInProcessor(true, 20_000, 50_000, clock, caido).undo(req("000000", "000002", 1_000, null));
     }
 
     @Test

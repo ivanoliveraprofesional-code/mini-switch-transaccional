@@ -75,7 +75,7 @@ en 50 ms, 100 ms, 300 ms, 1 s y 5 s.
 
 | Métrica | Servicio | Tags | Para qué |
 |---|---|---|---|
-| `switch_gateway_message_seconds` | gateway | `mti`, `response_code`, `outcome` | TPS, aprobación, latencia de punta a punta, 63/91/92/96 |
+| `switch_gateway_message_seconds` | gateway | `mti`, `response_code`, `outcome` | TPS, aprobación, latencia de punta a punta, 63/91/92/96; `outcome=identity_mismatch`: campo 41 distinto de la terminal del certificado |
 | `switch_router_route_seconds` | router | `mti`, `response_code`, `outcome` | latencia y resultado del ruteo |
 | `switch_issuer_authorization_seconds` | issuer | `transaction_type`, `response_code`, `outcome` | decisiones del emisor |
 | `switch_issuer_approved_amount_minor_units` | issuer | `currency` | volumen aprobado |
@@ -84,7 +84,8 @@ en 50 ms, 100 ms, 300 ms, 1 s y 5 s.
 | `switch_gateway_saf_pending_reversals` | gateway | — | reversos retenidos en memoria porque Kafka no los acepta |
 | `switch_router_reversal_seconds` | router | `mti`, `outcome` (approved / retry / dead_letter / no_route) | reintentos del SAF hacia el emisor |
 | `switch_issuer_reversal_seconds` | issuer | `effect` (released / tombstone / no_effect / duplicate / collision) | qué hizo cada reverso |
-| `switch_vault_detokenize_total` | token-vault | `caller` (lista blanca), `outcome` | abuso de destokenización |
+| `switch_vault_detokenize_total` | token-vault | `caller` (allowlist mTLS u `other`), `outcome` | abuso: el endpoint esta cerrado (ADR 0018), todo intento es `forbidden` |
+| `switch_issuer_grpc_access_total` | issuer | `method`, `identity` (o `rejected`), `outcome` | quien llama a cada RPC del emisor por mTLS; `denied` = identidad fuera de la allowlist |
 | `grpc_client_seconds`, `grpc_server_seconds` | router, issuer | método, `grpc_status_code` | salud del tramo gRPC |
 | `spring_kafka_template_seconds`, `spring_kafka_listener_seconds`, `kafka_consumer_fetch_manager_records_lag` | gateway, router, issuer | topic, grupo | Kafka |
 | `http_server_requests_seconds`, `http_client_requests_seconds` | vault, gateway | uri, status | tramo HTTP |

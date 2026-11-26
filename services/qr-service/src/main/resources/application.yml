@@ -35,3 +35,12 @@ qr:
   issuer-deadline: 8s
   expire-every: 5s
   relay-every: 2s
+
+# mTLS (ADR 0018): HTTPS de negocio. Servicios y terminales presentan certificado y cada endpoint decide por la
+# identidad; "want" porque la API de wallet todavia no usa certificado de cliente (OAuth 2.1/FAPI pendiente).
+switch:
+  tls:
+    http:
+      server-enabled: true
+      client-auth: want
+      trust: services-and-terminals

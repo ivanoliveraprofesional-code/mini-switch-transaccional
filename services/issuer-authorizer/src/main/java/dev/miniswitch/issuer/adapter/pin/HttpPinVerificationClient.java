@@ -12,7 +12,7 @@ import java.util.Map;
 /**
  * Cliente de la verificacion de PIN del token-vault (propuesta A). Solo viajan token, PIN block bajo la ZPK y PVV;
  * vuelve un booleano. Cualquier falla de red o respuesta inesperada es {@code UNAVAILABLE} (el emisor responde 96,
- * nunca aprueba sin verificar). PENDIENTE (ADR 0018): mTLS en lugar del header X-Caller.
+ * nunca aprueba sin verificar). Identidad por el certificado mTLS del servicio (ADR 0018).
  */
 public class HttpPinVerificationClient implements PinVerification {
 
@@ -31,7 +31,6 @@ public class HttpPinVerificationClient implements PinVerification {
     public Result verify(String panToken, String pinBlockUnderZpkHex, String pvv, int pvki) {
         try {
             VerifyResponse r = http.post().uri("/v1/pin/verify")
-                    .header("X-Caller", "issuer-authorizer")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("token", panToken, "pinBlock", pinBlockUnderZpkHex, "pvv", pvv, "pvki", pvki))
                     .retrieve()

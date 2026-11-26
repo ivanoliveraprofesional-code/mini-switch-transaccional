@@ -4,6 +4,7 @@
 
 ```bash
 ./scripts/dev-secrets.sh                              # deploy/compose/.env con secretos aleatorios (en .gitignore)
+./scripts/dev-pki.sh                                  # deploy/compose/pki: CA y certificados mTLS (ADR 0018, en .gitignore)
 docker buildx bake                                    # 6 imágenes (Dockerfile + docker-bake.hcl)
 docker compose -f deploy/compose/compose.yaml up -d --wait
 ./scripts/demo.sh                                     # alta de 2 tarjetas de prueba + 3 retiros desde ATM00001

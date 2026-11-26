@@ -12,6 +12,9 @@ import dev.miniswitch.iso8583.MessageAuthentication;
 import org.jpos.iso.ISOException;
 import org.jpos.iso.ISOMsg;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -58,16 +61,39 @@ public final class Terminal implements AutoCloseable {
     public record Result(String stan, String rrn, String responseCode, String authId, boolean macValid, long millis) {
     }
 
+    /** Sin TLS: solo contra un gateway de desarrollo sin material mTLS. */
     public Terminal(String terminalId, String host, int port, int timeoutMillis, int firstStan, Clock clock)
             throws IOException {
+        this(terminalId, host, port, timeoutMillis, firstStan, clock, null);
+    }
+
+    /**
+     * {@code tls}: contexto con el certificado de esta terminal (CA de terminales) y la CA de servicios para verificar
+     * al gateway (ADR 0018). {@code null} = texto plano.
+     */
+    public Terminal(String terminalId, String host, int port, int timeoutMillis, int firstStan, Clock clock,
+                    SSLContext tls) throws IOException {
         this.terminalId = terminalId;
         this.stan = new AtomicInteger(firstStan - 1);
         this.clock = clock;
-        this.socket = new Socket(host, port); // nosemgrep -- simulador; mTLS pendiente (ADR 0018)
+        this.socket = tls == null
+                ? new Socket(host, port) // nosemgrep -- solo contra un gateway de desarrollo sin TLS (ADR 0018)
+                : tlsSocket(tls, host, port, timeoutMillis);
         socket.setSoTimeout(timeoutMillis);
         socket.setTcpNoDelay(true);
         this.in = socket.getInputStream();
         this.out = socket.getOutputStream();
+    }
+
+    private static Socket tlsSocket(SSLContext tls, String host, int port, int timeoutMillis) throws IOException {
+        SSLSocket s = (SSLSocket) tls.getSocketFactory().createSocket(host, port);
+        s.setSoTimeout(timeoutMillis);
+        SSLParameters params = s.getSSLParameters();
+        params.setProtocols(new String[] {"TLSv1.3"});
+        params.setEndpointIdentificationAlgorithm("HTTPS"); // la terminal verifica que habla con el gateway
+        s.setSSLParameters(params);
+        s.startHandshake();
+        return s;
     }
 
     static String nextStan(AtomicInteger counter) {

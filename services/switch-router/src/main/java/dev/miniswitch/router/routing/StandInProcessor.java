@@ -2,13 +2,12 @@ package dev.miniswitch.router.routing;
 
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.auth.TransactionType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Stand-in processing (STIP, arquitectura §3.7, spec M2): el router aprueba en nombre de un emisor que no responde,
@@ -21,12 +20,16 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>Nunca consultas de saldo (no hay saldo que informar) ni importes no positivos.</li>
  *   <li>Por operacion: hasta {@code perTransactionLimit}; por tarjeta y dia: hasta {@code dailyLimit}.</li>
  * </ul>
- * El acumulado diario vive en memoria de la instancia: con varias instancias del router el limite efectivo es
- * {@code dailyLimit x instancias} (pendiente: contador compartido).
+ * El acumulado diario es un {@link StipCounter}: en produccion compartido entre instancias (ADR 0027). Si no se puede
+ * registrar el consumo, no se aprueba (falla cerrada).
  */
 public final class StandInProcessor {
 
-    public enum Decision { APPROVED, DECLINED_PIN, DECLINED_TYPE, DECLINED_LIMIT, DISABLED }
+    private static final Logger log = LoggerFactory.getLogger(StandInProcessor.class);
+
+    public enum Decision {
+        APPROVED, DECLINED_PIN, DECLINED_TYPE, DECLINED_LIMIT, DECLINED_COUNTER_UNAVAILABLE, DISABLED
+    }
 
     public record Result(Decision decision, String authorizationId) {
         public boolean approved() {
@@ -40,14 +43,21 @@ public final class StandInProcessor {
     private final long perTransactionLimit;
     private final long dailyLimit;
     private final Clock clock;
+    private final StipCounter counter;
     private final SecureRandom random = new SecureRandom();
-    private final Map<String, Long> usedToday = new ConcurrentHashMap<>();
 
-    public StandInProcessor(boolean enabled, long perTransactionLimit, long dailyLimit, Clock clock) {
+    public StandInProcessor(boolean enabled, long perTransactionLimit, long dailyLimit, Clock clock,
+                            StipCounter counter) {
         this.enabled = enabled;
         this.perTransactionLimit = perTransactionLimit;
         this.dailyLimit = dailyLimit;
         this.clock = clock;
+        this.counter = counter;
+    }
+
+    /** Acumulado en memoria: una sola instancia (tests y desarrollo). */
+    public StandInProcessor(boolean enabled, long perTransactionLimit, long dailyLimit, Clock clock) {
+        this(enabled, perTransactionLimit, dailyLimit, clock, new StipCounter.InMemory());
     }
 
     public static StandInProcessor disabled() {
@@ -69,17 +79,14 @@ public final class StandInProcessor {
         if (amount > perTransactionLimit) {
             return new Result(Decision.DECLINED_LIMIT, null);
         }
-        String key = req.panToken().value() + "|" + LocalDate.now(clock);
-        boolean[] ok = {false};
-        usedToday.compute(key, (k, used) -> {
-            long current = used == null ? 0 : used;
-            if (Math.addExact(current, amount) <= dailyLimit) {
-                ok[0] = true;
-                return current + amount;
-            }
-            return current;
-        });
-        if (!ok[0]) {
+        boolean reserved;
+        try {
+            reserved = counter.tryReserve(req.panToken().value(), LocalDate.now(clock), amount, dailyLimit);
+        } catch (RuntimeException e) {
+            log.error("STIP: no se pudo registrar el acumulado diario ({}): no se aprueba", e.getClass().getSimpleName());
+            return new Result(Decision.DECLINED_COUNTER_UNAVAILABLE, null);
+        }
+        if (!reserved) {
             return new Result(Decision.DECLINED_LIMIT, null);
         }
         return new Result(Decision.APPROVED, authorizationId());
@@ -87,8 +94,12 @@ public final class StandInProcessor {
 
     /** Devuelve el importe al acumulado (el advice no se pudo guardar y la aprobacion se anula). */
     public void undo(AuthorizationRequest req) {
-        usedToday.computeIfPresent(req.panToken().value() + "|" + LocalDate.now(clock),
-                (k, used) -> Math.max(0, used - req.amount().minorUnits()));
+        try {
+            counter.release(req.panToken().value(), LocalDate.now(clock), req.amount().minorUnits());
+        } catch (RuntimeException e) {
+            // Del lado conservador: el importe queda consumido hasta el dia siguiente.
+            log.error("STIP: no se pudo devolver la reserva ({}): queda consumida", e.getClass().getSimpleName());
+        }
     }
 
     /** Codigo de autorizacion de STIP: empieza con S para distinguirlo en conciliacion. */
@@ -99,9 +110,5 @@ public final class StandInProcessor {
             id[i] = ALPHABET[random.nextInt(ALPHABET.length)];
         }
         return new String(id);
-    }
-
-    Optional<Long> used(String token) {
-        return Optional.ofNullable(usedToday.get(token + "|" + LocalDate.now(clock)));
     }
 }

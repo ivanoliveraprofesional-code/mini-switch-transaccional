@@ -13,6 +13,8 @@ import dev.miniswitch.recon.domain.Model.CaptureSummary;
 import dev.miniswitch.recon.domain.Model.QrDecision;
 import dev.miniswitch.recon.domain.Model.QrSession;
 import dev.miniswitch.recon.domain.Ports;
+import dev.miniswitch.tls.TlsMaterial;
+import dev.miniswitch.tls.testing.TestPki;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -26,6 +28,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -73,6 +76,8 @@ class ClearingReconIT {
             .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
 
     static Path clearingDir;
+    /** mTLS real (ADR 0018): terminales suben su journal, svc/ops corre y consulta. */
+    static TestPki pki;
     static AuthorizationEngine engine;
     static ClearingService issuerClearing;
     static JdbcClient issuerOwner;
@@ -80,6 +85,8 @@ class ClearingReconIT {
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) throws Exception {
         clearingDir = Files.createTempDirectory("clearing");
+        pki = TestPki.create(Files.createTempDirectory("recon-it-pki"));
+        pki.service("clearing-recon").springProperties().forEach((k, v) -> r.add(k, () -> v));
         r.add("spring.datasource.url", RECON_DB::getJdbcUrl);
         r.add("spring.datasource.username", () -> "recon_app");
         r.add("spring.datasource.password", () -> "recon_app_it");
@@ -161,8 +168,17 @@ class ClearingReconIT {
     @Autowired
     Ports.ReconStore store;
 
+    /** Por defecto como operaciones (svc/ops). */
     RestClient http() {
-        return RestClient.builder().baseUrl("http://127.0.0.1:" + port)
+        return http(pki.service("ops"));
+    }
+
+    RestClient http(TestPki.Material who) {
+        TlsMaterial m = TlsMaterial.load(who.cert(), who.key(), who.ca(), who.terminalCa());
+        var hc = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .sslContext(m.sslContext(TlsMaterial.Trust.SERVICES)).build();
+        return RestClient.builder().baseUrl("https://localhost:" + port)
+                .requestFactory(new JdkClientHttpRequestFactory(hc))
                 .defaultStatusHandler(HttpStatusCode::isError, (req, res) -> {
                     throw new IllegalStateException("HTTP " + res.getStatusCode().value());
                 }).build();
@@ -189,12 +205,22 @@ class ClearingReconIT {
         loadEventsFromIssuerOutbox();
 
         var body = Map.of("lines", List.of(Map.of("kind", "WITHDRAWAL", "stan", "000001", "amountMinor", 10_000)));
-        http().put().uri("/v1/terminals/ATM00001/journal/2026-11-25").body(body).retrieve().toBodilessEntity();
-        assertThatThrownBy(() -> http().put().uri("/v1/terminals/ATM00001/journal/2026-11-25")
+        RestClient atm1 = http(pki.terminal("ATM00001"));
+        // Otra terminal (o un servicio) no puede subir el journal de ATM00001 (ADR 0018).
+        assertThatThrownBy(() -> http(pki.terminal("ATM00002")).put()
+                .uri("/v1/terminals/ATM00001/journal/2026-11-25")
+                .body(body).retrieve().toBodilessEntity()).hasMessageContaining("403");
+        assertThatThrownBy(() -> http().put().uri("/v1/terminals/ATM00001/journal/2026-11-25").body(body)
+                .retrieve().toBodilessEntity()).hasMessageContaining("403");
+        atm1.put().uri("/v1/terminals/ATM00001/journal/2026-11-25").body(body).retrieve().toBodilessEntity();
+        assertThatThrownBy(() -> atm1.put().uri("/v1/terminals/ATM00001/journal/2026-11-25")
                 .body(Map.of("lines", List.of())).retrieve().toBodilessEntity()).hasMessageContaining("409");
-        assertThatThrownBy(() -> http().put().uri("/v1/terminals/ATM 01/journal/2026-11-25").body(body).retrieve()
+        assertThatThrownBy(() -> atm1.put().uri("/v1/terminals/ATM 01/journal/2026-11-25").body(body).retrieve()
                 .toBodilessEntity()).hasMessageContaining("400");
 
+        // Solo svc/ops corre el clearing a mano: una terminal recibe 403.
+        assertThatThrownBy(() -> atm1.post().uri("/internal/v1/clearing/2026-11-25/run").retrieve().body(Map.class))
+                .hasMessageContaining("403");
         Map<?, ?> run = http().post().uri("/internal/v1/clearing/2026-11-25/run").retrieve().body(Map.class);
         assertThat(run.get("chainValid")).isEqualTo(true);
         assertThat(((Map<?, ?>) run.get("capture")).get("captured")).isEqualTo(2);

@@ -7,6 +7,8 @@ import dev.miniswitch.hsm.HsmMock;
 import dev.miniswitch.issuer.adapter.jdbc.JdbcIssuerStore;
 import dev.miniswitch.issuer.domain.FundingService;
 import dev.miniswitch.issuer.domain.TransactionRunner;
+import dev.miniswitch.tls.TlsMaterial;
+import dev.miniswitch.tls.spring.SwitchTls;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -15,7 +17,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 
+import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +30,9 @@ import java.util.function.Supplier;
  * PVV se calcula en el HSM a partir del PIN cifrado, y el emisor solo recibe token + PVV. Idempotente: si la cuenta ya
  * existe no la vuelve a fondear. <b>Solo desarrollo</b>: usa el owner de la base y las claves de desarrollo del HSM.
  *
- * <p>Variables: VAULT_URL, ISSUER_DB_URL, ISSUER_DB_OWNER, ISSUER_DB_OWNER_PASSWORD.
+ * <p>Variables: VAULT_URL, ISSUER_DB_URL, ISSUER_DB_OWNER, ISSUER_DB_OWNER_PASSWORD. mTLS (ADR 0018): con
+ * SWITCH_TLS_CERT, SWITCH_TLS_KEY y SWITCH_TLS_CA llama al vault como {@code svc/demo-provisioner} (la unica identidad,
+ * ademas del gateway, que puede tokenizar); sin ellas, en texto plano contra un vault de desarrollo sin TLS.
  */
 public final class DemoProvisioner {
 
@@ -41,13 +47,26 @@ public final class DemoProvisioner {
     private DemoProvisioner() {
     }
 
+    private static RestClient vaultClient(String url) {
+        String cert = System.getenv("SWITCH_TLS_CERT");
+        SwitchTls tls = cert == null || cert.isBlank() ? SwitchTls.insecure("demo-provisioner")
+                : SwitchTls.enabled(TlsMaterial.load(Path.of(cert), Path.of(System.getenv("SWITCH_TLS_KEY")),
+                Path.of(System.getenv("SWITCH_TLS_CA")), null), "demo-provisioner");
+        RestClient.Builder b = RestClient.builder().baseUrl(url)
+                .requestFactory(tls.httpRequestFactory(Duration.ofSeconds(5), Duration.ofSeconds(10)));
+        if (!tls.enabled()) {
+            b.defaultHeader("X-Caller", "demo-provisioner");
+        }
+        return b.build();
+    }
+
     public static void main(String[] args) {
         String vaultUrl = env("VAULT_URL", "http://127.0.0.1:18091");
         DriverManagerDataSource ds = new DriverManagerDataSource(
                 env("ISSUER_DB_URL", "jdbc:postgresql://127.0.0.1:15432/issuer"),
                 env("ISSUER_DB_OWNER", "issuer_owner"), System.getenv("ISSUER_DB_OWNER_PASSWORD"));
         JdbcClient db = JdbcClient.create(ds);
-        RestClient vault = RestClient.create(vaultUrl);
+        RestClient vault = vaultClient(vaultUrl);
         HsmMock hsm = HsmMock.withAllDevKeys();
         Clock clock = Clock.system(ZoneId.of("America/Argentina/Buenos_Aires"));
         FundingService funding = new FundingService(new JdbcIssuerStore(db, new ObjectMapper()), tx(ds), clock);

@@ -7,7 +7,6 @@ import dev.miniswitch.qr.domain.QrService;
 import dev.miniswitch.qr.domain.QrStore;
 import dev.miniswitch.qr.domain.QrToken;
 import dev.miniswitch.qr.domain.TransactionRunner;
-import io.grpc.ManagedChannelBuilder;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,9 +55,10 @@ public class QrConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    GrpcIssuerClient issuerClient(QrProperties p) {
-        // PENDIENTE (ADR 0018): mTLS. Hoy texto plano dentro de la red interna.
-        return new GrpcIssuerClient(ManagedChannelBuilder.forTarget(p.issuerTarget()).usePlaintext().build(),
+    GrpcIssuerClient issuerClient(QrProperties p, dev.miniswitch.tls.spring.SwitchTls tls) {
+        // mTLS con la identidad svc/qr-service (ADR 0018): el emisor solo le permite Authorize, Reverse y Credit.
+        return new GrpcIssuerClient(
+                dev.miniswitch.tls.grpc.GrpcTls.channel(p.issuerTarget(), tls.materialOrNull()).build(),
                 p.issuerDeadline());
     }
 

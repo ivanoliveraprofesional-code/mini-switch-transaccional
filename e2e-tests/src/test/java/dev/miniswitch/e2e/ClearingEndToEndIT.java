@@ -13,7 +13,6 @@ import dev.miniswitch.issuer.domain.FundingService;
 import dev.miniswitch.qr.QrServiceApplication;
 import dev.miniswitch.recon.ClearingReconApplication;
 import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.flywaydb.core.Flyway;
@@ -101,7 +100,7 @@ class ClearingEndToEndIT {
         Flyway.configure().dataSource(issuerOwner).locations("classpath:db/migration/issuer").load().migrate();
 
         int grpcPort = freePort();
-        Map<String, String> ip = new HashMap<>();
+        Map<String, String> ip = E2eTls.service("issuer-authorizer");
         ip.put("spring.application.name", "issuer-authorizer");
         ip.put("spring.datasource.url", issuerDb.getJdbcUrl());
         ip.put("spring.datasource.username", "issuer_app");
@@ -116,7 +115,9 @@ class ClearingEndToEndIT {
         ip.put("issuer.business-zone", ZONE.getId());
         ip.put("issuer.grpc-port", String.valueOf(grpcPort));
         issuer = start(IssuerAuthorizerApplication.class, ip);
-        channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpcPort).usePlaintext().build();
+        // El test hace de router: entra al emisor con la identidad svc/switch-router (ADR 0018).
+        channel = dev.miniswitch.tls.grpc.GrpcTls.channel("localhost:" + grpcPort,
+                E2eTls.material(E2eTls.PKI.service("switch-router"))).build();
 
         String body = "411111" + "888000001";
         char check = Luhn.checkDigit(body);
@@ -129,7 +130,7 @@ class ClearingEndToEndIT {
         JdbcClient qrOwner = JdbcClient.create(new DriverManagerDataSource(qrDb.getJdbcUrl(), qrDb.getUsername(),
                 qrDb.getPassword()));
         qrOwner.sql("CREATE ROLE qr_app LOGIN PASSWORD 'qr_app_e2e'").update();
-        Map<String, String> qp = new HashMap<>();
+        Map<String, String> qp = E2eTls.httpsService("qr-service", "want", "services-and-terminals");
         qp.put("spring.application.name", "qr-service");
         qp.put("spring.datasource.url", qrDb.getJdbcUrl());
         qp.put("spring.datasource.username", "qr_app");
@@ -138,7 +139,7 @@ class ClearingEndToEndIT {
         qp.put("spring.flyway.locations", "classpath:db/migration/qr");
         qp.put("spring.flyway.user", qrDb.getUsername());
         qp.put("spring.flyway.password", qrDb.getPassword());
-        qp.put("qr.issuer-target", "127.0.0.1:" + grpcPort);
+        qp.put("qr.issuer-target", "localhost:" + grpcPort);
         qp.put("qr.token-key-base64", Base64.getEncoder().encodeToString(new byte[32]));
         qp.put("qr.relay-every", "1h");
         qp.put("qr.expire-every", "1h");
@@ -149,7 +150,7 @@ class ClearingEndToEndIT {
         JdbcClient.create(new DriverManagerDataSource(reconDb.getJdbcUrl(), reconDb.getUsername(), reconDb.getPassword()))
                 .sql("CREATE ROLE recon_app LOGIN PASSWORD 'recon_app_e2e'").update();
         clearingDir = Files.createTempDirectory("clearing-e2e");
-        Map<String, String> rp = new HashMap<>();
+        Map<String, String> rp = E2eTls.httpsService("clearing-recon", "need", "services-and-terminals");
         rp.put("spring.application.name", "clearing-recon");
         rp.put("spring.datasource.url", reconDb.getJdbcUrl());
         rp.put("spring.datasource.username", "recon_app");
@@ -165,8 +166,8 @@ class ClearingEndToEndIT {
         rp.put("recon.ledger.url", issuerDb.getJdbcUrl());
         rp.put("recon.ledger.user", "recon_ro");
         rp.put("recon.ledger.password", "recon_ro_e2e");
-        rp.put("recon.issuer-target", "127.0.0.1:" + grpcPort);
-        rp.put("recon.qr-url", "http://127.0.0.1:" + qr.getEnvironment().getProperty("local.server.port"));
+        rp.put("recon.issuer-target", "localhost:" + grpcPort);
+        rp.put("recon.qr-url", E2eTls.https(Integer.parseInt(qr.getEnvironment().getProperty("local.server.port"))));
         rp.put("recon.clearing.dir", clearingDir.toString());
         rp.put("recon.clearing.scheduled", "false");
         recon = start(ClearingReconApplication.class, rp);
@@ -210,15 +211,20 @@ class ClearingEndToEndIT {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> post(RestClient http, String path, Object body) {
-        return http.post().uri(path).header("X-Caller", "clearing-recon").body(body).retrieve().body(Map.class);
+        return http.post().uri(path).body(body).retrieve().body(Map.class);
     }
 
     @Test
     void unDiaCompletoConTarjetaYQrTerminaCapturadoConciliadoYAnclado() throws Exception {
         LocalDate today = LocalDate.now(ZONE);
         ZonedDateTime now = ZonedDateTime.now(ZONE);
-        RestClient qrApi = RestClient.create("http://127.0.0.1:" + qr.getEnvironment().getProperty("local.server.port"));
-        RestClient reconApi = RestClient.create("http://127.0.0.1:" + recon.getEnvironment().getProperty("local.server.port"));
+        // Cada actor con su identidad mTLS (ADR 0018): wallet sin certificado, la terminal con el suyo, svc/ops.
+        String qrBase = E2eTls.https(Integer.parseInt(qr.getEnvironment().getProperty("local.server.port")));
+        String reconBase = E2eTls.https(Integer.parseInt(recon.getEnvironment().getProperty("local.server.port")));
+        RestClient qrApi = E2eTls.client(null, qrBase);
+        RestClient qrAtm = E2eTls.client(E2eTls.PKI.terminal(ATM), qrBase);
+        RestClient reconAtm = E2eTls.client(E2eTls.PKI.terminal(ATM), reconBase);
+        RestClient reconOps = E2eTls.client(E2eTls.PKI.service("ops"), reconBase);
 
         // 1) retiro con tarjeta 0200 (lo que haria el router) y lo dispensa la terminal
         var card = new AuthorizationRequest("0200", "011000", new PanToken(token), Money.of(10_000, "032"),
@@ -233,9 +239,9 @@ class ClearingEndToEndIT {
         var notDispensed = post(qrApi, "/v1/wallets/" + WALLET + "/qr/withdrawals", Map.of("amountMinor", 7_000, "currency", "032"));
         var deposit = post(qrApi, "/v1/wallets/" + WALLET + "/qr/deposits", Map.of("amountMinor", 30_000, "currency", "032"));
         for (var s : List.of(dispensed, notDispensed, deposit)) {
-            post(qrApi, "/v1/terminals/" + ATM + "/qr/scan", Map.of("qr", s.get("qr")));
+            post(qrAtm, "/v1/terminals/" + ATM + "/qr/scan", Map.of("qr", s.get("qr")));
         }
-        post(qrApi, "/v1/terminals/" + ATM + "/qr/sessions/" + deposit.get("sessionId") + "/count",
+        post(qrAtm, "/v1/terminals/" + ATM + "/qr/sessions/" + deposit.get("sessionId") + "/count",
                 Map.of("countedMinor", 30_000));
         assertThat(balance(ACCOUNT)).isEqualTo(100_000 - 10_000 - 5_000 - 7_000);
 
@@ -244,7 +250,7 @@ class ClearingEndToEndIT {
                 Map.of("kind", "WITHDRAWAL", "stan", "000001", "amountMinor", 10_000),
                 Map.of("kind", "QR_WITHDRAWAL", "qrSession", dispensed.get("sessionId"), "amountMinor", 5_000),
                 Map.of("kind", "QR_DEPOSIT", "qrSession", deposit.get("sessionId"), "amountMinor", 29_500));
-        reconApi.put().uri("/v1/terminals/" + ATM + "/journal/" + today).body(Map.of("lines", lines)).retrieve()
+        reconAtm.put().uri("/v1/terminals/" + ATM + "/journal/" + today).body(Map.of("lines", lines)).retrieve()
                 .toBodilessEntity();
 
         // 4) los eventos del emisor llegan al event store por Kafka
@@ -254,7 +260,7 @@ class ClearingEndToEndIT {
                 .sql("SELECT count(*) FROM event_store WHERE event_type = 'HoldPlaced'").query(Long.class).single() == 3);
 
         // 5) corrida de clearing y conciliacion
-        Map<?, ?> run = reconApi.post().uri("/internal/v1/clearing/" + today + "/run").retrieve().body(Map.class);
+        Map<?, ?> run = reconOps.post().uri("/internal/v1/clearing/" + today + "/run").retrieve().body(Map.class);
         assertThat(run.get("chainValid")).isEqualTo(true);
         assertThat(run.get("qrDecisions")).isEqualTo(3);
 
@@ -271,11 +277,11 @@ class ClearingEndToEndIT {
         assertThat(file).contains("," + ATM + ",000001,CLR000000001," + token + ",", ",QRSRV001,")
                 .contains("TRAILER,count=2,total_minor=15000").doesNotContain("SIN_EVENTO");
 
-        Map<?, ?> day = reconApi.get().uri("/internal/v1/clearing/" + today).retrieve().body(Map.class);
+        Map<?, ?> day = reconOps.get().uri("/internal/v1/clearing/" + today).retrieve().body(Map.class);
         assertThat((List<?>) day.get("exceptions")).isEmpty();
 
         // repetir no mueve plata
-        reconApi.post().uri("/internal/v1/clearing/" + today + "/run").retrieve().body(Map.class);
+        reconOps.post().uri("/internal/v1/clearing/" + today + "/run").retrieve().body(Map.class);
         assertThat(balance(ACCOUNT)).isEqualTo(114_500);
         assertThat(balance("SYS-SETTLEMENT")).isEqualTo(15_000);
     }

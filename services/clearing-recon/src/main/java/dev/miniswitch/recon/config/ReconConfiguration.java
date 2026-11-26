@@ -9,7 +9,6 @@ import dev.miniswitch.recon.adapter.JdbcReconStore;
 import dev.miniswitch.recon.domain.DailyClearing;
 import dev.miniswitch.recon.domain.Ports;
 import dev.miniswitch.recon.domain.Reconciler;
-import io.grpc.ManagedChannelBuilder;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,8 +84,10 @@ public class ReconConfiguration {
 
     @Bean(destroyMethod = "close")
     Clients.GrpcIssuerClearing issuerClearing(@Value("${recon.issuer-target:localhost:9090}") String target,
-                                              @Value("${recon.issuer-deadline:120s}") Duration deadline) {
-        return new Clients.GrpcIssuerClearing(ManagedChannelBuilder.forTarget(target).usePlaintext().build(), deadline);
+                                              @Value("${recon.issuer-deadline:120s}") Duration deadline,
+                                              dev.miniswitch.tls.spring.SwitchTls tls) {
+        return new Clients.GrpcIssuerClearing(
+                dev.miniswitch.tls.grpc.GrpcTls.channel(target, tls.materialOrNull()).build(), deadline);
     }
 
     @Bean
