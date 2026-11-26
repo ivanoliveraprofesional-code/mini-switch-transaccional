@@ -10,5 +10,20 @@ set -a; source deploy/compose/.env; set +a
 
 echo "--- 3 retiros de 100,00 ARS desde ATM00001 (PIN 1234)"
 ./mvnw -q -B -pl services/terminal-simulator exec:java -Dexec.mainClass=dev.miniswitch.simulator.SimulatorMain \
-  -Dexec.args="127.0.0.1 8583 ATM00001 3 10000"
+  -Dexec.args="127.0.0.1 8583 ATM00001 3 10000 $(( $(date +%s) % 900000 + 1 ))"
+echo "--- QR (M3): la wallet W-DEMO-1 pide 50,00 ARS, la terminal ATM00001 escanea y dispensa"
+qr_api=http://127.0.0.1:8092
+field() { sed -E "s/.*\"$1\":\"?([^\",}]*)\"?.*/\1/"; }
+created=$(curl -sf -X POST "$qr_api/v1/wallets/W-DEMO-1/qr/withdrawals" -H 'Content-Type: application/json' \
+  -d '{"amountMinor":5000,"currency":"032"}')
+session=$(echo "$created" | field sessionId)
+qr=$(echo "$created" | field qr)
+echo "sesion $session"
+curl -sf -X POST "$qr_api/v1/terminals/ATM00001/qr/scan" -H 'Content-Type: application/json' \
+  -d "{\"qr\":\"$qr\"}" | field state | sed 's/^/escaneo -> /'; echo
+curl -sf -X POST "$qr_api/v1/terminals/ATM00001/qr/sessions/$session/dispense" -H 'Content-Type: application/json' \
+  -d '{"dispensed":true}' | field state | sed 's/^/dispensado -> /'; echo
+echo -n "segundo escaneo del mismo QR -> HTTP "
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$qr_api/v1/terminals/ATM00002/qr/scan" \
+  -H 'Content-Type: application/json' -d "{\"qr\":\"$qr\"}"
 echo "Grafana: http://127.0.0.1:3000 (admin / GRAFANA_ADMIN_PASSWORD de deploy/compose/.env) -> Mini Switch"

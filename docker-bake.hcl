@@ -38,7 +38,7 @@ target "issuer-authorizer" {
 }
 target "qr-service" {
   inherits = ["_base"]
-  args     = { SERVICE = "qr-service", PORTS = "8081" }
+  args     = { SERVICE = "qr-service", PORTS = "8092 8081" }
   tags     = ["${REGISTRY}/qr-service:${VERSION}"]
 }
 target "clearing-recon" {

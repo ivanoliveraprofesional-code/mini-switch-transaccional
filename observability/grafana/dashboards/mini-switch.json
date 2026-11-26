@@ -803,7 +803,7 @@
     },
     {
       "type": "row",
-      "title": "Seguridad",
+      "title": "QR: extraccion y deposito (M3)",
       "id": 14,
       "collapsed": false,
       "gridPos": {
@@ -816,8 +816,219 @@
     },
     {
       "type": "timeseries",
-      "title": "MAC invalidos (63) y errores de PIN (55)",
+      "title": "Escaneos QR por resultado",
       "id": 15,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "authorized = hold en el emisor; declined = rechazo; reversed = sin respuesta del emisor (se compensa)",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (kind, state) (rate(switch_qr_scan_seconds_count{environment=~\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "{{kind}} -> {{state}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "stacking": {
+              "mode": "none"
+            },
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Cierre de sesiones",
+      "id": 16,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Sin confirmacion no se libera ni se acredita (ADR 0026): lo cierra la terminal o la conciliacion",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (state) (rate(switch_qr_dispense_seconds_count{environment=~\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "terminal: {{state}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (state) (rate(switch_qr_reconcile_seconds_count{environment=~\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "conciliacion: {{state}}",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(switch_qr_expired_total{environment=~\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "vencidas sin efecto",
+          "refId": "C"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "stacking": {
+              "mode": "none"
+            },
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Saga con el emisor",
+      "id": 17,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "El outbox de qr-service reintenta hasta que el emisor acusa; el emisor es idempotente",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 31
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(switch_qr_issuer_commands_delivered_total{environment=~\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "reversos/creditos acusados /s",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (outcome) (rate(switch_issuer_credit_seconds_count{environment=~\"$environment\"}[$__rate_interval]))",
+          "legendFormat": "creditos 0220 en el emisor: {{outcome}}",
+          "refId": "B"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "stacking": {
+              "mode": "none"
+            },
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "title": "Seguridad",
+      "id": 18,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "MAC invalidos (63) y errores de PIN (55)",
+      "id": 19,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -827,7 +1038,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 31
+        "y": 40
       },
       "targets": [
         {
@@ -892,7 +1103,7 @@
     {
       "type": "timeseries",
       "title": "Destokenizaciones por llamador y resultado",
-      "id": 16,
+      "id": 20,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -902,7 +1113,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 31
+        "y": 40
       },
       "targets": [
         {
@@ -949,7 +1160,7 @@
     {
       "type": "timeseries",
       "title": "Duplicados con distinta huella (94)",
-      "id": 17,
+      "id": 21,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -959,7 +1170,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 31
+        "y": 40
       },
       "targets": [
         {
@@ -1006,20 +1217,20 @@
     {
       "type": "row",
       "title": "Disponibilidad y dependencias",
-      "id": 18,
+      "id": 22,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 48
       },
       "panels": []
     },
     {
       "type": "timeseries",
       "title": "Fallas de dependencias vistas por la terminal",
-      "id": 19,
+      "id": 23,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1028,7 +1239,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 40
+        "y": 49
       },
       "targets": [
         {
@@ -1102,7 +1313,7 @@
     {
       "type": "timeseries",
       "title": "gRPC router -> emisor",
-      "id": 20,
+      "id": 24,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1112,7 +1323,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 40
+        "y": 49
       },
       "targets": [
         {
@@ -1168,7 +1379,7 @@
     {
       "type": "timeseries",
       "title": "Kafka: lag de consumidores",
-      "id": 21,
+      "id": 25,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1178,7 +1389,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 40
+        "y": 49
       },
       "targets": [
         {
@@ -1225,7 +1436,7 @@
     {
       "type": "timeseries",
       "title": "Outbox del emisor",
-      "id": 22,
+      "id": 26,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1235,7 +1446,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 48
+        "y": 57
       },
       "targets": [
         {
@@ -1291,7 +1502,7 @@
     {
       "type": "timeseries",
       "title": "Pool de conexiones a Postgres",
-      "id": 23,
+      "id": 27,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1301,7 +1512,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 48
+        "y": 57
       },
       "targets": [
         {
@@ -1357,7 +1568,7 @@
     {
       "type": "timeseries",
       "title": "token-vault HTTP",
-      "id": 24,
+      "id": 28,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1366,7 +1577,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 48
+        "y": 57
       },
       "targets": [
         {
@@ -1422,20 +1633,20 @@
     {
       "type": "row",
       "title": "JVM y recursos (por servicio)",
-      "id": 25,
+      "id": 29,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 65
       },
       "panels": []
     },
     {
       "type": "timeseries",
       "title": "Heap usado",
-      "id": 26,
+      "id": 30,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1444,7 +1655,7 @@
         "h": 7,
         "w": 6,
         "x": 0,
-        "y": 57
+        "y": 66
       },
       "targets": [
         {
@@ -1491,7 +1702,7 @@
     {
       "type": "timeseries",
       "title": "Pausas de GC",
-      "id": 27,
+      "id": 31,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1500,7 +1711,7 @@
         "h": 7,
         "w": 6,
         "x": 6,
-        "y": 57
+        "y": 66
       },
       "targets": [
         {
@@ -1547,7 +1758,7 @@
     {
       "type": "timeseries",
       "title": "CPU del proceso",
-      "id": 28,
+      "id": 32,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1556,7 +1767,7 @@
         "h": 7,
         "w": 6,
         "x": 12,
-        "y": 57
+        "y": 66
       },
       "targets": [
         {
@@ -1603,7 +1814,7 @@
     {
       "type": "timeseries",
       "title": "Threads vivos",
-      "id": 29,
+      "id": 33,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1612,7 +1823,7 @@
         "h": 7,
         "w": 6,
         "x": 18,
-        "y": 57
+        "y": 66
       },
       "targets": [
         {
@@ -1659,20 +1870,20 @@
     {
       "type": "row",
       "title": "Logs (JSON) y trazas",
-      "id": 30,
+      "id": 34,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 64
+        "y": 73
       },
       "panels": []
     },
     {
       "type": "logs",
       "title": "Logs de la transaccion (filtrar por rrn o trace.id)",
-      "id": 31,
+      "id": 35,
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1681,7 +1892,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 65
+        "y": 74
       },
       "description": "Cada linea trae trace.id: con el derived field de Loki abre la traza completa en Tempo (gateway -> Kafka -> router -> gRPC -> issuer)",
       "targets": [

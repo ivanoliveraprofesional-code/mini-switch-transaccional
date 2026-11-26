@@ -30,9 +30,12 @@ networks:
   obs:    {}                   # telemetria (y la salida de Grafana)
   edge:   {}                   # unico punto de entrada de terminales
   admin:  {}                   # solo para publicar en 127.0.0.1 la base del issuer y el vault (alta de tarjetas demo)
+  qr:     { internal: true }   # qr-service y su base
+  public: {}                   # wallet y terminales -> qr-service (M3)
 
 volumes:
   issuer-db: {}
+  qr-db: {}
   vault-db: {}
   kafka-data: {}
   gateway-saf: {}
@@ -179,6 +182,45 @@ services:
       kafka-init: { condition: service_completed_successfully }
       token-vault: { condition: service_healthy }
       switch-router: { condition: service_healthy }
+    mem_limit: 512m
+
+  # ------------------------------------------------------------------------------------------------ QR (M3)
+  postgres-qr:
+    image: postgres:17-alpine
+    networks: [qr, admin]
+    environment:
+      POSTGRES_DB: qr
+      POSTGRES_USER: ${QR_DB_OWNER:-qr_owner}
+      POSTGRES_PASSWORD: ${QR_DB_OWNER_PASSWORD:?}
+      QR_APP_PASSWORD: ${QR_DB_APP_PASSWORD:?}
+    volumes:
+      - qr-db:/var/lib/postgresql/data
+      - ./postgres/qr-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    ports: ["127.0.0.1:15433:5432"]   # solo para scripts/demo.sh (enrolar la wallet de prueba)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d qr"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  qr-service:
+    <<: *hardening
+    image: mini-switch/qr-service:0.1.0-SNAPSHOT
+    networks: [public, app, qr, obs]   # sin cde ni pin: nunca ve un PAN
+    environment:
+      <<: *telemetry
+      QR_DB_URL: jdbc:postgresql://postgres-qr:5432/qr
+      QR_DB_USER: qr_app
+      QR_DB_PASSWORD: ${QR_DB_APP_PASSWORD:?}
+      QR_FLYWAY_ENABLED: "true"
+      QR_MIGRATOR_USER: ${QR_DB_OWNER:-qr_owner}
+      QR_MIGRATOR_PASSWORD: ${QR_DB_OWNER_PASSWORD:?}
+      QR_TOKEN_KEY: ${QR_TOKEN_KEY:?}
+      ISSUER_A_TARGET: issuer-authorizer:9090
+    ports: ["127.0.0.1:8092:8092"]   # API de wallet y terminales
+    depends_on:
+      postgres-qr: { condition: service_healthy }
+      issuer-authorizer: { condition: service_healthy }
     mem_limit: 512m
 
   # ------------------------------------------------------------------------------------------------ observabilidad

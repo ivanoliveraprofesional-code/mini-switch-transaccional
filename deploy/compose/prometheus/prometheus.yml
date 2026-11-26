@@ -14,3 +14,4 @@ scrape_configs:
           - switch-router:8081
           - issuer-authorizer:8081
           - token-vault:8081
+          - qr-service:8081

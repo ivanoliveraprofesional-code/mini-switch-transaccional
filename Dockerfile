@@ -69,11 +69,12 @@ RUN mkdir -p /tmp/jrecheck \
 
 # 6) Layout final + entrenamiento de AppCDS con la misma JRE y las mismas rutas que en runtime.
 #    spring.context.exit=onRefresh: levanta el contexto y sale sin abrir puertos ni conectar a Kafka/Postgres.
-#    Las claves de VAULT_* son aleatorias y solo viven en este RUN (no quedan en la imagen).
+#    Las claves de VAULT_* y QR_TOKEN_KEY son aleatorias y solo viven en este RUN (no quedan en la imagen).
 RUN mkdir -p /app \
  && cp -a /layers/dependencies/. /layers/spring-boot-loader/. /layers/snapshot-dependencies/. /layers/application/. /app/
 WORKDIR /app
 RUN VAULT_KEK="$(head -c 32 /dev/urandom | base64)" VAULT_INDEX_KEY="$(head -c 32 /dev/urandom | base64)" \
+    QR_TOKEN_KEY="$(head -c 32 /dev/urandom | base64)" \
     /jre/bin/java -XX:ArchiveClassesAtExit=/app/app.jsa -XX:+UseZGC -XX:+ZGenerational \
                   -Dspring.context.exit=onRefresh \
                   -Dspring.main.banner-mode=off -Dlogging.level.root=WARN -jar /app/app.jar \

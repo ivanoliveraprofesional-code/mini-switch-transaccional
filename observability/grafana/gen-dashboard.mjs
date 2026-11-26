@@ -71,6 +71,22 @@ ts("SAF: pendientes y reintentos", [
 ], "short", 16, 8, 8, "Un reverso pendiente bloquea su particion hasta que el emisor acusa (orden por tarjeta)");
 next(8);
 
+// ----------------------------------------------------------------- QR (M3)
+row("QR: extraccion y deposito (M3)");
+ts("Escaneos QR por resultado", [
+  [`sum by (kind, state) (rate(switch_qr_scan_seconds_count{${ENV}}[$__rate_interval]))`, "{{kind}} -> {{state}}"],
+], "reqps", 0, 8, 8, "authorized = hold en el emisor; declined = rechazo; reversed = sin respuesta del emisor (se compensa)");
+ts("Cierre de sesiones", [
+  [`sum by (state) (rate(switch_qr_dispense_seconds_count{${ENV}}[$__rate_interval]))`, "terminal: {{state}}"],
+  [`sum by (state) (rate(switch_qr_reconcile_seconds_count{${ENV}}[$__rate_interval]))`, "conciliacion: {{state}}"],
+  [`sum(rate(switch_qr_expired_total{${ENV}}[$__rate_interval]))`, "vencidas sin efecto"],
+], "reqps", 8, 8, 8, "Sin confirmacion no se libera ni se acredita (ADR 0026): lo cierra la terminal o la conciliacion");
+ts("Saga con el emisor", [
+  [`sum(rate(switch_qr_issuer_commands_delivered_total{${ENV}}[$__rate_interval]))`, "reversos/creditos acusados /s"],
+  [`sum by (outcome) (rate(switch_issuer_credit_seconds_count{${ENV}}[$__rate_interval]))`, "creditos 0220 en el emisor: {{outcome}}"],
+], "reqps", 16, 8, 8, "El outbox de qr-service reintenta hasta que el emisor acusa; el emisor es idempotente");
+next(8);
+
 // ----------------------------------------------------------------- Seguridad
 row("Seguridad");
 ts("MAC invalidos (63) y errores de PIN (55)", [

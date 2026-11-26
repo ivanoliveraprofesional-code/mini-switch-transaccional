@@ -79,6 +79,29 @@ public final class DemoProvisioner {
             System.out.printf("tarjeta %s -> token %s, cuenta %s%s%n", pan, token, c.account(),
                     created == 1 ? " (creada y fondeada)" : " (ya existia)");
         }
+        enrollWallet(vault, db);
+    }
+
+    /**
+     * Wallet de prueba (M3): tarjeta virtual SIN PIN sobre ACC-DEMO-1 (la wallet se autentica por si misma), tokenizada
+     * en el vault como cualquier tarjeta; qr-service solo conoce el token.
+     */
+    private static void enrollWallet(RestClient vault, JdbcClient issuerDb) {
+        String virtualPan = "4000000000000002";
+        @SuppressWarnings("unchecked")
+        Map<String, String> r = vault.post().uri("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("pan", virtualPan)).retrieve().body(Map.class);
+        String token = r.get("token");
+        issuerDb.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, 'ACC-DEMO-1') ON CONFLICT DO NOTHING")
+                .param("t", token).update();
+        DriverManagerDataSource qrDs = new DriverManagerDataSource(
+                env("QR_DB_URL", "jdbc:postgresql://127.0.0.1:15433/qr"), env("QR_DB_OWNER", "qr_owner"),
+                System.getenv("QR_DB_OWNER_PASSWORD"));
+        JdbcClient.create(qrDs).sql("""
+                        INSERT INTO wallet_card (wallet_id, pan_token) VALUES ('W-DEMO-1', :t)
+                        ON CONFLICT (wallet_id) DO NOTHING""").param("t", token).update();
+        System.out.printf("wallet W-DEMO-1 -> tarjeta virtual %s (token %s, sin PIN), cuenta ACC-DEMO-1%n",
+                Pan.of(virtualPan), token);
     }
 
     private static TransactionRunner tx(DriverManagerDataSource ds) {

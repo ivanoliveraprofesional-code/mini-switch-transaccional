@@ -1,0 +1,21 @@
+# qr-service (M3)
+
+Extracción y depósito con QR de un solo uso. Fuera del CDE: solo ve el token de la tarjeta virtual de la wallet.
+Spec: `docs/specs/M3-qr.md`; ADR 0026.
+
+- Núcleo: `domain/QrStateMachine` es 1:1 con `Switch.Qr.step` (`formal/Switch/Qr.lean`). Cambiar una transición rompe
+  `QrLeanModelProperties` a propósito: cambiar las dos cosas juntas y volver a probar el teorema 4.
+- Toda transición pasa por `QrService.apply`/`store.transition`: compare-and-set `WHERE state = :desde`. Nunca un
+  `UPDATE` directo del estado. El trigger `qr_session_guard` impide salir de un estado final y tocar los datos atados
+  al token (importe, wallet, tarjeta, vencimiento); el historial `qr_session_event` es append-only.
+- Lo que mueve dinero después de decidir (reverso 0420, crédito 0220) va al outbox `qr_issuer_command` en la MISMA
+  transacción que la transición; lo entrega `relay()` con backoff. No llamar al emisor dentro de una transacción.
+- Sin confirmación no se libera ni se acredita (ADR 0026): `expireDue` solo toca CREATED/SCANNED.
+- El crédito es por el importe **verificado** por la conciliación (`clearing-recon`, header `X-Caller`), nunca el
+  declarado por la wallet ni el contado por la terminal.
+- Ante el emisor: terminal ISO `QRSRV001`, STAN de `qr_stan_seq`, campo 42 = terminal real, sin PIN block.
+- Nunca loguear el QR ni el token completos. Errores HTTP sin detalle (`{"error": "..."}`).
+- Clave HMAC: `QR_TOKEN_KEY` (≥ 256 bits). Sin clave el servicio no arranca.
+- Tests: `QrServiceTest` (Q1–Q12, en memoria), `QrLeanModelProperties` (Java == Lean), `EmvQrTokenTest`,
+  `QrServiceIT` (Postgres con rol `qr_app`, gRPC falso), `e2e-tests/QrEndToEndIT` (emisor real).
+- Pendiente: OAuth 2.1/FAPI de la wallet, mTLS (ADR 0018), rate limiting por usuario, reverso parcial de una extracción.

@@ -1,10 +1,37 @@
+server:
+  port: ${QR_PORT:8092}
+  error:
+    include-message: never
+    include-stacktrace: never
+
 spring:
   application:
     name: qr-service
   threads:
     virtual:
       enabled: true
+  datasource:
+    url: ${QR_DB_URL:jdbc:postgresql://localhost:5434/qr}
+    username: ${QR_DB_USER:qr_app}
+    password: ${QR_DB_PASSWORD:}
+  flyway:
+    locations: classpath:db/migration/qr
+    enabled: ${QR_FLYWAY_ENABLED:false}
+    user: ${QR_MIGRATOR_USER:}
+    password: ${QR_MIGRATOR_PASSWORD:}
 
-# Sin API HTTP de negocio: el unico puerto HTTP es el de gestion (health, prometheus).
-server:
-  port: ${MANAGEMENT_PORT:8081}
+qr:
+  token-key-base64: ${QR_TOKEN_KEY:}
+  ttl: 120s
+  # margen antes de expirar una SCANNED: la autorizacion en vuelo tarda hasta issuer-deadline
+  scan-grace: 15s
+  acquirer-terminal: QRSRV001
+  business-zone: America/Argentina/Buenos_Aires
+  country: AR
+  merchant-name: MINI SWITCH ATM
+  city: BUENOS AIRES
+  max-amount-minor: 10000000
+  issuer-target: ${ISSUER_A_TARGET:localhost:9090}
+  issuer-deadline: 8s
+  expire-every: 5s
+  relay-every: 2s

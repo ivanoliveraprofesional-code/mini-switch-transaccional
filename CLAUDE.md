@@ -34,7 +34,8 @@ services/acquirer-gateway  TCP ISO 8583 → MAC → tokenizar → PIN → Kafka 
 services/switch-router     ruteo por BIN → gRPC al emisor con deadline; reenvía reversos con reintento
 services/issuer-authorizer ledger encadenado por hash, holds, idempotencia, outbox
 services/terminal-simulator ATM simulado
-services/qr-service, services/clearing-recon  esqueletos (M3, M5)
+services/qr-service     QR de un solo uso (M3): maquina de estados (teorema 4), saga con el emisor, outbox
+services/clearing-recon  esqueleto (M5)
 formal/                modelo Lean 4 + teoremas + ejecutable para tests basados en modelo
 e2e-tests/             tests de punta a punta (Kafka + 2 Postgres reales) y cobertura agregada
 observability/         dashboard Grafana (generado) y alertas Prometheus
@@ -62,5 +63,5 @@ Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainer
 - Mensajes de excepción nunca incluyen PAN, PIN, claves ni el contenido crudo de un mensaje.
 
 ## Fuera de alcance por ahora
-Infraestructura (Compose, Terraform, Helm, CI): la arma el humano. mTLS (ADR 0018), STIP y reversos parciales, QR (M3),
+Terraform y Helm: los arma el humano. mTLS (ADR 0018), OAuth/FAPI de la wallet, reverso parcial de una extraccion QR,
 clearing (M5).

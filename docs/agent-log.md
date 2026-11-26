@@ -107,3 +107,16 @@ detalles de implementación y lista de pendientes.
   la imagen); `kafka-native` sin directorio de datos; collector 0.116.0 roto en este Docker. Trazas de `/actuator`
   tapaban las de negocio en Tempo: `ObservationPredicate` que las descarta (test).
 - Falsos positivos de escáneres documentados en el código (`gitleaks:allow`, `nosemgrep` con motivo).
+- **M3 (QR) implementado.** Spec `docs/specs/M3-qr.md`, ADR 0026 (sin confirmación no se libera ni se acredita).
+  Lean: `Switch/Qr.lean` (teorema 4: `token_consumed_at_most_once`, `exactly_one_final`, `every_session_closes`) y
+  `Switch.credit` (crédito 0220 idempotente; ledger balanceado y disponible no negativo siguen probados). 19 teoremas,
+  ninguno con `sorryAx`. qr-service: token HMAC-SHA256 atado a sesión/wallet/importe, QR EMVCo con CRC, CAS en Postgres,
+  trigger de estados finales, outbox con relay. Emisor: `credit` + rpc `Credit` + V6.
+- Tests M3: `QrServiceTest` 16, `QrLeanModelProperties` (500 secuencias Java == Lean, los 10 estados), `EmvQrTokenTest`,
+  `QrServiceIT` 5 (Postgres con rol de mínimo privilegio), `DepositCreditTest` 6, `JdbcIssuerStoreIT` c12 (8 créditos
+  concurrentes ⇒ uno), `LeanModelProperties` con créditos, `QrEndToEndIT` 3 (emisor real). Cobertura qr-service 91 %.
+- Defectos atrapados por los tests: un QR vencido quedaba en CREATED (la guarda rechazaba la transición por un argumento
+  mal pasado); una regla `ON DELETE DO INSTEAD NOTHING` hacía que un `DELETE` "funcionara" en silencio (reemplazada por
+  trigger); `QrProperties` sin defaults rompía el arranque sin `application.yml`.
+- Demo en Compose: STAN inicial por corrida (repetir STAN en el día con otro contenido es 94, correcto); wallet enrolada
+  con tarjeta virtual sin PIN; QR autorizado, dispensado y 409 al reusarlo.
