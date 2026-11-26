@@ -1,6 +1,6 @@
 # ADR 0007 — Timeouts escalonados y reversos solo desde el gateway
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25). Formaliza arquitectura §3.6.
+**Estado:** Aceptado por el humano (2026-11-26). Formaliza arquitectura §3.6.
 
 ## Contexto
 Un 0200 cruza cuatro saltos (terminal → gateway → Kafka → router → gRPC → issuer). Cualquiera puede demorarse, y un
@@ -27,5 +27,6 @@ duplicados o cruzados, y nadie sería responsable de que el reverso llegue.
 ## Consecuencias
 - Un reverso pendiente bloquea su partición de `auth.reversals` hasta que el emisor vuelva: es lo deseado (orden
   por tarjeta), pero el lag de esa partición tiene que estar en el dashboard.
-- Si Kafka está caído, el gateway retiene los reversos en memoria hasta que vuelva: no sobreviven a un reinicio del
-  gateway (pendiente: SAF local durable).
+- Si Kafka está caído, el gateway retiene los reversos en un buffer acotado (el reverso en vuelo también ocupa lugar)
+  y, con `gateway.saf-dir`, los escribe antes en un journal local con fsync (`FileReversalJournal`): sobreviven a un
+  reinicio del gateway. Es un archivo del contenedor, no una base: no suma alcance PCI como la alternativa descartada.

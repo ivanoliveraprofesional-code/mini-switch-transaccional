@@ -1,6 +1,7 @@
 # Spec M1 — Autorización 0200/0210 end-to-end + ledger + idempotencia
 
-> **Estado: BORRADOR redactado por el agente, pendiente de revisión humana.**
+> **Estado: ACEPTADA por el humano (2026-11-26).** Las **[DECISIÓN DEL AGENTE]** quedaron aprobadas; los dos
+> **[ABIERTO]** se resolvieron en M2 (reverso automático) y con el ADR 0024 (PIN).
 > El proceso (diseño §6) dice que la spec la escribe el humano antes del código. En esta sesión el humano delegó
 > el arranque, así que el agente la redactó a partir de los dos documentos de diseño y la usó como fuente de los
 > tests de aceptación. Todo lo marcado **[DECISIÓN DEL AGENTE]** o **[ABIERTO]** necesita aprobación.
@@ -44,7 +45,7 @@ issuer: [tx] idempotencia → chequeos → journal HOLD encadenado → hold → 
 | 0200 mal formado (PAN sin Luhn, campo obligatorio faltante) | 0210 con 30 |
 | token-vault no responde | 96 |
 | PIN block no traducible | 55 |
-| Router no responde en 12 s | 91 **[ABIERTO: en M2 se reemplaza por reverso 0420 automático]** |
+| Router no responde en 12 s | 91 + reverso 0420 automático al SAF (resuelto en M2, spec M2 y ADR 0007) |
 
 ## Concurrencia (DDIA cap. 7)
 READ COMMITTED + locks explícitos, siempre en el mismo orden: fila de idempotencia → advisory lock de la cuenta →
@@ -69,7 +70,7 @@ abortaría con frecuencia por la cabeza de la cadena, que ya es un punto de seri
 | G2 | El PAN nunca aparece en logs ni en la respuesta | `MessageProcessorTest` (@AfterEach) |
 | M1 | Java y el modelo Lean coinciden en 300 secuencias aleatorias | `LeanModelProperties` |
 
-## [ABIERTO] Verificación de PIN en el emisor
+## [RESUELTO: propuesta A, ADR 0024] Verificación de PIN en el emisor
 El formato ISO 9564-0 está atado al PAN, pero el emisor solo ve el token (ADR 0009). El emisor no puede verificar
 un PIN block formato 0 sin el PAN. Opciones:
 1. Verificar el PIN dentro del CDE (gateway + HSM) contra un valor de referencia del emisor, y mandar al emisor un
@@ -79,4 +80,5 @@ un PIN block formato 0 sin el PAN. Opciones:
    permitido. Ver [`pin-verificacion-propuestas.md`](pin-verificacion-propuestas.md).
 3. Que el emisor pida al token-vault la verificación (el vault destokeniza dentro del CDE y llama al HSM).
 
-M1 traduce el PIN (TPK→ZPK) y lo transporta, pero **el emisor no lo verifica todavía**. Hace falta decidir antes de M2.
+Historia: M1 traducía el PIN (TPK→ZPK) sin verificarlo. Se eligió la propuesta A (ADR 0024): el emisor verifica por
+el vault y el HSM dentro del CDE, contra el PVV, y nunca aprueba sin verificar (96).

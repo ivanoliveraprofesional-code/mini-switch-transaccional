@@ -1,6 +1,6 @@
 # M5 — Clearing y conciliación
 
-> Estado: **implementado** (2026-11-25). Modelo formal: `Switch.capture` en `formal/Switch/Authorizer.lean`
+> Estado: **implementado** (2026-11-25) y **aceptado por el humano** (2026-11-26). Modelo formal: `Switch.capture` en `formal/Switch/Authorizer.lean`
 > (teoremas 8a–8c). Servicio: `services/clearing-recon`.
 
 ## Corrida diaria (día de negocio D)

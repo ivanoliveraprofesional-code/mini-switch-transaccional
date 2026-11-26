@@ -24,8 +24,8 @@ agentes bajo diseño y revisión humana.
 | Lean | **22 teoremas** sin `sorryAx`; Java == Lean por tests basados en modelo (emisor y QR) |
 | M4, M6 | No empezados: chaos tests y carga (M4); Terraform en aws-emulator, pentest y write-up (M6) |
 
-Specs y ADRs nuevos son **borradores del agente pendientes de revisión humana** (estado `Propuesto`), salvo el
-ADR 0024 (PIN), decidido por el humano. Operación local, demo y CI: [docs/operacion-local.md](docs/operacion-local.md).
+Specs y ADRs **aceptados por el humano** (ADR 0024 el 2026-11-25; el resto el 2026-11-26).
+Operación local, demo y CI: [docs/operacion-local.md](docs/operacion-local.md).
 
 ## Diagramas
 
@@ -423,7 +423,6 @@ lectura, sin capabilities y con 512 MB; el 100 % de su stdout es JSON. Tamaños:
 ## Qué falta
 
 **Decisiones pendientes del humano**
-- Revisión de specs (M2, M3, M5) y ADRs `Propuesto` (0002–0007, 0011, 0021–0023, 0025, 0026).
 - Remoto del repo: hoy vive solo en local; el workflow de CI queda listo para cuando tenga remoto (fijar las actions
   por SHA al publicarlo).
 

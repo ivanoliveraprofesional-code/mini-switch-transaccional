@@ -1,6 +1,6 @@
 # ADR 0003 — Ledger de doble entrada inmutable en PostgreSQL
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25)
+**Estado:** Aceptado por el humano (2026-11-26).
 
 ## Decisión
 - `ledger_journal` + `ledger_entry` (importe con signo en unidades menores, `bigint`). Saldo = `SUM(amount)`.

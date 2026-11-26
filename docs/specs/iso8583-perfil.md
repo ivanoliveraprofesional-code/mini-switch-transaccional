@@ -1,6 +1,6 @@
 # Perfil ISO 8583:1987 del proyecto
 
-> **Estado: BORRADOR del agente, pendiente de revisión humana.** Basado solo en el estándar público.
+> **Estado: ACEPTADA por el humano (2026-11-26).** Basado solo en el estándar público.
 
 Codificación ASCII, bitmap en hex (16 caracteres, 32 con secundario). Framing TCP: 2 bytes binarios big-endian con
 el largo, máximo 2048 bytes por mensaje en el gateway. Implementación: `libs/iso8583/MiniSwitchPackager`.

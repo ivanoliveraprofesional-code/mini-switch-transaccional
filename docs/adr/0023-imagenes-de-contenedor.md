@@ -1,6 +1,6 @@
 # ADR 0023 — Imágenes de contenedor: distroless + JRE jlink + AppCDS
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25).
+**Estado:** Aceptado por el humano (2026-11-26).
 
 ## Contexto
 Todos los servicios corren en contenedores (ECS Fargate en el diseño, §3.11). Requisitos: superficie de ataque mínima
@@ -30,4 +30,5 @@ Un único `Dockerfile` multi-etapa parametrizado por `SERVICE` (+ `docker-bake.h
 - El archivo CDS agrega ~49 MB a la imagen (comprimido en el registry pesa bastante menos).
 - Sin shell no se puede hacer `docker exec ... sh`: para depurar se usa una imagen efímera de debug o `jcmd` desde un
   sidecar.
-- Renovar los digests con Renovate/Dependabot y escanear con Trivy en CI (pendiente: CI es del humano).
+- Trivy escanea configuración e imágenes en CI (`scripts/ci.sh`). Pendiente: renovar los digests con Renovate o
+  Dependabot cuando el repo tenga remoto.

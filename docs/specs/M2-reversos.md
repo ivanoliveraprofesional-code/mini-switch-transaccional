@@ -1,7 +1,6 @@
 # Spec M2 — Reversos 0420, store-and-forward y reverso antes de la original
 
-> **Estado: BORRADOR redactado por el agente (2026-11-25), pendiente de revisión humana.** Lo marcado
-> **[DECISIÓN DEL AGENTE]** necesita aprobación. Diseño: `proyecto-mini-switch-transaccional.md` §4.2, arquitectura §3.6,
+> **Estado: ACEPTADA por el humano (2026-11-26).** Las **[DECISIÓN DEL AGENTE]** quedaron aprobadas. Diseño: `proyecto-mini-switch-transaccional.md` §4.2, arquitectura §3.6,
 > ADR 0007.
 
 ## Problema

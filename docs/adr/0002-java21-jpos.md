@@ -1,6 +1,6 @@
 # ADR 0002 — Java 21 + jPOS
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25)
+**Estado:** Aceptado por el humano (2026-11-26).
 
 ## Contexto
 El diseño fija Java 21 y jPOS para ISO 8583. Al fijar versiones se encontró que **jPOS 3.0.x está compilado para

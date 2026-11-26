@@ -1,6 +1,6 @@
 # ADR 0025 — STIP solo sin PIN, con advice durable antes de aprobar
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25). Formaliza arquitectura §3.7 bajo la decisión de ADR 0024.
+**Estado:** Aceptado por el humano (2026-11-26). Formaliza arquitectura §3.7 bajo la decisión de ADR 0024.
 
 ## Contexto
 Con el emisor caído, la red puede aprobar en su nombre (stand-in processing) y avisarle después (advice 0120). Pero

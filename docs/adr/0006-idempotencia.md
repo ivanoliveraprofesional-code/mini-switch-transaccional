@@ -1,6 +1,6 @@
 # ADR 0006 — Idempotencia por clave natural ISO 8583
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25)
+**Estado:** Aceptado por el humano (2026-11-26).
 
 ## Decisión
 - Clave `(terminal_id, stan, fecha_local, mti_base)` como PK de `processed_message`; `mti_base` iguala 0200 y 0201.

@@ -1,6 +1,6 @@
 # ADR 0021 — Lock por cuenta con advisory locks (en lugar de SERIALIZABLE)
 
-**Estado:** Propuesto (nuevo, borrador del agente, 2026-11-25). Desvía de arquitectura §3.2.
+**Estado:** Aceptado por el humano (2026-11-26).
 
 ## Contexto
 El diseño pide "aislamiento serializable donde hay write skew (límites diarios)". Dos retiros concurrentes de la

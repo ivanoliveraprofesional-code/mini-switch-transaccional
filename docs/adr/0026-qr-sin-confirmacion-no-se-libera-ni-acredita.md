@@ -1,6 +1,6 @@
 # ADR 0026 — QR: sin confirmación no se libera ni se acredita dinero
 
-- Estado: Propuesto (nuevo, 2026-11-25)
+- Estado: Aceptado por el humano (2026-11-26)
 - Contexto: M3. El diseño lista `CREATED → SCANNED → AUTHORIZED → DISPENSED | EXPIRED | REVERSED`.
 
 ## Contexto

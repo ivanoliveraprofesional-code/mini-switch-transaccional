@@ -1,6 +1,6 @@
 # M3 — Extracción y depósito con QR
 
-> Estado: **implementado** (2026-11-25). Modelo formal: `formal/Switch/Qr.lean` (teorema 4) y `Switch.credit` en
+> Estado: **implementado** (2026-11-25) y **aceptado por el humano** (2026-11-26). Modelo formal: `formal/Switch/Qr.lean` (teorema 4) y `Switch.credit` en
 > `formal/Switch/Authorizer.lean`. ADR 0026 (cierre de sesiones sin confirmación).
 
 ## Alcance

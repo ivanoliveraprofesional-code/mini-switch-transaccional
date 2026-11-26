@@ -1,6 +1,6 @@
 # ADR 0004 — Ledger encadenado por hash con anclas externas
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25). Implementado: cadena y verificador. Pendiente: anclas (M5).
+**Estado:** Aceptado por el humano (2026-11-26). Implementado: cadena, verificador y anclas externas (M5: tabla append-only en la base de conciliacion y trailer del archivo de clearing). Pendiente: copia del archivo en almacenamiento con object lock.
 
 ## Decisión
 - `entry_hash = SHA-256(bytes(prev_hash) ‖ UTF-8(canonical_v1(seq, journal)))`, génesis = 64 ceros.

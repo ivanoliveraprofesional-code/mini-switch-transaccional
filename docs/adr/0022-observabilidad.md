@@ -1,6 +1,6 @@
 # ADR 0022 — Observabilidad: OpenTelemetry + logs JSON ECS + Prometheus
 
-**Estado:** Propuesto (borrador del agente, 2026-11-25).
+**Estado:** Aceptado por el humano (2026-11-26).
 
 ## Contexto
 Se necesita seguir una transacción a través de cinco saltos (TCP, HTTP, Kafka, gRPC, Postgres) y alimentar un
