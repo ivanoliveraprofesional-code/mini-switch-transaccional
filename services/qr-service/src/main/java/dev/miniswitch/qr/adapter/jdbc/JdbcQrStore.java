@@ -58,7 +58,7 @@ public class JdbcQrStore implements QrStore {
 
     @Override
     public String nextStan() {
-        long n = db.sql("SELECT nextval('qr_stan_seq')").query(Long.class).optional().orElseThrow();
+        long n = java.util.Objects.requireNonNull(db.sql("SELECT nextval('qr_stan_seq')").query(Long.class).single(), "consulta escalar sin valor");
         return String.format("%06d", n);
     }
 

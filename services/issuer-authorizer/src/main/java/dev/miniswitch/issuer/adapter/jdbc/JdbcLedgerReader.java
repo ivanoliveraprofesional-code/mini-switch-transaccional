@@ -52,12 +52,12 @@ public class JdbcLedgerReader {
     }
 
     public String storedHead() {
-        return jdbc.sql("SELECT head_hash FROM ledger_chain_head WHERE id = 1").query(String.class).optional().orElseThrow();
+        return java.util.Objects.requireNonNull(jdbc.sql("SELECT head_hash FROM ledger_chain_head WHERE id = 1").query(String.class).single(), "consulta escalar sin valor");
     }
 
     /** Invariante 1: la suma de todos los asientos del ledger es cero. */
     public long totalSum() {
-        return jdbc.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry").query(Long.class).optional().orElseThrow();
+        return java.util.Objects.requireNonNull(jdbc.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry").query(Long.class).single(), "consulta escalar sin valor");
     }
 
     private List<PostedJournal> page(long afterSeq) {

@@ -91,8 +91,8 @@ public class JdbcReconStore implements Ports.ReconStore {
         if (inserted == 1) {
             return true;
         }
-        String stored = db.sql("SELECT fingerprint FROM terminal_report WHERE terminal_id = :t AND business_date = :d")
-                .param("t", report.terminalId()).param("d", report.businessDate()).query(String.class).optional().orElseThrow();
+        String stored = java.util.Objects.requireNonNull(db.sql("SELECT fingerprint FROM terminal_report WHERE terminal_id = :t AND business_date = :d")
+                .param("t", report.terminalId()).param("d", report.businessDate()).query(String.class).single(), "consulta escalar sin valor");
         return stored.equals(report.fingerprint());
     }
 

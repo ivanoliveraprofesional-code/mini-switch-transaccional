@@ -170,10 +170,10 @@ public class JdbcIssuerStore implements IssuerStore {
 
     @Override
     public long forcedExposure(String accountId) {
-        return jdbc.sql("""
+        return java.util.Objects.requireNonNull(jdbc.sql("""
                         SELECT coalesce(sum(amount_minor), 0) FROM hold
                          WHERE account_id = :a AND status = 'ACTIVE' AND stand_in""")
-                .param("a", accountId).query(Long.class).optional().orElseThrow();
+                .param("a", accountId).query(Long.class).single(), "consulta escalar sin valor");
     }
 
     @Override
@@ -189,7 +189,7 @@ public class JdbcIssuerStore implements IssuerStore {
 
     @Override
     public long purgeProcessed(int retentionDays) {
-        return jdbc.sql("SELECT purge_processed_messages(:d)").param("d", retentionDays).query(Long.class).optional().orElseThrow();
+        return java.util.Objects.requireNonNull(jdbc.sql("SELECT purge_processed_messages(:d)").param("d", retentionDays).query(Long.class).single(), "consulta escalar sin valor");
     }
 
     @Override
@@ -269,16 +269,16 @@ public class JdbcIssuerStore implements IssuerStore {
 
     @Override
     public long availableBalance(String accountId) {
-        return jdbc.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
-                .param("a", accountId).query(Long.class).optional().orElseThrow();
+        return java.util.Objects.requireNonNull(jdbc.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
+                .param("a", accountId).query(Long.class).single(), "consulta escalar sin valor");
     }
 
     @Override
     public long usedToday(String accountId, LocalDate businessDate) {
-        return jdbc.sql("""
+        return java.util.Objects.requireNonNull(jdbc.sql("""
                         SELECT coalesce(sum(amount_minor), 0) FROM hold
                          WHERE account_id = :a AND business_date = :d AND status IN ('ACTIVE', 'CAPTURED')""")
-                .param("a", accountId).param("d", businessDate).query(Long.class).optional().orElseThrow();
+                .param("a", accountId).param("d", businessDate).query(Long.class).single(), "consulta escalar sin valor");
     }
 
     @Override
