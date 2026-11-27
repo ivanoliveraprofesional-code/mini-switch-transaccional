@@ -1,7 +1,7 @@
 package dev.miniswitch.router.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.observability.SwitchTelemetry;
@@ -31,7 +31,7 @@ public class ReversalListener {
 
     @KafkaListener(topics = Topics.AUTH_REVERSALS, groupId = "switch-router-reversals",
             containerFactory = "reversalListenerFactory")
-    public void onReversal(String payload) throws JsonProcessingException, IssuerGateway.IssuerUnavailableException,
+    public void onReversal(String payload) throws JacksonException, IssuerGateway.IssuerUnavailableException,
             IssuerGateway.IssuerRejectedRequestException {
         AuthorizationRequest rev = json.readValue(payload, AuthorizationRequest.class);
         if (!rev.isReversal()) {

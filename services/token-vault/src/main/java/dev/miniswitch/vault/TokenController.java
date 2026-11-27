@@ -38,11 +38,11 @@ public class TokenController {
 
     static final Set<String> TOKENIZERS = Set.of("acquirer-gateway", "demo-provisioner");
     /** Nadie destokeniza por HTTP (ADR 0018). Habilitar un llamador exige un ADR. */
-    static final Set<PeerIdentity> DETOKENIZERS = Set.of();
+    static final Set<PeerIdentity> NO_DETOKENIZERS = Set.of();
 
     @org.springframework.beans.factory.annotation.Autowired
     public TokenController(TokenVault vault, VaultProperties props, MeterRegistry meters, HttpCallers callers) {
-        this(vault, props, meters, callers, DETOKENIZERS);
+        this(vault, props, meters, callers, NO_DETOKENIZERS);
     }
 
     /** Solo tests: la allowlist de destokenizacion es inyectable para probar el resto de las reglas. */

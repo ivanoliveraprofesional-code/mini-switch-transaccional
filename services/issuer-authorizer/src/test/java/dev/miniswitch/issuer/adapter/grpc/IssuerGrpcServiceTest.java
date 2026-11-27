@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Adaptador gRPC del emisor: mapeo de errores, metricas y ciclo de vida del servidor. */
@@ -176,7 +177,8 @@ class IssuerGrpcServiceTest {
                 throw new IllegalStateException("la base rechaza");
             }
         }, engine);
-        new dev.miniswitch.issuer.config.IssuerConfiguration.PurgeJob(broken, 10).run();
+        assertThatCode(new dev.miniswitch.issuer.config.IssuerConfiguration.PurgeJob(broken, 10)::run)
+                .doesNotThrowAnyException();
     }
 
     @Test

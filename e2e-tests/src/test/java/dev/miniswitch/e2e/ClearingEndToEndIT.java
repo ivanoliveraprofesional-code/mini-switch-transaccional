@@ -24,7 +24,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
@@ -59,9 +59,9 @@ class ClearingEndToEndIT {
     static final ZoneId ZONE = ZoneId.of("America/Argentina/Buenos_Aires");
 
     dev.miniswitch.tls.testing.TlsContainers.Kafka kafka;
-    PostgreSQLContainer<?> issuerDb;
-    PostgreSQLContainer<?> qrDb;
-    PostgreSQLContainer<?> reconDb;
+    PostgreSQLContainer issuerDb;
+    PostgreSQLContainer qrDb;
+    PostgreSQLContainer reconDb;
     HikariDataSource issuerOwner;
     JdbcClient ledger;
     ConfigurableApplicationContext issuer;

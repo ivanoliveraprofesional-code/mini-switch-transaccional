@@ -1,7 +1,7 @@
 package dev.miniswitch.router.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.observability.SwitchTelemetry;
 import dev.miniswitch.router.routing.AdviceSink;
@@ -29,7 +29,7 @@ public class AdviceListener {
 
     @KafkaListener(topics = Topics.AUTH_ADVICES, groupId = "switch-router-advices",
             containerFactory = "reversalListenerFactory")
-    public void onAdvice(String payload) throws JsonProcessingException, IssuerGateway.IssuerUnavailableException,
+    public void onAdvice(String payload) throws JacksonException, IssuerGateway.IssuerUnavailableException,
             IssuerGateway.IssuerRejectedRequestException {
         AdviceSink.Advice advice = json.readValue(payload, AdviceSink.Advice.class);
         if (advice.original() == null || advice.authorizationId() == null) {

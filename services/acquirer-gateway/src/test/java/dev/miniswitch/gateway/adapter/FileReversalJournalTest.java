@@ -1,7 +1,7 @@
 package dev.miniswitch.gateway.adapter;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.money.Money;
 import dev.miniswitch.common.pan.PanToken;
@@ -31,8 +31,7 @@ import static org.mockito.Mockito.when;
 /** SAF durable (spec M2): un reverso aceptado sobrevive a un reinicio del gateway con Kafka caido. */
 class FileReversalJournalTest {
 
-    final ObjectMapper json = new ObjectMapper().findAndRegisterModules()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    final ObjectMapper json = tools.jackson.databind.json.JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
     static AuthorizationRequest reversal(String stan) {
         return new AuthorizationRequest("0420", "011000", new PanToken("4111110000001112"), Money.of(1_000, "032"),

@@ -23,7 +23,7 @@ Nada de código, configuraciones, nombres internos ni especificaciones de ningú
 9. **Identidad por mTLS, nunca por un header** (ADR 0018): la identidad sale del SAN URI SPIFFE del certificado y solo
    vale si la firmó la CA de su tipo (servicios o terminales). Cada servidor aplica su allowlist (denegar por
    defecto). TLS falla cerrado: sin material el servicio no arranca. `X-Caller` solo existe en el modo inseguro de
-   desarrollo (`switch.tls.enabled=false`). Si se reemplaza la request factory de un `RestClient`, usar
+   desarrollo (`switch.tls.enabled=false`). Kafka (ACL por servicio, CN = nombre) y Postgres (`sslmode=verify-full`, solo TLS 1.3) tambien van con TLS. Si se reemplaza la request factory de un `RestClient`, usar
    `SwitchTls.httpRequestFactory` o se pierde el mTLS.
 
 ## Estructura
@@ -57,11 +57,13 @@ docs/                  specs, ADRs, diagramas, observabilidad, agent-log
 ./mvnw -pl services/issuer-authorizer -am verify  # un módulo y sus dependencias
 ./mvnw verify -Dlean.model.required=true        # exige el modelo Lean (CI)
 cd formal && lake build                         # teoremas + ejecutable switch-model; #print axioms sin sorryAx
+scripts/pipeline.sh                              # todo el pipeline (ADR 0028): secretos, lean, tests, sast, sonar,
+                                                #   dependencias, config, imagenes, dast, faraday; o solo algunas etapas
 ```
 Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainers).
 
 ## Convenciones
-- Java 21, Spring Boot 3.5, virtual threads. Dominio sin Spring (puertos/adaptadores), p. ej. `AuthorizationEngine`.
+- Java 21, Spring Boot 4.1 (ADR 0029: starters modulares, Jackson 3 `tools.jackson`), virtual threads. Dominio sin Spring (puertos/adaptadores), p. ej. `AuthorizationEngine`.
 - Versiones fijadas en el POM raíz. jPOS 3.x requiere Java 24: se usa 2.1.10.
 - Código y comentarios en español sin tildes en identificadores; nombres de tests descriptivos en español.
 - Toda feature: spec en `docs/specs/` → tests de aceptación → implementación → entrada en `docs/agent-log.md`.
@@ -71,6 +73,6 @@ Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainer
 - Mensajes de excepción nunca incluyen PAN, PIN, claves ni el contenido crudo de un mensaje.
 
 ## Fuera de alcance por ahora
-Terraform y Helm: los arma el humano. TLS en Kafka y Postgres (siguiente etapa del ADR 0018), OAuth/FAPI de la wallet,
+Terraform y Helm: los arma el humano. OAuth/FAPI de la wallet,
 reverso parcial de una extraccion QR, contracargos (fuera del switch), M4 (chaos tests; la observabilidad ya esta) y
 M6 (Terraform en aws-emulator + pentest).

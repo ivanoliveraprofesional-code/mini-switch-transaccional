@@ -38,7 +38,7 @@ public class OutboxMetrics implements MeterBinder {
     double pending() {
         try {
             return jdbc.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL")
-                    .query(Long.class).single();
+                    .query(Long.class).optional().orElseThrow();
         } catch (RuntimeException e) {
             log.debug("no se pudo medir el outbox: {}", e.getClass().getSimpleName());
             return Double.NaN;
@@ -50,7 +50,7 @@ public class OutboxMetrics implements MeterBinder {
             return jdbc.sql("""
                             SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0)::float8
                               FROM outbox_event WHERE published_at IS NULL""")
-                    .query(Double.class).single();
+                    .query(Double.class).optional().orElseThrow();
         } catch (RuntimeException e) {
             log.debug("no se pudo medir el outbox: {}", e.getClass().getSimpleName());
             return Double.NaN;

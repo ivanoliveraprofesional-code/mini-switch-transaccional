@@ -15,12 +15,12 @@ public record PeerIdentity(Kind kind, String name) {
 
     public static final String TRUST_DOMAIN = "mini-switch.local";
 
-    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]{0,62}");
+    private static final Pattern NAME_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]{0,62}");
     private static final Pattern URI = Pattern.compile(
-            "spiffe://" + Pattern.quote(TRUST_DOMAIN) + "/(svc|terminal)/(" + NAME.pattern() + ")");
+            "spiffe://" + Pattern.quote(TRUST_DOMAIN) + "/(svc|terminal)/(" + NAME_PATTERN.pattern() + ")");
 
     public PeerIdentity {
-        if (kind == null || name == null || !NAME.matcher(name).matches()) {
+        if (kind == null || name == null || !NAME_PATTERN.matcher(name).matches()) {
             throw new IllegalArgumentException("identidad invalida");
         }
     }

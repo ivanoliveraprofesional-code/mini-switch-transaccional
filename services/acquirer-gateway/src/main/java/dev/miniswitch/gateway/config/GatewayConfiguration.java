@@ -1,6 +1,6 @@
 package dev.miniswitch.gateway.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.crypto.KeyAlias;
 import dev.miniswitch.gateway.adapter.HttpTokenVaultClient;

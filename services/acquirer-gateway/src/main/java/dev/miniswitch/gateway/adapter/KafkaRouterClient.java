@@ -1,7 +1,7 @@
 package dev.miniswitch.gateway.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.auth.AuthorizationResponse;
@@ -40,7 +40,7 @@ public class KafkaRouterClient implements RouterClient {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RouterTimeoutException("interrumpido");
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("mensaje no serializable", e);
         }
     }

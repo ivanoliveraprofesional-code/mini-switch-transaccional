@@ -66,6 +66,9 @@ services:
 
   faraday-redis:
     image: redis:7.4.11-alpine
+    networks:
+      default:
+        aliases: [redis]   # el worker de Faraday (kombu) busca "redis" aunque se le pase REDIS_SERVER
     restart: unless-stopped
 
   faraday-server:

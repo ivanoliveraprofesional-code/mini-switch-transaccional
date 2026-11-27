@@ -9,7 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
-import org.springframework.boot.web.client.RestClientCustomizer;
+import org.springframework.boot.restclient.RestClientCustomizer;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.client.RestClient;
 
@@ -136,7 +136,7 @@ class HttpCallersYAutoConfigTest {
                 .withConfiguration(AutoConfigurations.of(SwitchTlsAutoConfiguration.class))
                 .withPropertyValues("switch.tls.cert=" + m.cert(), "switch.tls.key=" + m.key(), "switch.tls.ca=" + m.ca())
                 .run(ctx -> {
-                    var factory = new org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory();
+                    var factory = new org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory();
                     new SwitchTlsAutoConfiguration.OrderedCustomizer(ctx.getBean(SwitchTls.class),
                             ctx.getBean(SwitchTlsProperties.class)).customize(factory);
                     assertThat(factory.getSsl()).as("router: el puerto web es el de management").isNull();
@@ -148,7 +148,7 @@ class HttpCallersYAutoConfigTest {
                         "switch.tls.terminal-ca=" + m.terminalCa(), "switch.tls.http.server-enabled=true",
                         "switch.tls.http.client-auth=want", "switch.tls.http.trust=services-and-terminals")
                 .run(ctx -> {
-                    var factory = new org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory();
+                    var factory = new org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory();
                     new SwitchTlsAutoConfiguration.OrderedCustomizer(ctx.getBean(SwitchTls.class),
                             ctx.getBean(SwitchTlsProperties.class)).customize(factory);
                     assertThat(factory.getSsl().getClientAuth())

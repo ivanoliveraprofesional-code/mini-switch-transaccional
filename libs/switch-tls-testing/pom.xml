@@ -26,7 +26,7 @@
     <!-- Contenedores con TLS (Kafka y Postgres) para los tests de punta a punta -->
     <dependency>
       <groupId>org.testcontainers</groupId>
-      <artifactId>postgresql</artifactId>
+      <artifactId>testcontainers-postgresql</artifactId>
     </dependency>
   </dependencies>
 </project>

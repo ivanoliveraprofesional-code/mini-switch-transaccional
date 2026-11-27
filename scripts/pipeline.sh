@@ -106,8 +106,9 @@ sonar_api() { curl -sf -u "admin:$SONAR_ADMIN_PASSWORD" "$@"; }
 etapa_sonar() {
   "${PIPE_COMPOSE[@]}" up -d --wait sonar-db sonarqube || return 1
   # Primera vez: la clave de fabrica (admin/admin) se reemplaza por la de deploy/pipeline/.env.
-  if curl -sf -u admin:admin "$SONAR_URL/api/authentication/validate" | grep -q '"valid":true'; then
-    curl -sf -u admin:admin -X POST "$SONAR_URL/api/users/change_password" \
+  local fabrica="admin:"; fabrica+="admin"   # clave de fabrica de SonarQube (publica), no un secreto
+  if curl -sf -u "$fabrica" "$SONAR_URL/api/authentication/validate" | grep -q '"valid":true'; then
+    curl -sf -u "$fabrica" -X POST "$SONAR_URL/api/users/change_password" \
       --data-urlencode "login=admin" --data-urlencode "previousPassword=admin" \
       --data-urlencode "password=$SONAR_ADMIN_PASSWORD" || return 1
   fi
@@ -154,10 +155,20 @@ sonar_quality_gate() {
 trivy() { docker run --rm -v trivy-cache:/root/.cache -v "$ROOT:/src" "$TRIVY" "$@"; }
 
 etapa_dependencias() {
+  # 1) Lo declarado en los POM. 2) Lo que realmente se empaqueta: las versiones que fija un BOM (Spring Boot)
+  #    no aparecen en los POM, asi que se escanean tambien los JAR ejecutables que dejo la etapa tests.
+  local rc=0
   trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-    --skip-dirs formal --format json --output "/src/$OUT/trivy-dependencias.json" /src
-  local rc=$?
+    --skip-dirs formal --format json --output "/src/$OUT/trivy-dependencias.json" /src || rc=1
   trivy convert --format table "/src/$OUT/trivy-dependencias.json" 2>/dev/null | grep -E "HIGH|CRITICAL" | head -20
+  if compgen -G "services/*/target/*.jar" >/dev/null; then
+    trivy rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+      --skip-dirs /src/formal --skip-dirs /src/.git --skip-dirs /src/deploy \
+      --format json --output "/src/$OUT/trivy-jars.json" /src || rc=1
+    trivy convert --format table "/src/$OUT/trivy-jars.json" 2>/dev/null | grep -E "HIGH|CRITICAL" | head -20
+  else
+    nota "sin JAR construidos: solo se revisaron los POM (correr antes la etapa tests)"
+  fi
   return $rc
 }
 

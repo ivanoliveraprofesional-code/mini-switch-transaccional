@@ -12,10 +12,10 @@ import org.springframework.boot.ssl.SslBundle;
 import org.springframework.boot.ssl.SslBundleKey;
 import org.springframework.boot.ssl.SslOptions;
 import org.springframework.boot.ssl.SslStoreBundle;
-import org.springframework.boot.web.client.RestClientCustomizer;
+import org.springframework.boot.restclient.RestClientCustomizer;
 import org.springframework.boot.web.server.Ssl;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
-import org.springframework.boot.web.servlet.server.ConfigurableServletWebServerFactory;
+import org.springframework.boot.web.server.servlet.ConfigurableServletWebServerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -74,16 +74,21 @@ public class SwitchTlsAutoConfiguration {
         return SwitchTls.enabled(material, identity);
     }
 
-    @Bean
-    @ConditionalOnClass(RestClient.class)
-    RestClientCustomizer switchTlsRestClient(SwitchTls tls) {
-        return builder -> {
-            if (!tls.enabled()) {
-                builder.defaultHeader(HttpCallers.INSECURE_HEADER, tls.identity());
-                return;
-            }
-            builder.requestFactory(tls.httpRequestFactory(Duration.ofSeconds(5), null));
-        };
+    /** Solo si el servicio usa RestClient (modulo spring-boot-restclient en Boot 4). */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.boot.restclient.RestClientCustomizer")
+    static class Rest {
+
+        @Bean
+        RestClientCustomizer switchTlsRestClient(SwitchTls tls) {
+            return builder -> {
+                if (!tls.enabled()) {
+                    builder.defaultHeader(HttpCallers.INSECURE_HEADER, tls.identity());
+                    return;
+                }
+                builder.requestFactory(tls.httpRequestFactory(Duration.ofSeconds(5), null));
+            };
+        }
     }
 
     @Configuration(proxyBeanMethods = false)

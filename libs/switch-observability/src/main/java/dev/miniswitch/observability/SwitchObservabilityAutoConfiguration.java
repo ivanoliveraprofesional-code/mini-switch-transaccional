@@ -33,8 +33,11 @@ public class SwitchObservabilityAutoConfiguration {
     }
 
     static boolean isActuatorRequest(Object context) {
-        return context instanceof ServerRequestObservationContext server && server.getCarrier() != null
-                && server.getCarrier().getRequestURI() != null
-                && server.getCarrier().getRequestURI().startsWith("/actuator");
+        if (!(context instanceof ServerRequestObservationContext server)) {
+            return false;
+        }
+        var request = server.getCarrier();
+        String uri = request == null ? null : request.getRequestURI();
+        return uri != null && uri.startsWith("/actuator");
     }
 }

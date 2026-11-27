@@ -19,6 +19,8 @@ el humano) → `Reemplazado por NNNN`. Índice completo en `arquitectura-punta-a
 | [0026](0026-qr-sin-confirmacion-no-se-libera-ni-acredita.md) | QR: sin confirmación no se libera ni se acredita dinero | **Aceptado** |
 | [0018](0018-mtls-interno.md) | mTLS interno y de terminales, identidad SPIFFE por CA, allowlist por operación | Propuesto (nuevo) |
 | [0027](0027-acumulado-stip-compartido.md) | Acumulado diario de STIP compartido entre instancias (Postgres) | Propuesto (nuevo) |
+| [0028](0028-pipeline-de-verificacion.md) | Pipeline de verificación con un solo comando (tests, Lean, Sonar, Trivy, ZAP, Faraday) | Propuesto (nuevo) |
+| [0029](0029-spring-boot-4.md) | Migración a Spring Boot 4.1 (Framework 7, Jackson 3) | **Aceptado** |
 
 Los ADR 0001, 0005, 0008–0010, 0012–0017, 0019 y 0020 quedan para cuando se implemente su parte (la infraestructura y la
 seguridad de red los define el humano).

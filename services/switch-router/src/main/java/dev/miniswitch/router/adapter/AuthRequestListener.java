@@ -1,7 +1,7 @@
 package dev.miniswitch.router.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.auth.AuthorizationResponse;
@@ -34,7 +34,7 @@ public class AuthRequestListener {
 
     @KafkaListener(topics = Topics.AUTH_REQUESTS, groupId = "switch-router")
     @SendTo
-    public String onRequest(String payload) throws JsonProcessingException {
+    public String onRequest(String payload) throws JacksonException {
         AuthorizationRequest req = json.readValue(payload, AuthorizationRequest.class);
         log.debug("solicitud recibida rrn={}", req.rrn());
         try (var u = telemetry.start("router.route", req.rrn())) {

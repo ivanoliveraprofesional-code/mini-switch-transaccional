@@ -11,7 +11,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class TokenVaultIT {
 
-    static PostgreSQLContainer<?> pg;
+    static PostgreSQLContainer pg;
     static HikariDataSource ds;
     static TokenVault vault;
     static JdbcClient jdbc;
@@ -38,7 +38,7 @@ class TokenVaultIT {
     @SuppressWarnings("resource")
     static void start() {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        pg = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("vault")
+        pg = new PostgreSQLContainer("postgres:17-alpine").withDatabaseName("vault")
                 .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         pg.start();
         ds = new HikariDataSource();

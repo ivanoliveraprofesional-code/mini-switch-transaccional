@@ -1,6 +1,6 @@
 package dev.miniswitch.demo;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.common.pan.Pan;
 import dev.miniswitch.crypto.KeyAlias;
 import dev.miniswitch.hsm.HsmMock;

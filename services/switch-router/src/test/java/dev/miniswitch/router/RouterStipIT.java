@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -40,7 +40,7 @@ class RouterStipIT {
     static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-25T15:00:00Z"), ZONE);
     static final LocalDate DAY = LocalDate.now(CLOCK);
 
-    static PostgreSQLContainer<?> pg;
+    static PostgreSQLContainer pg;
     static HikariDataSource owner;
     /** Dos pools = dos instancias del router sobre la misma base. */
     static HikariDataSource instanceA;
@@ -50,7 +50,7 @@ class RouterStipIT {
     @SuppressWarnings("resource")
     static void start() {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        pg = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("router")
+        pg = new PostgreSQLContainer("postgres:17-alpine").withDatabaseName("router")
                 .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         pg.start();
         owner = ds(pg.getUsername(), pg.getPassword());

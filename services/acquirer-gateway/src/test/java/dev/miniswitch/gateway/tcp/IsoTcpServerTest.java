@@ -118,6 +118,7 @@ class IsoTcpServerTest {
 
     @Test
     void cerrarElServidorAntesDeArrancarNoFalla() throws Exception {
-        new IsoTcpServer(echoOnly()::process, new FrameCodec(2048), 1, 1_000).close();
+        var server = new IsoTcpServer(echoOnly()::process, new FrameCodec(2048), 1, 1_000);
+        org.assertj.core.api.Assertions.assertThatCode(server::close).doesNotThrowAnyException();
     }
 }

@@ -15,14 +15,15 @@ agentes bajo diseño y revisión humana.
 
 | Milestone | Estado |
 |---|---|
-| M0 | Repo git (en `D:`), `CLAUDE.md`, Dockerfile e imágenes, **Compose completo** con observabilidad, **CI** (workflow + `scripts/ci.sh`) |
+| M0 | Repo git (en `D:`), `CLAUDE.md`, Dockerfile e imágenes, **Compose completo** con observabilidad, **pipeline de verificación** de un comando (`scripts/pipeline.sh`, ADR 0028) |
 | M1 | 0200/0210 + ledger + idempotencia + **PIN verificado en el CDE** (propuesta A, ADR 0024) |
 | M2 | Reversos 0420 totales y **parciales** (campo 95), SAF **durable** en el gateway, reverso antes que la original, **STIP** sin PIN con advices 0120 (ADR 0025) |
 | M3 | **QR** de un solo uso (EMVCo + HMAC), máquina de estados (teorema 4), saga con el emisor, depósitos verificados (ADR 0026) |
 | M5 | **Clearing** (captura), verificación independiente y anclaje de la cadena, archivo, **conciliación tripartita**, purga de idempotencia |
 | Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (39 paneles) y 18 alertas |
 | Lean | **22 teoremas** sin `sorryAx`; Java == Lean por tests basados en modelo (emisor y QR) |
-| Seguridad | **mTLS** (ADR 0018): terminales (CA propia, campo 41 atado al certificado), gRPC y HTTP interno con identidad SPIFFE y allowlist por operación; destokenización HTTP cerrada |
+| Seguridad | **mTLS** (ADR 0018): terminales (CA propia, campo 41 atado al certificado), gRPC y HTTP interno con identidad SPIFFE y allowlist por operación; destokenización HTTP cerrada; **Kafka** con TLS 1.3 y ACL por servicio, **Postgres** solo TLS 1.3 con `verify-full` |
+| Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13 |
 | M2 (cont.) | Acumulado diario de **STIP compartido** entre instancias del router en Postgres (ADR 0027) |
 | M4, M6 | No empezados: chaos tests y carga (M4); Terraform en aws-emulator, pentest y write-up (M6) |
 
@@ -429,8 +430,6 @@ lectura, sin capabilities y con 512 MB; el 100 % de su stdout es JSON. Tamaños:
   por SHA al publicarlo).
 
 **Seguridad (lo más importante que falta)**
-- **TLS en Kafka (con ACL por topic) y Postgres** (`sslmode=verify-full`): siguiente etapa del ADR 0018. Terminales,
-  gRPC y HTTP interno ya van por mTLS con identidad SPIFFE y allowlist por operación.
 - **OAuth 2.1 / FAPI 2.0** para la wallet (hoy el `walletId` va en la ruta) y rate limiting por usuario.
 - KMS real, DUKPT, pgaudit, control dual, runbooks; archivo de clearing a S3 con object lock.
 
@@ -447,9 +446,10 @@ lectura, sin capabilities y con 512 MB; el 100 % de su stdout es JSON. Tamaños:
 - Lean opcional para compilar `formal/` ([elan](https://github.com/leanprover/elan)); toolchain en `formal/lean-toolchain`.
 
 ```bash
-cd formal && lake build && cd ..          # 14 teoremas + modelo ejecutable
+cd formal && lake build && cd ..          # 22 teoremas + modelo ejecutable
 ./mvnw verify -Dlean.model.required=true  # unit, propiedades, Java vs Lean, integración, E2E, cobertura
 docker buildx bake                        # imágenes de los 6 servicios
+scripts/pipeline.sh                        # TODO: secretos, lean, tests, sast, sonar, trivy, imagenes, ZAP, Faraday
 ```
 
 ```bash
@@ -468,7 +468,7 @@ Simulador de terminal: `java -cp ... dev.miniswitch.simulator.SimulatorMain loca
 ./scripts/dev-secrets.sh && ./scripts/dev-pki.sh && docker buildx bake
 docker compose -f deploy/compose/compose.yaml up -d --wait
 ./scripts/demo.sh          # tarjetas de prueba + 3 retiros; Grafana en http://127.0.0.1:3000
-./scripts/ci.sh            # el mismo pipeline que .github/workflows/ci.yml
+./scripts/pipeline.sh      # pipeline completo (ADR 0028); scripts/ci.sh es el subconjunto del workflow
 ```
 
 Detalle (redes, puertos, muestreo de trazas, hallazgos aceptados): [docs/operacion-local.md](docs/operacion-local.md).

@@ -63,9 +63,22 @@ class QrLeanModelProperties {
                 .list().ofMaxSize(8).map(l -> new Scenario(Kind.WITHDRAWAL, l));
         Arbitrary<Scenario> deposit = Arbitraries.frequencyOf(Tuple.of(3, depositPath), Tuple.of(1, any))
                 .list().ofMaxSize(8).map(l -> new Scenario(Kind.DEPOSIT, l));
+        // Los estados profundos salen poco al azar (DISPENSED ~0,5 % de los escenarios): con una semilla mala la
+        // corrida no llegaba a alguno y el chequeo de cobertura fallaba. Cada lote lleva ademas un camino fijo a cada
+        // uno, asi Java y Lean se comparan en todos los estados en cada corrida, sin depender de la semilla.
         return Combinators.combine(withdrawal, deposit).as(List::of).list().ofSize(10)
-                .map(pairs -> pairs.stream().flatMap(List::stream).toList());
+                .map(pairs -> java.util.stream.Stream.concat(pairs.stream().flatMap(List::stream), ANCLAS.stream())
+                        .toList());
     }
+
+    static final List<Scenario> ANCLAS = List.of(
+            new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE)),
+            new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE, Event.DISPENSED)),
+            new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE, Event.NOT_DISPENSED)),
+            new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.DECLINE)),
+            new Scenario(Kind.DEPOSIT, List.of(Event.SCAN, Event.COUNT)),
+            new Scenario(Kind.DEPOSIT, List.of(Event.SCAN, Event.COUNT, Event.VERIFY)),
+            new Scenario(Kind.DEPOSIT, List.of(Event.SCAN, Event.COUNT, Event.REJECT)));
 
     @Property(tries = 50)
     void javaYLeanCoincidenEnEstadoEventosAceptadosYConsumoDelToken(@ForAll("batches") List<Scenario> batch)

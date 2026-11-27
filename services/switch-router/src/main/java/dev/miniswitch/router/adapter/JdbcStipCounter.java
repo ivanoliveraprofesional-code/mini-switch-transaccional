@@ -52,6 +52,6 @@ public final class JdbcStipCounter implements StipCounter {
     public long used(String panToken, LocalDate day) {
         return jdbc.sql("SELECT coalesce(max(used_minor), 0) FROM stip_daily_usage WHERE pan_token = :t "
                         + "AND business_date = :d")
-                .param("t", panToken).param("d", day).query(Long.class).single();
+                .param("t", panToken).param("d", day).query(Long.class).optional().orElseThrow();
     }
 }

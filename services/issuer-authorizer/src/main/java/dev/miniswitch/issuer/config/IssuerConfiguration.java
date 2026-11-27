@@ -1,6 +1,6 @@
 package dev.miniswitch.issuer.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.issuer.adapter.jdbc.JdbcIssuerStore;
 import dev.miniswitch.issuer.adapter.jdbc.JdbcLedgerReader;
 import dev.miniswitch.issuer.domain.AuthorizationEngine;

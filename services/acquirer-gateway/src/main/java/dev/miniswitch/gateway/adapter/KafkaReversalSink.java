@@ -1,7 +1,7 @@
 package dev.miniswitch.gateway.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.gateway.processing.ReversalSink;
@@ -80,7 +80,7 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
                     } else {
                         log.error("SAF: el buffer no alcanza para los pendientes recuperados");
                     }
-                } catch (JsonProcessingException ex) {
+                } catch (JacksonException ex) {
                     log.error("SAF: entrada ilegible en el journal: se descarta {}", e.getKey());
                     journal.ack(e.getKey());
                 }
@@ -102,7 +102,7 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
         if (accepted && journal != null) {
             try {
                 journal.append(id, json.writeValueAsString(new Stored(reversal, origin)));
-            } catch (JsonProcessingException | RuntimeException e) {
+            } catch (RuntimeException e) { // JacksonException es unchecked en Jackson 3
                 log.error("SAF: no se pudo escribir el journal: se rechaza el reverso de rrn={}", reversal.rrn());
                 accepted = false;
                 free.release();
@@ -167,7 +167,7 @@ public class KafkaReversalSink implements ReversalSink, AutoCloseable {
             kafka.send(record).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
             log.info("reverso rrn={} ({}) almacenado en {}", p.reversal().rrn(), p.origin(), Topics.AUTH_REVERSALS);
             return true;
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("reverso no serializable", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

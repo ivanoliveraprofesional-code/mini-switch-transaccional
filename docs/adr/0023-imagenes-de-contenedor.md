@@ -14,7 +14,7 @@ Un único `Dockerfile` multi-etapa parametrizado por `SERVICE` (+ `docker-bake.h
    reflexión (`jdk.crypto.ec`, `jdk.management`, `jdk.localedata`, ...).
 3. **AppCDS**: corrida de entrenamiento (`spring.context.exit=onRefresh`) que genera el archivo de clases. Medido con
    el gateway: arranque en frío 3,4 s contra 4,7 s sin CDS (−26 %); lista para recibir tráfico en 1,3 s.
-4. **Runtime `gcr.io/distroless/java-base-debian12:nonroot`**: sin shell ni gestor de paquetes, usuario 65532,
+4. **Runtime `gcr.io/distroless/java-base-debian13:nonroot`** (debian12 hasta nov-2026: Trivy encontro brotli, expat, lcms2 y pcre2 sin parche en su ultimo digest): sin shell ni gestor de paquetes, usuario 65532,
    archivos de la app propiedad de root (la app no puede modificar su propio código). Funciona con `--read-only`,
    `--cap-drop=ALL` y `no-new-privileges` (verificado).
 5. Imágenes base **fijadas por digest**; HEALTHCHECK con un programa Java mínimo (no hay curl).

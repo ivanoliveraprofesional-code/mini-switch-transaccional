@@ -14,7 +14,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.lifecycle.Startables;
 
 import java.nio.file.Files;
@@ -40,7 +40,7 @@ class TlsDatosIT {
 
     TestPki pki;
     TlsContainers.Kafka kafka;
-    PostgreSQLContainer<?> pg;
+    PostgreSQLContainer pg;
 
     @BeforeAll
     void start() throws Exception {

@@ -2,7 +2,7 @@ package dev.miniswitch.tls.testing;
 
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.MountableFile;
 
@@ -32,10 +32,10 @@ public final class TlsContainers {
 
     /** Postgres que solo acepta TLS 1.3 (pg_hba rechaza todo {@code hostnossl}); certificado svc/postgres. */
     @SuppressWarnings("resource")
-    public static PostgreSQLContainer<?> postgres(TestPki pki, String database) {
+    public static PostgreSQLContainer postgres(TestPki pki, String database) {
         TestPki.Material m = pki.service("postgres");
         Path dir = repoFile("deploy/compose/postgres");
-        return new PostgreSQLContainer<>(POSTGRES_IMAGE).withDatabaseName(database)
+        return new PostgreSQLContainer(POSTGRES_IMAGE).withDatabaseName(database)
                 .withCopyFileToContainer(MountableFile.forHostPath(m.cert()), "/run/secrets/tls/cert.pem")
                 .withCopyFileToContainer(MountableFile.forHostPath(m.key()), "/run/secrets/tls/key.pem")
                 .withCopyFileToContainer(MountableFile.forHostPath(dir.resolve("tls-entrypoint.sh"), 0755),
@@ -47,7 +47,7 @@ public final class TlsContainers {
     }
 
     /** URL JDBC con {@code sslmode=verify-full} contra la CA de servicios de la PKI de prueba. */
-    public static String jdbcUrl(PostgreSQLContainer<?> pg, TestPki pki) {
+    public static String jdbcUrl(PostgreSQLContainer pg, TestPki pki) {
         String url = pg.getJdbcUrl();
         return url + (url.contains("?") ? "&" : "?") + "sslmode=verify-full&sslrootcert="
                 + pki.servicesCa().toAbsolutePath().toString().replace('\\', '/');

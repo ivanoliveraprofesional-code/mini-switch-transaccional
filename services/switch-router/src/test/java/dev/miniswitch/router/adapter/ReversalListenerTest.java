@@ -1,6 +1,6 @@
 package dev.miniswitch.router.adapter;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.auth.AuthorizationResponse;
 import dev.miniswitch.common.iso.ResponseCode;
@@ -23,8 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ReversalListenerTest {
 
     /** Como el ObjectMapper de Spring Boot: ignora propiedades derivadas (isPositive, isReversal) en el JSON. */
-    final ObjectMapper json = new ObjectMapper().findAndRegisterModules()
-            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    final ObjectMapper json = tools.jackson.databind.json.JsonMapper.builder().disable(tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
     final List<AuthorizationRequest> delivered = new ArrayList<>();
     String mode = "ok";
 
@@ -123,6 +122,6 @@ class ReversalListenerTest {
         String original = json.writeValueAsString(reversal("4111110000001112").asOriginal());
         assertThatThrownBy(() -> listener.onReversal(original)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> listener.onReversal("{no es json")).isInstanceOf(
-                com.fasterxml.jackson.core.JsonProcessingException.class);
+                tools.jackson.core.JacksonException.class);
     }
 }

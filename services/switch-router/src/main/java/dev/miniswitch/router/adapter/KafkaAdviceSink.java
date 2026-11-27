@@ -1,7 +1,7 @@
 package dev.miniswitch.router.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.router.routing.AdviceSink;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -36,7 +36,7 @@ public class KafkaAdviceSink implements AdviceSink {
             kafka.send(new ProducerRecord<>(Topics.AUTH_ADVICES, advice.original().panToken().value(),
                     json.writeValueAsString(advice))).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             return true;
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("advice no serializable", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

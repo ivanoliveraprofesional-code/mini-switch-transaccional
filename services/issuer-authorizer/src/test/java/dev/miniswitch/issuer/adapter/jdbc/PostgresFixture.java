@@ -1,6 +1,6 @@
 package dev.miniswitch.issuer.adapter.jdbc;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariDataSource;
 import dev.miniswitch.issuer.domain.TransactionRunner;
 import org.flywaydb.core.Flyway;
@@ -8,7 +8,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import javax.sql.DataSource;
 import java.time.Duration;
@@ -24,13 +24,13 @@ final class PostgresFixture implements AutoCloseable {
     static final String IMAGE = "postgres:17-alpine";
     static final String APP_PASSWORD = "app-test-only";
 
-    final PostgreSQLContainer<?> pg;
+    final PostgreSQLContainer pg;
     final HikariDataSource ownerDs;
     final HikariDataSource appDs;
 
     @SuppressWarnings("resource")
     PostgresFixture() {
-        pg = new PostgreSQLContainer<>(IMAGE).withDatabaseName("issuer")
+        pg = new PostgreSQLContainer(IMAGE).withDatabaseName("issuer")
                 .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
         pg.start();
         ownerDs = ds(pg.getUsername(), pg.getPassword());

@@ -1,7 +1,7 @@
 package dev.miniswitch.issuer.adapter.jdbc;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.common.auth.AuthorizationResponse;
 import dev.miniswitch.common.auth.IdempotencyKey;
 import dev.miniswitch.common.iso.ResponseCode;
@@ -173,7 +173,7 @@ public class JdbcIssuerStore implements IssuerStore {
         return jdbc.sql("""
                         SELECT coalesce(sum(amount_minor), 0) FROM hold
                          WHERE account_id = :a AND status = 'ACTIVE' AND stand_in""")
-                .param("a", accountId).query(Long.class).single();
+                .param("a", accountId).query(Long.class).optional().orElseThrow();
     }
 
     @Override
@@ -189,7 +189,7 @@ public class JdbcIssuerStore implements IssuerStore {
 
     @Override
     public long purgeProcessed(int retentionDays) {
-        return jdbc.sql("SELECT purge_processed_messages(:d)").param("d", retentionDays).query(Long.class).single();
+        return jdbc.sql("SELECT purge_processed_messages(:d)").param("d", retentionDays).query(Long.class).optional().orElseThrow();
     }
 
     @Override
@@ -270,7 +270,7 @@ public class JdbcIssuerStore implements IssuerStore {
     @Override
     public long availableBalance(String accountId) {
         return jdbc.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = :a")
-                .param("a", accountId).query(Long.class).single();
+                .param("a", accountId).query(Long.class).optional().orElseThrow();
     }
 
     @Override
@@ -278,7 +278,7 @@ public class JdbcIssuerStore implements IssuerStore {
         return jdbc.sql("""
                         SELECT coalesce(sum(amount_minor), 0) FROM hold
                          WHERE account_id = :a AND business_date = :d AND status IN ('ACTIVE', 'CAPTURED')""")
-                .param("a", accountId).param("d", businessDate).query(Long.class).single();
+                .param("a", accountId).param("d", businessDate).query(Long.class).optional().orElseThrow();
     }
 
     @Override
@@ -335,7 +335,7 @@ public class JdbcIssuerStore implements IssuerStore {
                     .param("payload", json.writeValueAsString(e.payload()))
                     .param("at", java.time.OffsetDateTime.ofInstant(e.createdAt(), java.time.ZoneOffset.UTC))
                     .update();
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("evento no serializable", ex);
         }
     }

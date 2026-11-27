@@ -19,7 +19,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
@@ -44,8 +44,8 @@ class QrEndToEndIT {
     static final String WALLET = "W-E2E-1";
     static final String ATM = "ATMQR001";
 
-    PostgreSQLContainer<?> issuerDb;
-    PostgreSQLContainer<?> qrDb;
+    PostgreSQLContainer issuerDb;
+    PostgreSQLContainer qrDb;
     HikariDataSource issuerOwner;
     JdbcClient ledger;
     ConfigurableApplicationContext issuer;

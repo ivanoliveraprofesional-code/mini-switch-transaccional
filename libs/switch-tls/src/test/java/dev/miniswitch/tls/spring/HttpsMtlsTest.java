@@ -11,7 +11,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -100,7 +100,7 @@ class HttpsMtlsTest {
         assertThat(h.getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(h.getFirst("Content-Security-Policy")).contains("default-src 'none'");
         assertThat(h.getFirst("X-Frame-Options")).isEqualTo("DENY");
-        assertThat(h.getFirst("Cache-Control")).isEqualTo("no-store");
+        assertThat(h.getFirst("Cache-Control")).isEqualTo("no-cache, no-store, must-revalidate");
         assertThat(h.getFirst("Server")).as("sin version del servidor").isNull();
     }
 

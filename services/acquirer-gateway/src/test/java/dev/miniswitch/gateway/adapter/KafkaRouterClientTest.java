@@ -1,6 +1,6 @@
 package dev.miniswitch.gateway.adapter;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.auth.AuthorizationResponse;
 import dev.miniswitch.common.iso.ResponseCode;
@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 
 class KafkaRouterClientTest {
 
-    final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    final ObjectMapper json = tools.jackson.databind.json.JsonMapper.builder().build();
     @SuppressWarnings("unchecked")
     final ReplyingKafkaTemplate<String, String, String> kafka = mock(ReplyingKafkaTemplate.class);
     final KafkaRouterClient client = new KafkaRouterClient(kafka, json);

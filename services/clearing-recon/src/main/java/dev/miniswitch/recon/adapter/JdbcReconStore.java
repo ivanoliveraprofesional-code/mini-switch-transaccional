@@ -1,9 +1,9 @@
 package dev.miniswitch.recon.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.recon.domain.Model.Anchor;
 import dev.miniswitch.recon.domain.Model.CaptureSummary;
 import dev.miniswitch.recon.domain.Model.HoldEvent;
@@ -36,7 +36,7 @@ public class JdbcReconStore implements Ports.ReconStore {
         JsonNode p;
         try {
             p = json.readTree(payloadJson);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalArgumentException("evento con JSON invalido");
         }
         UUID hold = p.hasNonNull("holdId") ? UUID.fromString(p.get("holdId").asText()) : null;
@@ -80,7 +80,7 @@ public class JdbcReconStore implements Ports.ReconStore {
         String lines;
         try {
             lines = json.writeValueAsString(report.lines());
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
         int inserted = db.sql("""
@@ -92,7 +92,7 @@ public class JdbcReconStore implements Ports.ReconStore {
             return true;
         }
         String stored = db.sql("SELECT fingerprint FROM terminal_report WHERE terminal_id = :t AND business_date = :d")
-                .param("t", report.terminalId()).param("d", report.businessDate()).query(String.class).single();
+                .param("t", report.terminalId()).param("d", report.businessDate()).query(String.class).optional().orElseThrow();
         return stored.equals(report.fingerprint());
     }
 
@@ -105,7 +105,7 @@ public class JdbcReconStore implements Ports.ReconStore {
                         List<TerminalReport.Line> lines = json.readValue(rs.getString("lines"), new TypeReference<>() {
                         });
                         return new TerminalReport(rs.getString("terminal_id"), day, lines);
-                    } catch (JsonProcessingException e) {
+                    } catch (JacksonException e) {
                         throw new IllegalStateException("reporte guardado ilegible", e);
                     }
                 }).list().forEach(r -> out.put(r.terminalId(), r));

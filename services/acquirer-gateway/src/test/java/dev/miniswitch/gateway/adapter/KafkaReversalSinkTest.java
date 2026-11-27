@@ -1,6 +1,6 @@
 package dev.miniswitch.gateway.adapter;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.api.Topics;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.money.Money;
@@ -29,7 +29,7 @@ import static org.mockito.Mockito.when;
 /** "Store" del SAF de reversos: orden, reintentos mientras Kafka no acepta, limite del buffer y metricas. */
 class KafkaReversalSinkTest {
 
-    final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    final ObjectMapper json = tools.jackson.databind.json.JsonMapper.builder().build();
     final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     @SuppressWarnings("unchecked")
     final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);

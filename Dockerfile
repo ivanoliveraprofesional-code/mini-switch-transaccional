@@ -22,7 +22,7 @@
 #     Sin heap dumps: un volcado de memoria del gateway o del vault contendria PAN en claro (PCI DSS 3.3).
 
 ARG JDK_IMAGE=eclipse-temurin:21-jdk-noble@sha256:dc333cdac241f073941f043792f2a2f9b790bfe7cd98ef2843c08880986708de
-ARG RUNTIME_IMAGE=gcr.io/distroless/java-base-debian12:nonroot@sha256:a9930cad62d02853d7f3dede7281c4b916cbf74493c2d8d38564121aad92bf6c
+ARG RUNTIME_IMAGE=gcr.io/distroless/java-base-debian13:nonroot@sha256:4b56aef44dee352ec8321ac447db1592909c029183a41be1c41375ca8b936549
 
 # ---------------------------------------------------------------------------------------------------------------
 FROM ${JDK_IMAGE} AS build
@@ -94,7 +94,7 @@ LABEL org.opencontainers.image.title="mini-switch-${SERVICE}" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="NOASSERTION" \
-      org.opencontainers.image.base.name="gcr.io/distroless/java-base-debian12:nonroot"
+      org.opencontainers.image.base.name="gcr.io/distroless/java-base-debian13:nonroot"
 
 ENV JAVA_HOME=/opt/java \
     LANG=C.UTF-8 \

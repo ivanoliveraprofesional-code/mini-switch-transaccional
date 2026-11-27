@@ -1,7 +1,7 @@
 package dev.miniswitch.observability;
 
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.env.EnvironmentPostProcessor;
+import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
@@ -45,9 +45,9 @@ public class ObservabilityDefaults implements EnvironmentPostProcessor, Ordered 
         d.put("management.tracing.baggage.remote-fields", "rrn");
         d.put("management.tracing.baggage.correlation.fields", "rrn");
         d.put("management.tracing.baggage.tag-fields", "rrn");
-        d.put("management.otlp.tracing.endpoint", "${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces");
+        d.put("management.opentelemetry.tracing.export.otlp.endpoint", "${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces");
         String otlp = env.getProperty("OTEL_EXPORTER_OTLP_ENDPOINT");
-        d.put("management.otlp.tracing.export.enabled", String.valueOf(otlp != null && !otlp.isBlank()));
+        d.put("management.tracing.export.otlp.enabled", String.valueOf(otlp != null && !otlp.isBlank()));
         d.put("management.opentelemetry.resource-attributes.service.version", "${SERVICE_VERSION:dev}");
         d.put("management.opentelemetry.resource-attributes.deployment.environment", "${DEPLOY_ENV:local}");
 

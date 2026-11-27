@@ -40,9 +40,22 @@ demo, de 3 retiros en caliente suele aparecer 1 traza. Para ver todas en local, 
 `deploy/compose/otel/collector.yaml`. Las requests a `/actuator/**` (health checks, scrape) no generan trazas ni
 métricas HTTP (`SwitchObservabilityAutoConfiguration`).
 
+## Pipeline de verificación (ADR 0028)
+
+`scripts/pipeline.sh` corre las diez etapas con un solo comando y deja los reportes en `target/pipeline/`;
+`scripts/pipeline.sh tests sonar` corre solo esas. Etapas: secretos (gitleaks), lean, tests (`mvnw verify`), sast
+(Semgrep), sonar (SonarQube con quality gate propio), dependencias (Trivy sobre los POM y sobre los JAR construidos),
+config (Trivy IaC), imagenes (bake + Trivy), dast (Compose desde cero + demo + ZAP baseline) y faraday (sube todos los
+reportes al workspace `mini-switch`). SonarQube (<http://127.0.0.1:9000>) y Faraday (<http://127.0.0.1:5985>, usuario
+`faraday`, contraseña `FARADAY_PASSWORD` de `deploy/pipeline/.env`) viven en `deploy/pipeline/compose.yaml`.
+
+TLS de datos: Kafka escucha solo SSL (TLS 1.3, certificado de cliente obligatorio, ACL por servicio con el CN del
+certificado) y cada Postgres rechaza conexiones sin TLS (`hostnossl reject`); los servicios se conectan con
+`sslmode=verify-full` contra la CA de servicios.
+
 ## CI
 
-`.github/workflows/ci.yml` (para cuando el repo tenga remoto) y `scripts/ci.sh` (lo mismo en local):
+`.github/workflows/ci.yml` (para cuando el repo tenga remoto) y `scripts/ci.sh` (subconjunto del pipeline):
 
 | Paso | Qué bloquea |
 |---|---|
@@ -54,8 +67,7 @@ métricas HTTP (`SwitchObservabilityAutoConfiguration`).
 
 `scripts/ci.sh seguridad` corre solo gitleaks + Semgrep + Trivy config (un minuto).
 
-Hallazgos aceptados, marcados en el código con `nosemgrep` y motivo: sockets sin TLS en gateway y simulador (mTLS
-pendiente, ADR 0018) y TDES/ECB de un bloque en el HSM mock (lo definen ISO 9564 formato 0 y el PVV de Visa).
+Hallazgos aceptados, marcados en el código con `nosemgrep` y motivo: el socket plano del gateway y del simulador, que solo existe en el modo de desarrollo sin TLS (ADR 0018), y TDES/ECB de un bloque en el HSM mock (lo definen ISO 9564 formato 0 y el PVV de Visa).
 
 ## Problemas conocidos del entorno
 

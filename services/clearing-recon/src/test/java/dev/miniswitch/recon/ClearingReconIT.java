@@ -1,6 +1,6 @@
 package dev.miniswitch.recon;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.miniswitch.common.auth.AuthorizationRequest;
 import dev.miniswitch.common.money.Money;
 import dev.miniswitch.common.pan.PanToken;
@@ -36,7 +36,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -69,10 +69,10 @@ class ClearingReconIT {
     static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-25T15:00:00Z"), ZoneId.of("America/Argentina/Buenos_Aires"));
 
     @Container
-    static final PostgreSQLContainer<?> ISSUER_DB = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
+    static final PostgreSQLContainer ISSUER_DB = new PostgreSQLContainer("postgres:17-alpine").withDatabaseName("issuer")
             .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
     @Container
-    static final PostgreSQLContainer<?> RECON_DB = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("recon")
+    static final PostgreSQLContainer RECON_DB = new PostgreSQLContainer("postgres:17-alpine").withDatabaseName("recon")
             .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
 
     static Path clearingDir;

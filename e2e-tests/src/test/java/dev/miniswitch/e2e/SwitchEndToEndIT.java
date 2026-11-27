@@ -34,7 +34,7 @@ import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
@@ -83,8 +83,8 @@ class SwitchEndToEndIT {
     static final String APP_PASSWORD = "issuer-app-e2e-only";
 
     dev.miniswitch.tls.testing.TlsContainers.Kafka kafka;
-    PostgreSQLContainer<?> issuerDb;
-    PostgreSQLContainer<?> vaultDb;
+    PostgreSQLContainer issuerDb;
+    PostgreSQLContainer vaultDb;
     HikariDataSource issuerOwner;
     ConfigurableApplicationContext vault;
     ConfigurableApplicationContext issuer;
@@ -203,8 +203,8 @@ class SwitchEndToEndIT {
     }
 
     static final String NO_DATABASE = String.join(",",
-            "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
-            "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration");
+            "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
+            "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration");
 
     private ConfigurableApplicationContext start(Class<?> app, Map<String, String> props) {
         Map<String, Object> all = new HashMap<>(props);

@@ -7,7 +7,7 @@ El diseño fija Java 21 y jPOS para ISO 8583. Al fijar versiones se encontró qu
 Java 24** (class file version 68), incompatible con Java 21.
 
 ## Decisión
-- Java 21 (LTS) + Spring Boot 3.5.16 (última 3.x, como pide el diseño; Boot 4 existe pero queda fuera).
+- Java 21 (LTS) + Spring Boot 3.5.16 (última 3.x, como pide el diseño). **Reemplazado por el ADR 0029: Spring Boot 4.1.**
 - **jPOS 2.1.10** (bytecode Java 8). Se usa solo el empaquetado (`ISOBasePackager`, `ISOMsg`) con un packager propio
   del perfil (`docs/specs/iso8583-perfil.md`); nada del runtime Q2. Se excluyen todas sus dependencias transitivas
   (traía `bcprov-lts8on`, que duplicaría clases de BouncyCastle).

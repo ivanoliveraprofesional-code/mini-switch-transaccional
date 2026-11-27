@@ -1,1 +1,1 @@
-org.springframework.boot.env.EnvironmentPostProcessor=dev.miniswitch.tls.spring.KafkaTlsDefaults
+org.springframework.boot.EnvironmentPostProcessor=dev.miniswitch.tls.spring.KafkaTlsDefaults

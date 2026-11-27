@@ -108,6 +108,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d issuer"]
       interval: 5s
       retries: 20
+      start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
     restart: unless-stopped
 
   postgres-vault:
@@ -126,6 +127,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d vault"]
       interval: 5s
       retries: 20
+      start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
     restart: unless-stopped
 
   # ------------------------------------------------------------------------------------------------ switch
@@ -187,6 +189,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d router"]
       interval: 5s
       retries: 20
+      start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
     restart: unless-stopped
 
   switch-router:
@@ -249,6 +252,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d qr"]
       interval: 5s
       retries: 20
+      start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
     restart: unless-stopped
 
   qr-service:
@@ -291,6 +295,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d recon"]
       interval: 5s
       retries: 20
+      start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
     restart: unless-stopped
 
   clearing-recon:

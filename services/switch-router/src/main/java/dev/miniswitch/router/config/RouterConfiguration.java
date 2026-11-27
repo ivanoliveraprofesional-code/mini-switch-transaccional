@@ -7,7 +7,7 @@ import io.grpc.ManagedChannel;
 import io.micrometer.core.instrument.binder.grpc.ObservationGrpcClientInterceptor;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.kafka.ConcurrentKafkaListenerContainerFactoryConfigurer;
+import org.springframework.boot.kafka.autoconfigure.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
@@ -92,7 +92,7 @@ public class RouterConfiguration {
      */
     @Bean
     RouterService routerService(RoutingTable table, GrpcIssuerGateway issuers, RouterProperties p,
-            KafkaTemplate<Object, Object> template, com.fasterxml.jackson.databind.ObjectMapper json,
+            KafkaTemplate<Object, Object> template, tools.jackson.databind.ObjectMapper json,
             @Value("${router.stip.enabled:true}") boolean stipEnabled,
             @Value("${router.stip.per-transaction-limit:20000}") long perTxn,
             @Value("${router.stip.daily-limit:50000}") long daily,
@@ -124,7 +124,7 @@ public class RouterConfiguration {
                         (record, e) -> new org.apache.kafka.common.TopicPartition(record.topic() + ".DLT", -1)),
                 backOff);
         errors.addNotRetryableExceptions(IssuerGateway.IssuerRejectedRequestException.class,
-                com.fasterxml.jackson.core.JsonProcessingException.class, IllegalArgumentException.class);
+                tools.jackson.core.JacksonException.class, IllegalArgumentException.class);
         factory.setCommonErrorHandler(errors);
         return factory;
     }
