@@ -49,9 +49,21 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
 7. **Rotación**: certificados de vida corta (servicios 30 días, terminales 90 en local) y reemplazo por reinicio
    rodante. **Revocación**: no hay CRL/OCSP; una terminal comprometida se da de baja en el registro de terminales
    (sin TAK no pasa el MAC) y su certificado vence solo.
-8. **Alcance de esta etapa**: gRPC, HTTP interno y terminales. **Kafka** (TLS + ACL por topic) y **Postgres**
-   (`sslmode=verify-full`) quedan para una etapa siguiente de este mismo ADR. El puerto de management (8081:
-   health y métricas, sin datos de negocio) sigue en texto plano dentro de la red interna.
+8. **Primera etapa**: gRPC, HTTP interno y terminales. El puerto de management (8081: health y métricas, sin datos
+   de negocio) sigue en texto plano dentro de la red interna.
+9. **Segunda etapa (Kafka y Postgres)**:
+   - **Kafka**: TLS 1.3 en todos los listeners (también el controller), certificado de cliente obligatorio de la CA
+     de servicios y `StandardAuthorizer` con **denegar por defecto**. Kafka solo mapea el DN, no el SAN URI: la PKI
+     emite `CN` == nombre del servicio (el mismo de su SPIFFE ID) y el principal es `User:<servicio>`. ACL mínimas
+     (`deploy/compose/kafka/init.sh`): el gateway produce `auth.requests` y `auth.reversals` y lee `auth.responses`;
+     el router lee lo suyo y produce respuestas, advices y DLT; el emisor solo produce `ledger.events`; recon solo
+     lo lee. Super usuarios: el broker y `kafka-admin` (el que crea topics y ACL). Los servicios no tienen que
+     configurar nada: con TLS habilitado, `KafkaTlsDefaults` pone `security.protocol=SSL` y el bundle del servicio.
+   - **Postgres**: solo TLS 1.3 (`pg_hba`: `hostnossl ... reject`) y clientes con `sslmode=verify-full` contra la CA
+     de servicios (se verifica el nombre del servidor). La autenticación sigue siendo por contraseña por servicio
+     (roles de mínimo privilegio); certificados de cliente en Postgres no se agregan en esta etapa.
+   - Los tests de punta a punta corren con Kafka y Postgres con TLS, montando los mismos archivos que el Compose
+     (`TlsContainers`); `TlsDatosIT` prueba permitidos y rechazados.
 
 ## Alternativas descartadas
 - *Identidad por CN*: es texto libre y no distingue tipos. El SAN URI es el estándar (RFC 5280, SPIFFE X.509-SVID).
@@ -64,5 +76,8 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
 - `X-Caller` desaparece: la identidad sale del certificado del par. Los tests de cada servidor prueban que se
   rechaza sin certificado, con un certificado de la otra CA y con una identidad fuera de la allowlist.
 - Con TLS en el gateway, el handshake suma latencia en la conexión (no por mensaje: la conexión ISO es persistente).
-- Kafka y Postgres siguen en texto plano hasta la siguiente etapa: lo que viaja ahí ya está tokenizado, pero un
-  atacante en la red podría inyectar en `auth.requests`. Es el próximo paso de seguridad.
+- Con la segunda etapa no queda tráfico de negocio en texto plano. Inyectar en `auth.requests` exige el certificado
+  del gateway, y aun con el certificado de otro servicio el broker lo rechaza por ACL.
+- Las ACL de Kafka atan permisos al CN: emitir un certificado con el CN de otro servicio equivale a robar su
+  identidad en Kafka. Por eso la CA de servicios nunca emite para terceros y sus claves no se montan en ningún
+  contenedor.

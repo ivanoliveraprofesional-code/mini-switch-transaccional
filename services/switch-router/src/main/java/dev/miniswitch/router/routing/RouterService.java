@@ -59,7 +59,7 @@ public final class RouterService {
         }
         if (!advices.store(new AdviceSink.Advice(req, r.authorizationId()))) {
             stip.undo(req);
-            LAST_STIP.set(null);
+            LAST_STIP.remove();
             log.error("STIP aprobado para rrn={} pero el advice no se pudo guardar: se anula y responde 91", req.rrn());
             return AuthorizationResponse.declined(ResponseCode.ISSUER_UNAVAILABLE, req);
         }

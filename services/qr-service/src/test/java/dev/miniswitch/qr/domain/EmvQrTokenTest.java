@@ -67,4 +67,16 @@ class EmvQrTokenTest {
         assertThatThrownBy(() -> QrToken.parse("QUJD")).isInstanceOf(QrToken.InvalidTokenException.class);
         assertThatThrownBy(() -> new QrToken(new byte[16])).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void elTokenParseadoSeComparaPorContenidoYNoImprimeElTag() {
+        java.util.UUID id = java.util.UUID.randomUUID();
+        Instant exp = Instant.parse("2026-11-25T13:02:00Z");
+        var a = new QrToken.Parsed(id, exp, new byte[] {1, 2, 3});
+        var b = new QrToken.Parsed(id, exp, new byte[] {1, 2, 3});
+        assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
+        assertThat(a).isNotEqualTo(new QrToken.Parsed(id, exp, new byte[] {9}));
+        assertThat(a).isNotEqualTo(new QrToken.Parsed(java.util.UUID.randomUUID(), exp, new byte[] {1, 2, 3}));
+        assertThat(a.toString()).contains(id.toString()).doesNotContain("[1, 2, 3]");
+    }
 }

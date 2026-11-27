@@ -21,7 +21,10 @@ curl_as() {
 }
 
 ./mvnw -q -B -pl tools/demo-provisioner,services/terminal-simulator -am install -DskipTests -Djacoco.skip=true
+# Las bases solo aceptan TLS (ADR 0018): el provisionador verifica el certificado del servidor contra la CA de servicios.
+db_tls="sslmode=verify-full&sslrootcert=$pki_dir/ca/services-ca.crt"
 env $(tls demo-provisioner) VAULT_URL=https://127.0.0.1:18091 \
+  ISSUER_DB_URL="jdbc:postgresql://127.0.0.1:15432/issuer?$db_tls" QR_DB_URL="jdbc:postgresql://127.0.0.1:15433/qr?$db_tls" \
   ./mvnw -q -B -pl tools/demo-provisioner exec:java -Dexec.mainClass=dev.miniswitch.demo.DemoProvisioner
 
 echo "--- 3 retiros de 100,00 ARS desde ATM00001 (PIN 1234), por mTLS con el certificado de la terminal"

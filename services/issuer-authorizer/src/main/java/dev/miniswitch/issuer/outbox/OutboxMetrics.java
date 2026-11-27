@@ -37,9 +37,8 @@ public class OutboxMetrics implements MeterBinder {
 
     double pending() {
         try {
-            Long n = jdbc.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL")
+            return jdbc.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL")
                     .query(Long.class).single();
-            return n == null ? 0 : n;
         } catch (RuntimeException e) {
             log.debug("no se pudo medir el outbox: {}", e.getClass().getSimpleName());
             return Double.NaN;
@@ -48,11 +47,10 @@ public class OutboxMetrics implements MeterBinder {
 
     double oldestAgeSeconds() {
         try {
-            Double age = jdbc.sql("""
+            return jdbc.sql("""
                             SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0)::float8
                               FROM outbox_event WHERE published_at IS NULL""")
                     .query(Double.class).single();
-            return age == null ? 0 : age;
         } catch (RuntimeException e) {
             log.debug("no se pudo medir el outbox: {}", e.getClass().getSimpleName());
             return Double.NaN;

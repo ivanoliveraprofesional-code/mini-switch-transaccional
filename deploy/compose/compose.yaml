@@ -25,6 +25,11 @@ x-telemetry: &telemetry
   DEPLOY_ENV: compose
   TRACING_SAMPLING_PROBABILITY: "1.0"
 
+# Postgres solo con TLS 1.3 (pg_hba rechaza hostnossl); el entrypoint copia la clave con los permisos que Postgres exige.
+x-postgres-tls: &postgres-tls
+  entrypoint: ["/bin/sh", "/etc/mini-switch/postgres/tls-entrypoint.sh"]
+  command: ["postgres"]
+
 x-tls: &tls
   SWITCH_TLS_ENABLED: "true"
   SWITCH_TLS_CERT: /run/secrets/tls/cert.pem
@@ -61,42 +66,30 @@ volumes:
 services:
   # ------------------------------------------------------------------------------------------------ datos
   kafka:
-    # Imagen JVM: trae /var/lib/kafka/data con dueno appuser (la nativa no, y el volumen quedaria de root)
+    # Imagen JVM: trae /var/lib/kafka/data con dueno appuser (la nativa no, y el volumen quedaria de root).
+    # TLS 1.3 en todos los listeners, certificado de cliente obligatorio y ACL por topic (ADR 0018): ver kafka/.
     image: apache/kafka:3.9.1
     networks: [app]
-    environment:
-      KAFKA_NODE_ID: 1
-      KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
-      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      KAFKA_LOG_DIRS: /var/lib/kafka/data
-    volumes: ["kafka-data:/var/lib/kafka/data"]
+    entrypoint: ["/bin/bash", "/etc/mini-switch/kafka/tls-start.sh"]
+    volumes:
+      - "kafka-data:/var/lib/kafka/data"
+      - "./kafka:/etc/mini-switch/kafka:ro"
+      - "./pki/kafka:/run/secrets/tls:ro"
     restart: unless-stopped
 
   kafka-init:
+    # Topics y ACL (denegar por defecto) con la identidad kafka-admin, el unico super usuario ademas del broker.
     image: apache/kafka:3.9.1
     networks: [app]
     depends_on: [kafka]
-    entrypoint: ["/bin/bash", "-c"]
-    command:
-      - |
-        until /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1; do sleep 2; done
-        for t in auth.requests auth.responses auth.reversals auth.advices ledger.events; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
-        done
-        for t in auth.reversals.DLT auth.advices.DLT; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 1 --replication-factor 1
-        done
+    entrypoint: ["/bin/bash", "/etc/mini-switch/kafka/init.sh", "kafka:9092"]
+    volumes:
+      - "./kafka:/etc/mini-switch/kafka:ro"
+      - "./pki/kafka-admin:/run/secrets/tls:ro"
     restart: "no"
 
   postgres-issuer:
+    <<: *postgres-tls
     image: postgres:17-alpine
     networks: [app, admin]
     environment:
@@ -108,7 +101,9 @@ services:
     volumes:
       - issuer-db:/var/lib/postgresql/data
       - ./postgres/issuer-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
-    ports: ["127.0.0.1:15432:5432"]   # solo para scripts/demo.sh (alta de tarjetas); no exponer fuera de localhost
+      - ./postgres:/etc/mini-switch/postgres:ro
+      - ./pki/postgres-issuer:/run/secrets/tls:ro
+    ports: ["127.0.0.1:15432:5432"]   # solo para scripts/demo.sh (alta de tarjetas, por TLS); no exponer fuera de localhost
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d issuer"]
       interval: 5s
@@ -116,13 +111,17 @@ services:
     restart: unless-stopped
 
   postgres-vault:
+    <<: *postgres-tls
     image: postgres:17-alpine
     networks: [cde]
     environment:
       POSTGRES_DB: vault
       POSTGRES_USER: ${VAULT_DB_OWNER:-vault_owner}
       POSTGRES_PASSWORD: ${VAULT_DB_OWNER_PASSWORD:?}
-    volumes: ["vault-db:/var/lib/postgresql/data"]
+    volumes:
+      - vault-db:/var/lib/postgresql/data
+      - ./postgres:/etc/mini-switch/postgres:ro
+      - ./pki/postgres-vault:/run/secrets/tls:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d vault"]
       interval: 5s
@@ -136,7 +135,7 @@ services:
     networks: [cde, pin, obs]
     environment:
       <<: [*telemetry, *tls]
-      VAULT_DB_URL: jdbc:postgresql://postgres-vault:5432/vault
+      VAULT_DB_URL: jdbc:postgresql://postgres-vault:5432/vault?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem
       VAULT_DB_USER: ${VAULT_DB_OWNER:-vault_owner}
       VAULT_DB_PASSWORD: ${VAULT_DB_OWNER_PASSWORD:?}
       VAULT_FLYWAY_ENABLED: "true"
@@ -154,7 +153,7 @@ services:
     networks: [app, pin, obs]
     environment:
       <<: [*telemetry, *tls]
-      ISSUER_DB_URL: jdbc:postgresql://postgres-issuer:5432/issuer
+      ISSUER_DB_URL: jdbc:postgresql://postgres-issuer:5432/issuer?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem
       ISSUER_DB_USER: issuer_app
       ISSUER_DB_PASSWORD: ${ISSUER_DB_APP_PASSWORD:?}
       ISSUER_FLYWAY_ENABLED: "true"
@@ -171,6 +170,7 @@ services:
     mem_limit: 512m
 
   postgres-router:
+    <<: *postgres-tls
     image: postgres:17-alpine
     networks: [router]
     environment:
@@ -181,6 +181,8 @@ services:
     volumes:
       - router-db:/var/lib/postgresql/data
       - ./postgres/router-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+      - ./postgres:/etc/mini-switch/postgres:ro
+      - ./pki/postgres-router:/run/secrets/tls:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d router"]
       interval: 5s
@@ -195,7 +197,7 @@ services:
       <<: [*telemetry, *tls]
       KAFKA_BOOTSTRAP: kafka:9092
       ISSUER_A_TARGET: issuer-authorizer:9090
-      ROUTER_DB_URL: jdbc:postgresql://postgres-router:5432/router
+      ROUTER_DB_URL: jdbc:postgresql://postgres-router:5432/router?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem
       ROUTER_DB_USER: router_app
       ROUTER_DB_PASSWORD: ${ROUTER_DB_APP_PASSWORD:?}
       ROUTER_FLYWAY_ENABLED: "true"
@@ -229,6 +231,7 @@ services:
 
   # ------------------------------------------------------------------------------------------------ QR (M3)
   postgres-qr:
+    <<: *postgres-tls
     image: postgres:17-alpine
     networks: [qr, admin]
     environment:
@@ -239,6 +242,8 @@ services:
     volumes:
       - qr-db:/var/lib/postgresql/data
       - ./postgres/qr-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+      - ./postgres:/etc/mini-switch/postgres:ro
+      - ./pki/postgres-qr:/run/secrets/tls:ro
     ports: ["127.0.0.1:15433:5432"]   # solo para scripts/demo.sh (enrolar la wallet de prueba)
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d qr"]
@@ -252,7 +257,7 @@ services:
     networks: [public, app, qr, obs]   # sin cde ni pin: nunca ve un PAN
     environment:
       <<: [*telemetry, *tls]
-      QR_DB_URL: jdbc:postgresql://postgres-qr:5432/qr
+      QR_DB_URL: jdbc:postgresql://postgres-qr:5432/qr?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem
       QR_DB_USER: qr_app
       QR_DB_PASSWORD: ${QR_DB_APP_PASSWORD:?}
       QR_FLYWAY_ENABLED: "true"
@@ -269,6 +274,7 @@ services:
 
   # ------------------------------------------------------------------------------------------------ clearing (M5)
   postgres-recon:
+    <<: *postgres-tls
     image: postgres:17-alpine
     networks: [recon]
     environment:
@@ -279,6 +285,8 @@ services:
     volumes:
       - recon-db:/var/lib/postgresql/data
       - ./postgres/recon-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+      - ./postgres:/etc/mini-switch/postgres:ro
+      - ./pki/postgres-recon:/run/secrets/tls:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d recon"]
       interval: 5s
@@ -291,13 +299,13 @@ services:
     networks: [app, recon, obs]   # ledger con recon_ro (solo lectura), Kafka, emisor y qr-service por app
     environment:
       <<: [*telemetry, *tls]
-      RECON_DB_URL: jdbc:postgresql://postgres-recon:5432/recon
+      RECON_DB_URL: jdbc:postgresql://postgres-recon:5432/recon?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem
       RECON_DB_USER: recon_app
       RECON_DB_PASSWORD: ${RECON_DB_APP_PASSWORD:?}
       RECON_FLYWAY_ENABLED: "true"
       RECON_MIGRATOR_USER: ${RECON_DB_OWNER:-recon_owner}
       RECON_MIGRATOR_PASSWORD: ${RECON_DB_OWNER_PASSWORD:?}
-      RECON_LEDGER_URL: jdbc:postgresql://postgres-issuer:5432/issuer
+      RECON_LEDGER_URL: jdbc:postgresql://postgres-issuer:5432/issuer?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem
       RECON_LEDGER_USER: recon_ro
       RECON_LEDGER_PASSWORD: ${RECON_DB_PASSWORD:?}
       ISSUER_A_TARGET: issuer-authorizer:9090

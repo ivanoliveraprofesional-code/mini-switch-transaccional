@@ -14,8 +14,6 @@ import dev.miniswitch.issuer.domain.FundingService;
 import dev.miniswitch.router.RouterApplication;
 import dev.miniswitch.simulator.Terminal;
 import dev.miniswitch.vault.TokenVaultApplication;
-import org.apache.kafka.clients.admin.AdminClient;
-import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -37,7 +35,6 @@ import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
@@ -85,7 +82,7 @@ class SwitchEndToEndIT {
     static final String ARS = "032";
     static final String APP_PASSWORD = "issuer-app-e2e-only";
 
-    KafkaContainer kafka;
+    dev.miniswitch.tls.testing.TlsContainers.Kafka kafka;
     PostgreSQLContainer<?> issuerDb;
     PostgreSQLContainer<?> vaultDb;
     HikariDataSource issuerOwner;
@@ -105,26 +102,16 @@ class SwitchEndToEndIT {
     @SuppressWarnings("resource")
     void startSwitch() throws Exception {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        kafka = new KafkaContainer("apache/kafka-native:3.9.1").withStartupTimeout(Duration.ofMinutes(3));
-        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
-                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
-        vaultDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("vault")
-                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
-        Startables.deepStart(kafka, issuerDb, vaultDb).join();
+        issuerDb = dev.miniswitch.tls.testing.TlsContainers.postgres(E2eTls.PKI, "issuer");
+        vaultDb = dev.miniswitch.tls.testing.TlsContainers.postgres(E2eTls.PKI, "vault");
+        Startables.deepStart(issuerDb, vaultDb).join();
 
-        try (AdminClient admin = AdminClient.create(Map.of("bootstrap.servers", kafka.getBootstrapServers()))) {
-            admin.createTopics(List.of(new NewTopic(Topics.AUTH_REQUESTS, 3, (short) 1),
-                    new NewTopic(Topics.AUTH_RESPONSES, 3, (short) 1),
-                    new NewTopic(Topics.LEDGER_EVENTS, 3, (short) 1),
-                    new NewTopic(Topics.AUTH_REVERSALS, 3, (short) 1),
-                    new NewTopic(Topics.AUTH_REVERSALS_DLT, 1, (short) 1),
-                    new NewTopic(Topics.AUTH_ADVICES, 3, (short) 1),
-                    new NewTopic(Topics.AUTH_ADVICES_DLT, 1, (short) 1))).all().get();
-        }
+        // Kafka con TLS y las ACL del switch: los topics los crea kafka/init.sh, igual que en el Compose.
+        kafka = dev.miniswitch.tls.testing.TlsContainers.Kafka.start(E2eTls.PKI);
 
         // Base del emisor como en produccion: el owner migra, la app se conecta con un rol sin UPDATE/DELETE.
         issuerOwner = new HikariDataSource();
-        issuerOwner.setJdbcUrl(issuerDb.getJdbcUrl());
+        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb));
         issuerOwner.setUsername(issuerDb.getUsername());
         issuerOwner.setPassword(issuerDb.getPassword());
         db = JdbcClient.create(issuerOwner);
@@ -134,7 +121,7 @@ class SwitchEndToEndIT {
         Map<String, String> vaultProps = E2eTls.httpsService("token-vault", "need", "services");
         vaultProps.putAll(Map.of(
                 "spring.application.name", "token-vault",
-                "spring.datasource.url", vaultDb.getJdbcUrl(),
+                "spring.datasource.url", E2eTls.jdbc(vaultDb),
                 "spring.datasource.username", vaultDb.getUsername(),
                 "spring.datasource.password", vaultDb.getPassword(),
                 "spring.flyway.enabled", "true",
@@ -147,11 +134,11 @@ class SwitchEndToEndIT {
         int grpcPort = freePort();
         Map<String, String> issuerProps = E2eTls.service("issuer-authorizer");
         issuerProps.put("spring.application.name", "issuer-authorizer");
-        issuerProps.put("spring.datasource.url", issuerDb.getJdbcUrl());
+        issuerProps.put("spring.datasource.url", E2eTls.jdbc(issuerDb));
         issuerProps.put("spring.datasource.username", "issuer_app");
         issuerProps.put("spring.datasource.password", APP_PASSWORD);
         issuerProps.put("spring.flyway.enabled", "false");
-        issuerProps.put("spring.kafka.bootstrap-servers", kafka.getBootstrapServers());
+        issuerProps.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
         issuerProps.put("issuer.business-zone", "America/Argentina/Buenos_Aires");
         issuerProps.put("issuer.grpc-port", String.valueOf(grpcPort));
         issuerProps.put("issuer.outbox.relay-enabled", "true");
@@ -166,7 +153,7 @@ class SwitchEndToEndIT {
         // para no sumar un contenedor; como en produccion, el owner migra y la app entra con router_app.
         db.sql("CREATE DATABASE router").update();
         db.sql("CREATE ROLE router_app LOGIN PASSWORD 'router-app-e2e-only'").update();
-        String routerDbUrl = issuerDb.getJdbcUrl().replace("/issuer", "/router");
+        String routerDbUrl = E2eTls.jdbc(issuerDb).replace("/issuer", "/router");
         routerProps.put("spring.datasource.url", routerDbUrl);
         routerProps.put("spring.datasource.username", "router_app");
         routerProps.put("spring.datasource.password", "router-app-e2e-only");
@@ -174,7 +161,7 @@ class SwitchEndToEndIT {
         routerProps.put("spring.flyway.locations", "classpath:db/migration/router");
         routerProps.put("spring.flyway.user", issuerDb.getUsername());
         routerProps.put("spring.flyway.password", issuerDb.getPassword());
-        routerProps.put("spring.kafka.bootstrap-servers", kafka.getBootstrapServers());
+        routerProps.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
         routerProps.put("spring.kafka.consumer.group-id", "switch-router");
         routerProps.put("spring.kafka.consumer.auto-offset-reset", "earliest");
         routerProps.put("router.issuer-deadline", "8s");
@@ -193,7 +180,7 @@ class SwitchEndToEndIT {
         gatewayProps.putAll(Map.of(
                 "spring.application.name", "acquirer-gateway",
                 "spring.autoconfigure.exclude", NO_DATABASE,
-                "spring.kafka.bootstrap-servers", kafka.getBootstrapServers(),
+                "spring.kafka.bootstrap-servers", kafka.bootstrapServers(),
                 "spring.kafka.consumer.auto-offset-reset", "latest",
                 "gateway.host", "127.0.0.1",
                 "gateway.port", String.valueOf(gatewayPort),
@@ -301,7 +288,10 @@ class SwitchEndToEndIT {
         if (issuerOwner != null) {
             issuerOwner.close();
         }
-        for (var c : List.of(Optional.ofNullable(kafka), Optional.ofNullable(issuerDb), Optional.ofNullable(vaultDb))) {
+        if (kafka != null) {
+            kafka.close();
+        }
+        for (var c : List.of(Optional.ofNullable(issuerDb), Optional.ofNullable(vaultDb))) {
             c.ifPresent(org.testcontainers.lifecycle.Startable::stop);
         }
     }
@@ -384,8 +374,9 @@ class SwitchEndToEndIT {
     @Test
     @Order(6)
     void elOutboxPublicaLosEventosDelLedgerEnKafka() {
+        // El test lee como kafka-admin: ningun servicio tiene permiso de leer ledger.events salvo la conciliacion.
         Properties p = new Properties();
-        p.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers());
+        p.putAll(kafka.clientProperties(E2eTls.PKI.service("kafka-admin")));
         p.put(ConsumerConfig.GROUP_ID_CONFIG, "e2e-ledger-" + System.nanoTime());
         p.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         p.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());

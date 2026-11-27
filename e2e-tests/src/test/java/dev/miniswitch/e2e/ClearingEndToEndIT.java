@@ -13,8 +13,6 @@ import dev.miniswitch.issuer.domain.FundingService;
 import dev.miniswitch.qr.QrServiceApplication;
 import dev.miniswitch.recon.ClearingReconApplication;
 import io.grpc.ManagedChannel;
-import org.apache.kafka.clients.admin.AdminClient;
-import org.apache.kafka.clients.admin.NewTopic;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -27,7 +25,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
@@ -61,7 +58,7 @@ class ClearingEndToEndIT {
     static final String ATM = "ATMCLR01";
     static final ZoneId ZONE = ZoneId.of("America/Argentina/Buenos_Aires");
 
-    KafkaContainer kafka;
+    dev.miniswitch.tls.testing.TlsContainers.Kafka kafka;
     PostgreSQLContainer<?> issuerDb;
     PostgreSQLContainer<?> qrDb;
     PostgreSQLContainer<?> reconDb;
@@ -78,20 +75,15 @@ class ClearingEndToEndIT {
     @SuppressWarnings("resource")
     void start() throws Exception {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        kafka = new KafkaContainer("apache/kafka-native:3.9.1").withStartupTimeout(Duration.ofMinutes(3));
-        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
-                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
-        qrDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("qr")
-                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
-        reconDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("recon")
-                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
-        Startables.deepStart(kafka, issuerDb, qrDb, reconDb).join();
-        try (AdminClient admin = AdminClient.create(Map.of("bootstrap.servers", kafka.getBootstrapServers()))) {
-            admin.createTopics(List.of(new NewTopic(Topics.LEDGER_EVENTS, 3, (short) 1))).all().get();
-        }
+        issuerDb = dev.miniswitch.tls.testing.TlsContainers.postgres(E2eTls.PKI, "issuer");
+        qrDb = dev.miniswitch.tls.testing.TlsContainers.postgres(E2eTls.PKI, "qr");
+        reconDb = dev.miniswitch.tls.testing.TlsContainers.postgres(E2eTls.PKI, "recon");
+        Startables.deepStart(issuerDb, qrDb, reconDb).join();
+        // Kafka con TLS y las ACL del switch: los topics los crea kafka/init.sh, igual que en el Compose.
+        kafka = dev.miniswitch.tls.testing.TlsContainers.Kafka.start(E2eTls.PKI);
 
         issuerOwner = new HikariDataSource();
-        issuerOwner.setJdbcUrl(issuerDb.getJdbcUrl());
+        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb));
         issuerOwner.setUsername(issuerDb.getUsername());
         issuerOwner.setPassword(issuerDb.getPassword());
         ledger = JdbcClient.create(issuerOwner);
@@ -102,11 +94,11 @@ class ClearingEndToEndIT {
         int grpcPort = freePort();
         Map<String, String> ip = E2eTls.service("issuer-authorizer");
         ip.put("spring.application.name", "issuer-authorizer");
-        ip.put("spring.datasource.url", issuerDb.getJdbcUrl());
+        ip.put("spring.datasource.url", E2eTls.jdbc(issuerDb));
         ip.put("spring.datasource.username", "issuer_app");
         ip.put("spring.datasource.password", "issuer_app_e2e");
         ip.put("spring.flyway.enabled", "false");
-        ip.put("spring.kafka.bootstrap-servers", kafka.getBootstrapServers());
+        ip.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
         ip.put("spring.kafka.producer.key-serializer", "org.apache.kafka.common.serialization.StringSerializer");
         ip.put("spring.kafka.producer.value-serializer", "org.apache.kafka.common.serialization.StringSerializer");
         ip.put("spring.kafka.producer.acks", "all");
@@ -127,12 +119,12 @@ class ClearingEndToEndIT {
         ledger.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, :a)").param("t", token).param("a", ACCOUNT).update();
         issuer.getBean(FundingService.class).fund(ACCOUNT, 100_000, "alta-clr");
 
-        JdbcClient qrOwner = JdbcClient.create(new DriverManagerDataSource(qrDb.getJdbcUrl(), qrDb.getUsername(),
+        JdbcClient qrOwner = JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(qrDb), qrDb.getUsername(),
                 qrDb.getPassword()));
         qrOwner.sql("CREATE ROLE qr_app LOGIN PASSWORD 'qr_app_e2e'").update();
         Map<String, String> qp = E2eTls.httpsService("qr-service", "want", "services-and-terminals");
         qp.put("spring.application.name", "qr-service");
-        qp.put("spring.datasource.url", qrDb.getJdbcUrl());
+        qp.put("spring.datasource.url", E2eTls.jdbc(qrDb));
         qp.put("spring.datasource.username", "qr_app");
         qp.put("spring.datasource.password", "qr_app_e2e");
         qp.put("spring.flyway.enabled", "true");
@@ -147,23 +139,23 @@ class ClearingEndToEndIT {
         qrOwner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES (:w, :t)").param("w", WALLET).param("t", token)
                 .update();
 
-        JdbcClient.create(new DriverManagerDataSource(reconDb.getJdbcUrl(), reconDb.getUsername(), reconDb.getPassword()))
+        JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(reconDb), reconDb.getUsername(), reconDb.getPassword()))
                 .sql("CREATE ROLE recon_app LOGIN PASSWORD 'recon_app_e2e'").update();
         clearingDir = Files.createTempDirectory("clearing-e2e");
         Map<String, String> rp = E2eTls.httpsService("clearing-recon", "need", "services-and-terminals");
         rp.put("spring.application.name", "clearing-recon");
-        rp.put("spring.datasource.url", reconDb.getJdbcUrl());
+        rp.put("spring.datasource.url", E2eTls.jdbc(reconDb));
         rp.put("spring.datasource.username", "recon_app");
         rp.put("spring.datasource.password", "recon_app_e2e");
         rp.put("spring.flyway.enabled", "true");
         rp.put("spring.flyway.locations", "classpath:db/migration/recon");
         rp.put("spring.flyway.user", reconDb.getUsername());
         rp.put("spring.flyway.password", reconDb.getPassword());
-        rp.put("spring.kafka.bootstrap-servers", kafka.getBootstrapServers());
+        rp.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
         rp.put("spring.kafka.consumer.auto-offset-reset", "earliest");
         rp.put("spring.kafka.consumer.key-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
         rp.put("spring.kafka.consumer.value-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
-        rp.put("recon.ledger.url", issuerDb.getJdbcUrl());
+        rp.put("recon.ledger.url", E2eTls.jdbc(issuerDb));
         rp.put("recon.ledger.user", "recon_ro");
         rp.put("recon.ledger.password", "recon_ro_e2e");
         rp.put("recon.issuer-target", "localhost:" + grpcPort);
@@ -197,7 +189,10 @@ class ClearingEndToEndIT {
         if (issuerOwner != null) {
             issuerOwner.close();
         }
-        for (var c : new org.testcontainers.lifecycle.Startable[]{kafka, issuerDb, qrDb, reconDb}) {
+        if (kafka != null) {
+            kafka.close();
+        }
+        for (var c : new org.testcontainers.lifecycle.Startable[]{issuerDb, qrDb, reconDb}) {
             if (c != null) {
                 c.stop();
             }
@@ -254,7 +249,7 @@ class ClearingEndToEndIT {
                 .toBodilessEntity();
 
         // 4) los eventos del emisor llegan al event store por Kafka
-        JdbcClient reconDbClient = JdbcClient.create(new DriverManagerDataSource(reconDb.getJdbcUrl(),
+        JdbcClient reconDbClient = JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(reconDb),
                 reconDb.getUsername(), reconDb.getPassword()));
         await().atMost(Duration.ofSeconds(60)).until(() -> reconDbClient
                 .sql("SELECT count(*) FROM event_store WHERE event_type = 'HoldPlaced'").query(Long.class).single() == 3);

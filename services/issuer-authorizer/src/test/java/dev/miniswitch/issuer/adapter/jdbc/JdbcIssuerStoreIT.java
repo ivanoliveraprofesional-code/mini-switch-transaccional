@@ -152,15 +152,20 @@ class JdbcIssuerStoreIT {
                 .rootCause().hasMessageContaining("append-only");
 
         UUID id = UUID.randomUUID();
-        assertThatThrownBy(() -> {
-            try (Connection c = db.ownerDs.getConnection(); Statement s = c.createStatement()) {
-                c.setAutoCommit(false);
-                s.execute("INSERT INTO ledger_journal (journal_id, seq, kind, business_date, created_at, prev_hash, entry_hash)"
-                        + " VALUES ('" + id + "', 999999, 'HOLD', current_date, now(), repeat('0',64), repeat('f',64))");
-                s.execute("INSERT INTO ledger_entry VALUES ('" + id + "', 1, 'SYS-HOLDS', 100)");
-                c.commit();
-            }
-        }).isInstanceOf(SQLException.class).hasMessageContaining("desbalanceado");
+        // Una sola invocacion en la lambda: lo que tiene que fallar es el commit (trigger diferido de balance).
+        assertThatThrownBy(() -> commitJournalDesbalanceado(id))
+                .isInstanceOf(SQLException.class).hasMessageContaining("desbalanceado");
+    }
+
+    /** Con el owner (sin pasar por la app): un journal de una sola pata, que solo se detecta al commit. */
+    private void commitJournalDesbalanceado(UUID id) throws SQLException {
+        try (Connection c = db.ownerDs.getConnection(); Statement s = c.createStatement()) {
+            c.setAutoCommit(false);
+            s.execute("INSERT INTO ledger_journal (journal_id, seq, kind, business_date, created_at, prev_hash, entry_hash)"
+                    + " VALUES ('" + id + "', 999999, 'HOLD', current_date, now(), repeat('0',64), repeat('f',64))");
+            s.execute("INSERT INTO ledger_entry VALUES ('" + id + "', 1, 'SYS-HOLDS', 100)");
+            c.commit();
+        }
     }
 
     @Test

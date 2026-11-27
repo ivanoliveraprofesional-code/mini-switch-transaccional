@@ -30,15 +30,31 @@ declare -A wanted=(
   [GRAFANA_ADMIN_PASSWORD]="$(rand_pw)"
 )
 
+# Herramientas del pipeline (deploy/pipeline/.env): SonarQube y Faraday.
+declare -A pipeline=(
+  [SONAR_DB_PASSWORD]="$(rand_pw)"
+  [SONAR_ADMIN_PASSWORD]="$(rand_pw)Aa1!"
+  [FARADAY_DB_PASSWORD]="$(rand_pw)"
+  [FARADAY_PASSWORD]="$(rand_pw)"
+)
+
 umask 077
-if [[ ! -f "$env_file" ]]; then
-  echo "# Generado por scripts/dev-secrets.sh — SOLO DESARROLLO LOCAL. No commitear, no reutilizar." > "$env_file"
-fi
-added=0
-for key in $(printf '%s\n' "${!wanted[@]}" | sort); do
-  if ! grep -q "^${key}=" "$env_file"; then
-    echo "${key}=${wanted[$key]}" >> "$env_file"
-    added=$((added + 1))
+# write_env <archivo> <nombre del array asociativo>: agrega solo las variables que falten.
+write_env() {
+  local file=$1
+  local -n vars=$2
+  if [[ ! -f "$file" ]]; then
+    echo "# Generado por scripts/dev-secrets.sh — SOLO DESARROLLO LOCAL. No commitear, no reutilizar." > "$file"
   fi
-done
-echo "$env_file: $added variables nuevas (las existentes no se tocan). Usuario de Grafana: admin."
+  local added=0
+  for key in $(printf '%s\n' "${!vars[@]}" | sort); do
+    if ! grep -q "^${key}=" "$file"; then
+      echo "${key}=${vars[$key]}" >> "$file"
+      added=$((added + 1))
+    fi
+  done
+  echo "$file: $added variables nuevas (las existentes no se tocan)."
+}
+write_env "$env_file" wanted
+write_env deploy/pipeline/.env pipeline
+echo "Usuarios: Grafana admin; SonarQube admin; Faraday faraday."

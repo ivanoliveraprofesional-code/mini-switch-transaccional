@@ -76,7 +76,7 @@ public final class DemoProvisioner {
             @SuppressWarnings("unchecked")
             Map<String, String> r = vault.post().uri("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("pan", c.pan())).retrieve().body(Map.class);
-            String token = r.get("token");
+            String token = token(r);
             KeyAlias tpk = KeyAlias.terminalPinKey("EMISION1");
             KeyAlias zpk = KeyAlias.zonePinKey("switch-issuer");
             String pvv = hsm.generatePvv(hsm.translate(hsm.encryptPinAtTerminal(c.pin().toCharArray(), pan, tpk),
@@ -105,12 +105,19 @@ public final class DemoProvisioner {
      * Wallet de prueba (M3): tarjeta virtual SIN PIN sobre ACC-DEMO-1 (la wallet se autentica por si misma), tokenizada
      * en el vault como cualquier tarjeta; qr-service solo conoce el token.
      */
+    private static String token(Map<String, String> r) {
+        if (r == null || r.get("token") == null) {
+            throw new IllegalStateException("el vault no devolvio un token");
+        }
+        return r.get("token");
+    }
+
     private static void enrollWallet(RestClient vault, JdbcClient issuerDb) {
         String virtualPan = "4000000000000002";
         @SuppressWarnings("unchecked")
         Map<String, String> r = vault.post().uri("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("pan", virtualPan)).retrieve().body(Map.class);
-        String token = r.get("token");
+        String token = token(r);
         issuerDb.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, 'ACC-DEMO-1') ON CONFLICT DO NOTHING")
                 .param("t", token).update();
         DriverManagerDataSource qrDs = new DriverManagerDataSource(

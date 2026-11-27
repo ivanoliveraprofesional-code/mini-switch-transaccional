@@ -221,8 +221,10 @@ public final class HsmMock implements MacService, PinTranslator, PinVerifier, Ke
         byte[] k24 = Arrays.copyOf(k16, 24);
         System.arraycopy(k16, 0, k24, 16, 8);
         try {
-        // nosemgrep -- ISO 9564 formato 0 y PVV Visa definen TDES por bloque (ECB de un bloque); HSM didactico
-            Cipher c = Cipher.getInstance("DESede/ECB/NoPadding");
+            // ISO 9564-1 formato 0 y el PVV definen TDES sobre UN bloque de 8 bytes: ECB de un bloque es el algoritmo
+            // del estandar (no hay encadenamiento que proteger). HSM didactico; en produccion lo hace el HSM real.
+            // nosemgrep
+            Cipher c = Cipher.getInstance("DESede/ECB/NoPadding"); // NOSONAR java:S5542,java:S5547 (estandar, ver arriba)
             c.init(mode, new SecretKeySpec(k24, "DESede"));
             return c.doFinal(block);
         } catch (GeneralSecurityException e) {

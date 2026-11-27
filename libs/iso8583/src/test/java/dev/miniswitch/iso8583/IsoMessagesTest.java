@@ -106,7 +106,8 @@ class IsoMessagesTest {
     void parseRechazaPanInvalidoSinFiltrarlo() throws Exception {
         ISOMsg m = sample0200();
         m.set(Fields.PAN, "4111111111111112");
-        assertThatThrownBy(() -> FinancialRequest.parse(IsoCodec.unpack(IsoCodec.pack(m))))
+        ISOMsg recibido = IsoCodec.unpack(IsoCodec.pack(m));
+        assertThatThrownBy(() -> FinancialRequest.parse(recibido))
                 .isInstanceOf(IsoFormatException.class)
                 .hasMessageNotContaining("4111111111111112");
     }
@@ -115,7 +116,8 @@ class IsoMessagesTest {
     void parseRechazaCampoObligatorioFaltante() throws Exception {
         ISOMsg m = sample0200();
         m.unset(Fields.STAN);
-        assertThatThrownBy(() -> FinancialRequest.parse(IsoCodec.unpack(IsoCodec.pack(m))))
+        ISOMsg recibido = IsoCodec.unpack(IsoCodec.pack(m));
+        assertThatThrownBy(() -> FinancialRequest.parse(recibido))
                 .isInstanceOf(IsoFormatException.class).hasMessageContaining("11");
     }
 

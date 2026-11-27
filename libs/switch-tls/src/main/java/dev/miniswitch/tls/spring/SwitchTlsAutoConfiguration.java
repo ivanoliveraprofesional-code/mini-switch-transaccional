@@ -34,6 +34,22 @@ public class SwitchTlsAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(SwitchTlsAutoConfiguration.class);
     static final String HTTP_BUNDLE = "switch-http";
+    /** Bundle de cliente (certificado propio + CA de servicios): lo usa Kafka ({@link KafkaTlsDefaults}). */
+    static final String CLIENT_BUNDLE = "switch-client";
+
+    @Bean
+    SslBundleRegistrar switchClientBundle(SwitchTls tls) {
+        return registry -> {
+            if (tls.enabled()) {
+                TlsMaterial m = tls.material();
+                registry.registerBundle(CLIENT_BUNDLE, SslBundle.of(
+                        SslStoreBundle.of(m.keyStore(), m.keyStorePassword(),
+                                m.trustStore(TlsMaterial.Trust.SERVICES)),
+                        SslBundleKey.of(m.keyStorePassword(), "switch"),
+                        SslOptions.of(null, new String[] {TlsMaterial.PROTOCOL})));
+            }
+        };
+    }
 
     @Bean
     SwitchTls switchTls(SwitchTlsProperties p, Environment env) {
@@ -79,15 +95,23 @@ public class SwitchTlsAutoConfiguration {
             return new HttpCallers(tls);
         }
 
+        /** Cabeceras de seguridad en la API de negocio (no en el puerto de management, que es otro contexto). */
+        @Bean
+        org.springframework.boot.web.servlet.FilterRegistrationBean<SecurityHeadersFilter> securityHeaders() {
+            var r = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(new SecurityHeadersFilter());
+            r.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
+            return r;
+        }
+
         @Bean
         SslBundleRegistrar switchHttpBundle(SwitchTls tls, SwitchTlsProperties p) {
             return registry -> {
                 if (tls.enabled() && p.http().serverEnabled()) {
                     TlsMaterial m = tls.material();
                     registry.registerBundle(HTTP_BUNDLE, SslBundle.of(
-                            SslStoreBundle.of(m.keyStore(), TlsMaterial.keyStorePassword(),
+                            SslStoreBundle.of(m.keyStore(), m.keyStorePassword(),
                                     m.trustStore(p.http().trust())),
-                            SslBundleKey.of(TlsMaterial.keyStorePassword(), "switch"),
+                            SslBundleKey.of(m.keyStorePassword(), "switch"),
                             SslOptions.of(null, new String[] {TlsMaterial.PROTOCOL})));
                 }
             };

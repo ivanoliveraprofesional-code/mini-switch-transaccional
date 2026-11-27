@@ -71,6 +71,16 @@
       <version>${project.version}</version>
     </dependency>
 
+    <!-- Explicitas para que el reporte agregado de JaCoCo (y Sonar) incluya su cobertura: report-aggregate solo
+         mira las dependencias declaradas del modulo. -->
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>switch-tls</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>ledger-core</artifactId>
+    </dependency>
     <dependency>
       <groupId>dev.miniswitch</groupId>
       <artifactId>switch-tls-testing</artifactId>

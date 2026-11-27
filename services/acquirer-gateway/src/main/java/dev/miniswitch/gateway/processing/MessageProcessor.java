@@ -83,7 +83,23 @@ public final class MessageProcessor {
     }
 
     /** Respuesta empaquetada y su codigo (para telemetria). */
-    private record Reply(byte[] bytes, String responseCode) {
+    /** Clase y no record: nunca se compara, y un record con un array compararia por referencia (Sonar S6218). */
+    private static final class Reply {
+        private final byte[] bytes;
+        private final String responseCode;
+
+        Reply(byte[] bytes, String responseCode) {
+            this.bytes = bytes;
+            this.responseCode = responseCode;
+        }
+
+        byte[] bytes() {
+            return bytes;
+        }
+
+        String responseCode() {
+            return responseCode;
+        }
     }
 
     /** Sin mTLS (desarrollo y tests): no hay identidad de conexion contra la cual chequear el campo 41. */
@@ -191,9 +207,10 @@ public final class MessageProcessor {
         }
 
         String pinUnderZpk = null;
-        if (fr.pinBlock().isPresent()) {
+        Optional<EncryptedPinBlock> pinBlock = fr.pinBlock();
+        if (pinBlock.isPresent()) {
             try {
-                EncryptedPinBlock translated = pins.translate(fr.pinBlock().get(), fr.pan(),
+                EncryptedPinBlock translated = pins.translate(pinBlock.get(), fr.pan(),
                         KeyAlias.terminalPinKey(terminalId), zonePinKey);
                 pinUnderZpk = translated.toHex();
             } catch (CryptoException e) {

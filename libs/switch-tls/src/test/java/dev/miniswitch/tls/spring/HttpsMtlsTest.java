@@ -93,6 +93,18 @@ class HttpsMtlsTest {
     }
 
     @Test
+    void laApiDeNegocioMandaLasCabecerasDeSeguridad() {
+        var resp = clientOf(pki.service("acquirer-gateway")).get().uri("/whoami").retrieve().toEntity(String.class);
+        var h = resp.getHeaders();
+        assertThat(h.getFirst("Strict-Transport-Security")).startsWith("max-age=31536000");
+        assertThat(h.getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertThat(h.getFirst("Content-Security-Policy")).contains("default-src 'none'");
+        assertThat(h.getFirst("X-Frame-Options")).isEqualTo("DENY");
+        assertThat(h.getFirst("Cache-Control")).isEqualTo("no-store");
+        assertThat(h.getFirst("Server")).as("sin version del servidor").isNull();
+    }
+
+    @Test
     void sinCertificadoDeClienteNoHayHandshake() {
         RestClient anonymous = RestClient.builder().baseUrl("https://localhost:" + port)
                 .requestFactory(SwitchTls.insecure("test").httpRequestFactory(Duration.ofSeconds(5), null)).build();

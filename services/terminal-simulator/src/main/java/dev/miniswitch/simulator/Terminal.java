@@ -87,13 +87,18 @@ public final class Terminal implements AutoCloseable {
 
     private static Socket tlsSocket(SSLContext tls, String host, int port, int timeoutMillis) throws IOException {
         SSLSocket s = (SSLSocket) tls.getSocketFactory().createSocket(host, port);
-        s.setSoTimeout(timeoutMillis);
-        SSLParameters params = s.getSSLParameters();
-        params.setProtocols(new String[] {"TLSv1.3"});
-        params.setEndpointIdentificationAlgorithm("HTTPS"); // la terminal verifica que habla con el gateway
-        s.setSSLParameters(params);
-        s.startHandshake();
-        return s;
+        try {
+            s.setSoTimeout(timeoutMillis);
+            SSLParameters params = s.getSSLParameters();
+            params.setProtocols(new String[] {"TLSv1.3"});
+            params.setEndpointIdentificationAlgorithm("HTTPS"); // la terminal verifica que habla con el gateway
+            s.setSSLParameters(params);
+            s.startHandshake();
+            return s;
+        } catch (IOException | RuntimeException e) {
+            s.close(); // configuracion o handshake fallido: no dejar el socket abierto
+            throw e;
+        }
     }
 
     static String nextStan(AtomicInteger counter) {

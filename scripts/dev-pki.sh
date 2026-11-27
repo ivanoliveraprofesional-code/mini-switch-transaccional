@@ -11,7 +11,8 @@ export MSYS_NO_PATHCONV=1   # Git Bash en Windows: que no convierta "/CN=..." en
 cd "$(dirname "$0")/.."
 out=deploy/compose/pki
 domain=mini-switch.local
-services=(token-vault issuer-authorizer switch-router acquirer-gateway qr-service clearing-recon demo-provisioner ops)
+services=(token-vault issuer-authorizer switch-router acquirer-gateway qr-service clearing-recon demo-provisioner ops
+  kafka kafka-admin postgres-issuer postgres-vault postgres-qr postgres-recon postgres-router)
 terminals=(ATM00001 ATM00002)
 umask 077
 mkdir -p "$out/ca"
@@ -45,6 +46,7 @@ leaf() {
   openssl x509 -req -in "$dir/req.csr" -CA "$out/ca/$ca.crt" -CAkey "$out/ca/$ca.key" -CAcreateserial -sha256 \
     -days "$days" -out "$dir/cert.pem" -extfile "$dir/ext.cnf" 2>/dev/null
   rm -f "$dir/req.csr" "$dir/ext.cnf"
+  cat "$dir/key.pem" "$dir/cert.pem" > "$dir/bundle.pem"   # Kafka (keystore PEM): clave + cadena en un archivo
   cp "$out/ca/services-ca.crt" "$dir/ca.pem"
   cp "$out/ca/terminals-ca.crt" "$dir/terminal-ca.pem"
   # Los contenedores corren como nonroot (65532): el material se monta de solo lectura.

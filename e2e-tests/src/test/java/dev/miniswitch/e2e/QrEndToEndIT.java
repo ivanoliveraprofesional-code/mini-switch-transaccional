@@ -57,14 +57,12 @@ class QrEndToEndIT {
     @SuppressWarnings("resource")
     void start() throws Exception {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
-        issuerDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("issuer")
-                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
-        qrDb = new PostgreSQLContainer<>("postgres:17-alpine").withDatabaseName("qr")
-                .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
+        issuerDb = dev.miniswitch.tls.testing.TlsContainers.postgres(E2eTls.PKI, "issuer");
+        qrDb = dev.miniswitch.tls.testing.TlsContainers.postgres(E2eTls.PKI, "qr");
         Startables.deepStart(issuerDb, qrDb).join();
 
         issuerOwner = new HikariDataSource();
-        issuerOwner.setJdbcUrl(issuerDb.getJdbcUrl());
+        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb));
         issuerOwner.setUsername(issuerDb.getUsername());
         issuerOwner.setPassword(issuerDb.getPassword());
         ledger = JdbcClient.create(issuerOwner);
@@ -74,7 +72,7 @@ class QrEndToEndIT {
         int grpcPort = freePort();
         Map<String, String> ip = E2eTls.service("issuer-authorizer");
         ip.put("spring.application.name", "issuer-authorizer");
-        ip.put("spring.datasource.url", issuerDb.getJdbcUrl());
+        ip.put("spring.datasource.url", E2eTls.jdbc(issuerDb));
         ip.put("spring.datasource.username", "issuer_app");
         ip.put("spring.datasource.password", "issuer_app_e2e");
         ip.put("spring.flyway.enabled", "false");
@@ -95,11 +93,11 @@ class QrEndToEndIT {
         issuer.getBean(FundingService.class).fund(ACCOUNT, 50_000, "alta-qr");
 
         JdbcClient qrOwner = JdbcClient.create(new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                qrDb.getJdbcUrl(), qrDb.getUsername(), qrDb.getPassword()));
+                E2eTls.jdbc(qrDb), qrDb.getUsername(), qrDb.getPassword()));
         qrOwner.sql("CREATE ROLE qr_app LOGIN PASSWORD 'qr_app_e2e'").update();
         Map<String, String> qp = E2eTls.httpsService("qr-service", "want", "services-and-terminals");
         qp.put("spring.application.name", "qr-service");
-        qp.put("spring.datasource.url", qrDb.getJdbcUrl());
+        qp.put("spring.datasource.url", E2eTls.jdbc(qrDb));
         qp.put("spring.datasource.username", "qr_app");
         qp.put("spring.datasource.password", "qr_app_e2e");
         qp.put("spring.flyway.enabled", "true");

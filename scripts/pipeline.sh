@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Pipeline de verificacion completo del switch (ADR 0028). Un solo comando:
+#
+#   scripts/pipeline.sh                    # todas las etapas, en orden
+#   scripts/pipeline.sh tests sonar        # solo esas etapas
+#   scripts/pipeline.sh --lista            # etapas disponibles
+#
+# Etapas (cada una con su propio criterio de corte; el pipeline corre todas y falla si alguna fallo):
+#   secretos      gitleaks sobre todo el historial
+#   lean          lake build + auditoria de axiomas (ningun teorema con sorryAx)
+#   tests         ./mvnw verify: unitarios, propiedades, Java == Lean, integracion, punta a punta (regresion) y
+#                 pisos de cobertura por modulo
+#   sast          semgrep (reglas publicas + reglas propias de invariantes)
+#   sonar         SonarQube: bugs, vulnerabilidades, hotspots, code smells, duplicacion y cobertura con quality gate
+#   dependencias  trivy: vulnerabilidades conocidas de las dependencias (SCA)
+#   config        trivy: Dockerfile y Compose (IaC)
+#   imagenes      construccion de las imagenes + trivy sobre cada una
+#   dast          entorno Compose desde cero, demo de humo y OWASP ZAP contra la API publica (HTTPS)
+#   faraday       consolida los reportes de todas las etapas en un workspace de Faraday por corrida
+#
+# Requisitos: Docker, JDK 21 (JAVA_HOME) y elan/lake (PATH o ELAN_HOME). Reportes en target/pipeline/.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+# Git Bash en Windows: no reescribir las rutas de los -v de docker. Solo para docker: java.exe (mvnw) SI necesita la
+# conversion de rutas del classpath.
+docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
+
+ETAPAS=(secretos lean tests sast sonar dependencias config imagenes dast faraday)
+OUT=target/pipeline
+RUN_ID=$(date +%Y%m%d-%H%M%S)
+ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
+SERVICIOS=(acquirer-gateway switch-router issuer-authorizer token-vault qr-service clearing-recon)
+GITLEAKS=zricethezav/gitleaks:v8.24.0
+SEMGREP=semgrep/semgrep:1.110.0
+TRIVY=aquasec/trivy:0.59.1
+ZAP=zaproxy/zap-stable:2.17.0
+CURL=curlimages/curl:8.11.1
+SONAR_URL=http://127.0.0.1:9000
+FARADAY_URL=http://127.0.0.1:5985
+PIPE_COMPOSE=(docker compose -f deploy/pipeline/compose.yaml --env-file deploy/pipeline/.env)
+SWITCH_COMPOSE=(docker compose -f deploy/compose/compose.yaml)
+
+declare -A RESULTADO DURACION
+paso() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+nota() { printf '    %s\n' "$*"; }
+
+# ------------------------------------------------------------------------------------------------ entorno
+
+preparar() {
+  mkdir -p "$OUT"
+  [[ -f deploy/compose/.env && -f deploy/pipeline/.env ]] || bash scripts/dev-secrets.sh >/dev/null
+  # deploy/pipeline/.env (local, fuera de git) tambien puede fijar JAVA_HOME y ELAN_HOME de esta maquina.
+  set -a; source deploy/pipeline/.env; set +a
+  # JAVA_HOME: en Git Bash un symlink de Windows no se resuelve; se busca un JDK 21 conocido.
+  if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/java" && ! -x "${JAVA_HOME}/bin/java.exe" ]]; then
+    for c in "/c/Program Files/Java/jdk-21"* /usr/lib/jvm/*21*; do
+      if [[ -x "$c/bin/java" || -x "$c/bin/java.exe" ]]; then export JAVA_HOME="$c"; break; fi
+    done
+  fi
+  if [[ -n "${ELAN_HOME:-}" ]]; then
+    export PATH="$(cygpath -u "$ELAN_HOME" 2>/dev/null || echo "$ELAN_HOME")/bin:$PATH"
+  fi
+  export PATH="$HOME/.elan/bin:$PATH"
+  local falta=()
+  command -v docker >/dev/null || falta+=(docker)
+  command -v lake >/dev/null || falta+=("lake (instalar elan o fijar ELAN_HOME en deploy/pipeline/.env)")
+  [[ -x "${JAVA_HOME:-}/bin/java" || -x "${JAVA_HOME:-}/bin/java.exe" ]] || falta+=("JDK 21 (JAVA_HOME)")
+  if [[ ${#falta[@]} -gt 0 ]]; then printf 'falta: %s\n' "${falta[@]}"; exit 2; fi
+}
+
+# ------------------------------------------------------------------------------------------------ etapas
+
+etapa_secretos() {
+  docker run --rm -v "$ROOT:/repo" "$GITLEAKS" git /repo --redact --exit-code 1 --config /repo/.gitleaks.toml \
+    --report-format json --report-path "/repo/$OUT/gitleaks.json"
+}
+
+etapa_lean() {
+  (cd formal && lake build && lake env lean Switch.lean) > "$OUT/lean.txt" 2>&1 || { tail -20 "$OUT/lean.txt"; return 1; }
+  local teoremas; teoremas=$(grep -c "depends on axioms" "$OUT/lean.txt")
+  if grep -q sorryAx "$OUT/lean.txt"; then nota "hay teoremas que dependen de sorryAx"; return 1; fi
+  nota "$teoremas teoremas, ninguno con sorryAx"
+}
+
+etapa_tests() {
+  ./mvnw -B -ntp verify -Dlean.model.required=true > "$OUT/maven.log" 2>&1
+  local rc=$?
+  grep -E "Tests run: [0-9]+, Failures" "$OUT/maven.log" | grep -v " in " \
+    | awk -F'[ ,]+' '{s+=$4; f+=$6; e+=$8} END {printf "    %d tests, %d fallas, %d errores\n", s, f, e}'
+  grep -E "Rule violated|<<< (FAILURE|ERROR)" "$OUT/maven.log" | head -10
+  [[ $rc -eq 0 ]] || tail -30 "$OUT/maven.log"
+  return $rc
+}
+
+etapa_sast() {
+  docker run --rm -v "$ROOT:/src" "$SEMGREP" semgrep scan --error --metrics=off \
+    --config p/java --config p/secrets --config p/dockerfile --config .semgrep.yml \
+    --exclude '**/target/**' --exclude 'formal/**' --json --output "/src/$OUT/semgrep.json"
+  local rc=$?
+  nota "$(grep -o '"check_id"' "$OUT/semgrep.json" 2>/dev/null | wc -l) hallazgos"
+  return $rc
+}
+
+sonar_api() { curl -sf -u "admin:$SONAR_ADMIN_PASSWORD" "$@"; }
+
+etapa_sonar() {
+  "${PIPE_COMPOSE[@]}" up -d --wait sonar-db sonarqube || return 1
+  # Primera vez: la clave de fabrica (admin/admin) se reemplaza por la de deploy/pipeline/.env.
+  if curl -sf -u admin:admin "$SONAR_URL/api/authentication/validate" | grep -q '"valid":true'; then
+    curl -sf -u admin:admin -X POST "$SONAR_URL/api/users/change_password" \
+      --data-urlencode "login=admin" --data-urlencode "previousPassword=admin" \
+      --data-urlencode "password=$SONAR_ADMIN_PASSWORD" || return 1
+  fi
+  sonar_quality_gate || return 1
+  local token
+  token=$(sonar_api -X POST "$SONAR_URL/api/user_tokens/generate" --data-urlencode "name=pipeline-$RUN_ID" \
+    | sed -E 's/.*"token":"([^"]+)".*/\1/') || return 1
+  ./mvnw -B -ntp -DskipTests org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
+    -Dsonar.host.url="$SONAR_URL" -Dsonar.token="$token" -Dsonar.projectKey=mini-switch \
+    -Dsonar.projectName="Mini Switch Transaccional" -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=600 \
+    -Dsonar.coverage.jacoco.xmlReportPaths="$PWD/e2e-tests/target/site/jacoco-aggregate/jacoco.xml" \
+    -Dsonar.coverage.exclusions="**/tools/**,**/switch-tls-testing/**" \
+    > "$OUT/sonar.log" 2>&1
+  local rc=$?
+  sonar_api "$SONAR_URL/api/qualitygates/project_status?projectKey=mini-switch" > "$OUT/sonar-gate.json"
+  sonar_api "$SONAR_URL/api/measures/component?component=mini-switch&metricKeys=bugs,vulnerabilities,security_hotspots,code_smells,coverage,duplicated_lines_density,reliability_rating,security_rating,sqale_rating" \
+    > "$OUT/sonar-medidas.json"
+  sonar_api "$SONAR_URL/api/issues/search?componentKeys=mini-switch&resolved=false&ps=500" > "$OUT/sonar-issues.json"
+  sonar_api -X POST "$SONAR_URL/api/user_tokens/revoke" --data-urlencode "name=pipeline-$RUN_ID" >/dev/null
+  nota "quality gate: $(sed -E 's/.*"status":"([A-Z_]+)".*/\1/' "$OUT/sonar-gate.json" | head -c 10)"
+  nota "$(sed -E 's/.*"measures":\[(.*)\].*/\1/; s/\{"metric":"([a-z_]+)","value":"([^"]+)"[^}]*\}/\1=\2/g' "$OUT/sonar-medidas.json")"
+  nota "detalle: $SONAR_URL/dashboard?id=mini-switch"
+  [[ $rc -eq 0 ]] || tail -20 "$OUT/sonar.log"
+  return $rc
+}
+
+# Quality gate propio sobre TODO el codigo (no solo el nuevo): A en confiabilidad, seguridad y mantenibilidad,
+# hotspots revisados, cobertura >= 80 % y duplicacion <= 3 %.
+sonar_quality_gate() {
+  local gate=mini-switch
+  if ! sonar_api "$SONAR_URL/api/qualitygates/show?name=$gate" >/dev/null 2>&1; then
+    sonar_api -X POST "$SONAR_URL/api/qualitygates/create" --data-urlencode "name=$gate" >/dev/null || return 1
+    local c
+    for c in "reliability_rating GT 1" "security_rating GT 1" "sqale_rating GT 1" "security_hotspots_reviewed LT 100" \
+             "coverage LT 80" "duplicated_lines_density GT 3"; do
+      set -- $c
+      sonar_api -X POST "$SONAR_URL/api/qualitygates/create_condition" --data-urlencode "gateName=$gate" \
+        --data-urlencode "metric=$1" --data-urlencode "op=$2" --data-urlencode "error=$3" >/dev/null || return 1
+    done
+  fi
+  sonar_api -X POST "$SONAR_URL/api/qualitygates/set_as_default" --data-urlencode "name=$gate" >/dev/null
+}
+
+trivy() { docker run --rm -v trivy-cache:/root/.cache -v "$ROOT:/src" "$TRIVY" "$@"; }
+
+etapa_dependencias() {
+  trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+    --skip-dirs formal --format json --output "/src/$OUT/trivy-dependencias.json" /src
+  local rc=$?
+  trivy convert --format table "/src/$OUT/trivy-dependencias.json" 2>/dev/null | grep -E "HIGH|CRITICAL" | head -20
+  return $rc
+}
+
+etapa_config() {
+  trivy config --severity HIGH,CRITICAL --exit-code 1 --format json --output "/src/$OUT/trivy-config.json" /src
+}
+
+etapa_imagenes() {
+  docker buildx bake > "$OUT/bake.log" 2>&1 || { tail -20 "$OUT/bake.log"; return 1; }
+  local s rc=0
+  for s in "${SERVICIOS[@]}"; do
+    docker run --rm -v trivy-cache:/root/.cache -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:/src" "$TRIVY" \
+      image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json \
+      --output "/src/$OUT/trivy-imagen-$s.json" "mini-switch/$s:0.1.0-SNAPSHOT" || { nota "$s: vulnerabilidades"; rc=1; }
+  done
+  return $rc
+}
+
+etapa_dast() {
+  bash scripts/dev-pki.sh >/dev/null && bash scripts/dev-secrets.sh >/dev/null
+  # Entorno desde cero: lo que se prueba es exactamente lo que levanta el Compose.
+  "${SWITCH_COMPOSE[@]}" down -v >/dev/null 2>&1
+  "${SWITCH_COMPOSE[@]}" up -d --wait > "$OUT/compose-up.log" 2>&1 || { tail -20 "$OUT/compose-up.log"; return 1; }
+  # Calentamiento: la primera autorizacion despues de un arranque en frio puede superar el deadline (agent-log s6).
+  bash scripts/demo.sh > "$OUT/demo-calentamiento.log" 2>&1
+  bash scripts/demo.sh > "$OUT/demo.log" 2>&1 || { tail -20 "$OUT/demo.log"; return 1; }
+  if ! grep -q "rc=00" "$OUT/demo.log" || grep -E "stan=.* rc=(91|96)" "$OUT/demo.log"; then
+    nota "el demo no aprobo los retiros"; return 1
+  fi
+  nota "demo: $(grep -c 'rc=00' "$OUT/demo.log") retiros aprobados por mTLS, QR y clearing ok"
+  # OWASP ZAP (baseline: pasivo, no destructivo) contra la superficie HTTP publica: la API de qr-service.
+  # Las reglas que cortan el pipeline estan en deploy/pipeline/zap-baseline.conf.
+  local session
+  session=$(grep -oE 'sesion [0-9a-f-]{36}' "$OUT/demo.log" | tail -1 | cut -d' ' -f2)
+  docker run --rm --network mini-switch_public -v "$ROOT/$OUT:/zap/wrk:rw" -v "$ROOT/deploy/pipeline:/zap/cfg:ro" \
+    "$ZAP" zap-baseline.py -t "https://qr-service:8092/v1/wallets/W-DEMO-1/qr/sessions/${session:-00000000-0000-0000-0000-000000000000}" \
+    -c /zap/cfg/zap-baseline.conf -I -x zap.xml -J zap.json -r zap.html > "$OUT/zap.log" 2>&1
+  local rc=$?
+  grep -E "^(FAIL|WARN-NEW|PASS):" "$OUT/zap.log" | awk '{print $1}' | sort | uniq -c | sed 's/^/    /'
+  grep -E "^FAIL" "$OUT/zap.log" | head -10
+  return $rc
+}
+
+faraday_api() { curl -sf -b "$OUT/faraday.cookies" -c "$OUT/faraday.cookies" "$@"; }
+
+etapa_faraday() {
+  "${PIPE_COMPOSE[@]}" up -d --wait faraday-db faraday-redis faraday-server faraday-worker \
+    > "$OUT/faraday-up.log" 2>&1 || { tail -20 "$OUT/faraday-up.log"; return 1; }
+  rm -f "$OUT/faraday.cookies"
+  faraday_api -X POST "$FARADAY_URL/_api/login" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"faraday\",\"password\":\"$FARADAY_PASSWORD\"}" >/dev/null || { nota "login fallido"; return 1; }
+  local ws="mini-switch-$RUN_ID" csrf
+  faraday_api -X POST "$FARADAY_URL/_api/v3/ws" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$ws\",\"description\":\"Pipeline $RUN_ID\"}" >/dev/null || { nota "no se pudo crear el workspace"; return 1; }
+  csrf=$(faraday_api "$FARADAY_URL/_api/session" | sed -E 's/.*"csrf_token":"([^"]+)".*/\1/')
+  local f subidos=0 rc=0
+  for f in gitleaks.json semgrep.json trivy-dependencias.json trivy-config.json trivy-imagen-*.json zap.xml; do
+    for path in "$OUT"/$f; do
+      [[ -s "$path" ]] || continue
+      if faraday_api -X POST "$FARADAY_URL/_api/v3/ws/$ws/upload_report" -F "csrf_token=$csrf" \
+          -F "file=@$path" >/dev/null; then
+        subidos=$((subidos + 1))
+      else
+        nota "Faraday no acepto $(basename "$path")"; rc=1
+      fi
+    done
+  done
+  nota "$subidos reportes en el workspace $ws: $FARADAY_URL/#/ws/$ws"
+  return $rc
+}
+
+# ------------------------------------------------------------------------------------------------ orquestacion
+
+if [[ "${1:-}" == "--lista" ]]; then printf '%s\n' "${ETAPAS[@]}"; exit 0; fi
+pedidas=("$@")
+[[ ${#pedidas[@]} -gt 0 ]] || pedidas=("${ETAPAS[@]}")
+for e in "${pedidas[@]}"; do
+  declare -F "etapa_$e" >/dev/null || { echo "etapa desconocida: $e (ver --lista)"; exit 2; }
+done
+
+preparar
+inicio=$SECONDS
+for e in "${pedidas[@]}"; do
+  paso "$e"
+  t0=$SECONDS
+  if "etapa_$e"; then RESULTADO[$e]=OK; else RESULTADO[$e]=FALLO; fi
+  DURACION[$e]=$((SECONDS - t0))
+done
+
+paso "resumen (corrida $RUN_ID, $(( (SECONDS - inicio) / 60 )) min) — reportes en $OUT/"
+fallo=0
+for e in "${pedidas[@]}"; do
+  printf '    %-13s %-6s %5ss\n' "$e" "${RESULTADO[$e]}" "${DURACION[$e]}"
+  [[ ${RESULTADO[$e]} == OK ]] || fallo=1
+done
+[[ $fallo -eq 0 ]] && echo "PIPELINE OK" || echo "PIPELINE CON FALLOS"
+exit $fallo

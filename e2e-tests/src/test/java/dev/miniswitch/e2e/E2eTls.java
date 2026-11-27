@@ -74,6 +74,11 @@ final class E2eTls {
         return RestClient.builder().baseUrl(baseUrl).requestFactory(new JdkClientHttpRequestFactory(hc)).build();
     }
 
+    /** URL JDBC con TLS (verify-full) contra un Postgres de {@link TlsContainers#postgres}. */
+    static String jdbc(org.testcontainers.containers.PostgreSQLContainer<?> pg) {
+        return dev.miniswitch.tls.testing.TlsContainers.jdbcUrl(pg, PKI);
+    }
+
     static String https(int port) {
         return "https://localhost:" + port;
     }

@@ -1,0 +1,6 @@
+# Falsos positivos de gitleaks en el HISTORIAL (commit inicial 33a90ad), que no se reescribe. En los archivos actuales
+# esas lineas ya llevan "gitleaks:allow". Cada entrada es la huella exacta del hallazgo: un secreto nuevo no queda cubierto.
+# Clave AES fija SOLO de test del E2E (vault.index-key-base64 de un contenedor efimero), no es un secreto real.
+33a90ad851d2ea4d9aefe0e540eb72ab710944c8:e2e-tests/src/test/java/dev/miniswitch/e2e/SwitchEndToEndIT.java:generic-api-key:136
+# Alfabeto de los codigos de autorizacion (campo 38), no es una clave.
+33a90ad851d2ea4d9aefe0e540eb72ab710944c8:services/issuer-authorizer/src/main/java/dev/miniswitch/issuer/domain/AuthorizationEngine.java:generic-api-key:42

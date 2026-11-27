@@ -132,16 +132,18 @@ class IsoTcpServerMtlsTest {
         assertThat(routed.get()).isZero();
     }
 
+    /** Handshake + un retiro. En TLS 1.3 el rechazo del certificado de cliente puede llegar recien al leer. */
+    private void operar(SSLSocket s) throws Exception {
+        s.startHandshake();
+        frames.write(s.getOutputStream(), signed("000005", "ATM00001"));
+        if (frames.read(s.getInputStream()) == null) {
+            throw new SSLException("cerrado");
+        }
+    }
+
     private void assertRejected(TestPki.Material who) throws Exception {
         try (SSLSocket s = connect(who)) {
-            assertThatThrownBy(() -> {
-                s.startHandshake();
-                frames.write(s.getOutputStream(), signed("000005", "ATM00001"));
-                // En TLS 1.3 el rechazo del certificado de cliente puede llegar en la primera lectura.
-                if (frames.read(s.getInputStream()) == null) {
-                    throw new SSLException("cerrado");
-                }
-            }).isInstanceOfAny(SSLException.class, java.net.SocketException.class, IOException.class);
+            assertThatThrownBy(() -> operar(s)).isInstanceOfAny(SSLException.class, java.net.SocketException.class, IOException.class);
         }
         assertThat(routed.get()).isZero();
     }

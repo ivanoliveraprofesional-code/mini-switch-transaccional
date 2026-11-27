@@ -140,9 +140,10 @@ class IdentidadTlsTest {
         assertThatThrownBy(() -> TlsMaterial.load(m.cert(), tmp.resolve("no-existe.key"), m.ca(), null))
                 .isInstanceOf(java.io.UncheckedIOException.class);
         TlsMaterial ok = TlsMaterial.load(m.cert(), m.key(), m.ca(), m.terminalCa());
-        assertThat(ok.certificate().getSubjectX500Principal().getName()).contains("svc-token-vault");
+        assertThat(ok.certificate().getSubjectX500Principal().getName()).isEqualTo("CN=token-vault");
         assertThat(ok.keyManagers()).isNotEmpty();
         assertThat(ok.trustStore(TlsMaterial.Trust.SERVICES_AND_TERMINALS).size()).isEqualTo(2);
-        assertThat(TlsMaterial.keyStorePassword()).isNotBlank();
+        assertThat(ok.keyStorePassword()).hasSizeGreaterThan(20)
+                .isNotEqualTo(TlsMaterial.load(m.cert(), m.key(), m.ca(), null).keyStorePassword());
     }
 }

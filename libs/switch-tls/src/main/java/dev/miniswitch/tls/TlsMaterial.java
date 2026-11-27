@@ -42,12 +42,13 @@ public final class TlsMaterial {
 
     private static final Pattern PRIVATE_KEY = Pattern.compile(
             "-----BEGIN PRIVATE KEY-----([A-Za-z0-9+/=\\s]+)-----END PRIVATE KEY-----");
-    private static final char[] IN_MEMORY = "in-memory".toCharArray(); // gitleaks:allow (keystore efimero en memoria)
 
     private final PrivateKey key;
     private final X509Certificate[] chain;
     private final X509Certificate serviceCa;
     private final X509Certificate terminalCa;
+    /** Clave del keystore efimero en memoria: aleatoria por instancia, nunca sale del proceso ni se persiste. */
+    private final char[] storePassword = randomPassword();
 
     private TlsMaterial(PrivateKey key, X509Certificate[] chain, X509Certificate serviceCa, X509Certificate terminalCa) {
         this.key = key;
@@ -76,7 +77,7 @@ public final class TlsMaterial {
     public KeyManagerFactory keyManagerFactory() {
         try {
             KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-            kmf.init(keyStore(), IN_MEMORY);
+            kmf.init(keyStore(), storePassword);
             return kmf;
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("no se pudo armar el key manager de TLS", e);
@@ -116,15 +117,24 @@ public final class TlsMaterial {
         try {
             KeyStore ks = KeyStore.getInstance("PKCS12");
             ks.load(null, null);
-            ks.setKeyEntry("switch", key, IN_MEMORY, chain);
+            ks.setKeyEntry("switch", key, storePassword, chain);
             return ks;
         } catch (GeneralSecurityException | IOException e) {
             throw new IllegalStateException("no se pudo armar el keystore de TLS", e);
         }
     }
 
-    public static String keyStorePassword() {
-        return new String(IN_MEMORY);
+    /** Para APIs que piden la clave del keystore de {@link #keyStore()} (p. ej. un SslBundle de Spring). */
+    public String keyStorePassword() {
+        return new String(storePassword);
+    }
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static char[] randomPassword() {
+        byte[] b = new byte[24];
+        RANDOM.nextBytes(b);
+        return java.util.Base64.getEncoder().withoutPadding().encodeToString(b).toCharArray();
     }
 
     public KeyStore trustStore(Trust trust) {

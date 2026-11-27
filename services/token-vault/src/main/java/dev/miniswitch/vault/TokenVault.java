@@ -69,7 +69,29 @@ public class TokenVault {
 
     /** Destokenizacion: solo para el gateway (mTLS, ADR 0018), auditada. */
     public Optional<Pan> detokenize(PanToken token, String caller, String purpose) {
-        record Row(byte[] ct, byte[] dek, String keyId) {
+        // Clase y no record: nunca se compara ni se imprime (PAN cifrado y DEK envuelta). Sonar S6218.
+        final class Row {
+            private final byte[] ct;
+            private final byte[] dek;
+            private final String keyId;
+
+            Row(byte[] ct, byte[] dek, String keyId) {
+                this.ct = ct;
+                this.dek = dek;
+                this.keyId = keyId;
+            }
+
+            byte[] ct() {
+                return ct;
+            }
+
+            byte[] dek() {
+                return dek;
+            }
+
+            String keyId() {
+                return keyId;
+            }
         }
         Optional<Row> row = jdbc.sql("SELECT pan_ciphertext, dek_wrapped, kek_id FROM token WHERE token = :t")
                 .param("t", token.value())

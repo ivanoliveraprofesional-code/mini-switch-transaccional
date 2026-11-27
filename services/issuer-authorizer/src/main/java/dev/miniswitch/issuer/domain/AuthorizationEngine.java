@@ -167,10 +167,10 @@ public final class AuthorizationEngine {
      * nunca se aprueba sin verificar (seguridad antes que disponibilidad).
      */
     private Optional<ResponseCode> checkPin(CardAccount ca, AuthorizationRequest req) {
-        if (ca.pin().isEmpty()) {
+        PinReference ref = ca.pin().orElse(null);
+        if (ref == null) {
             return Optional.empty();
         }
-        PinReference ref = ca.pin().get();
         if (ref.blocked()) {
             return Optional.of(ResponseCode.PIN_TRIES_EXCEEDED);
         }
@@ -235,12 +235,11 @@ public final class AuthorizationEngine {
                 yield ReversalEffect.TOMBSTONE;
             }
             case IssuerStore.OriginalFound o -> {
-                if (o.fingerprint().equals(fingerprint) && o.holdId().isPresent()) {
-                    Optional<Hold> hold = store.lockActiveHold(o.holdId().get());
-                    if (hold.isPresent() && keep >= 0 && keep < hold.get().amount()) {
-                        release(hold.get(), keep, rev);
-                        yield keep == 0 ? ReversalEffect.RELEASED : ReversalEffect.PARTIAL;
-                    }
+                Optional<Hold> hold = o.fingerprint().equals(fingerprint)
+                        ? o.holdId().flatMap(store::lockActiveHold) : Optional.empty();
+                if (hold.isPresent() && keep >= 0 && keep < hold.get().amount()) {
+                    release(hold.get(), keep, rev);
+                    yield keep == 0 ? ReversalEffect.RELEASED : ReversalEffect.PARTIAL;
                 }
                 if (!o.fingerprint().equals(fingerprint)) {
                     log.warn("reverso {} con datos distintos a la original: sin efecto (conciliacion)", key);
@@ -487,8 +486,10 @@ public final class AuthorizationEngine {
                 availableAfter, false);
     }
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private static Supplier<String> randomAuthorizationIds() {
-        SecureRandom random = new SecureRandom();
+        SecureRandom random = RANDOM;
         return () -> {
             char[] id = new char[6];
             for (int i = 0; i < id.length; i++) {

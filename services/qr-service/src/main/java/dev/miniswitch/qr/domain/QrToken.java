@@ -33,6 +33,22 @@ public final class QrToken {
 
     /** Lo que el token afirma, antes de verificar el tag contra la sesion guardada. */
     public record Parsed(UUID sessionId, Instant expiresAt, byte[] tag) {
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Parsed p && sessionId.equals(p.sessionId) && expiresAt.equals(p.expiresAt)
+                    && java.util.Arrays.equals(tag, p.tag);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(sessionId, expiresAt, java.util.Arrays.hashCode(tag));
+        }
+
+        /** Sin el tag: es el autenticador del QR, no se imprime. */
+        @Override
+        public String toString() {
+            return "Parsed[" + sessionId + ", " + expiresAt + "]";
+        }
     }
 
     public String issue(QrSession s) {

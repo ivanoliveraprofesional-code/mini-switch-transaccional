@@ -42,7 +42,8 @@ public final class TestPki {
     public static final String TRUST_DOMAIN = "mini-switch.local";
 
     /** Rutas del material de un participante: lo que se le pasa en {@code switch.tls.*}. */
-    public record Material(Path cert, Path key, Path ca, Path terminalCa) {
+    /** {@code bundle}: clave + certificado en un PEM (keystore PEM de Kafka). */
+    public record Material(Path cert, Path key, Path ca, Path terminalCa, Path bundle) {
 
         /** Propiedades Spring {@code switch.tls.*} con TLS habilitado. */
         public Map<String, String> springProperties() {
@@ -120,9 +121,10 @@ public final class TestPki {
             KeyPair keys = keyPair();
             Instant now = Instant.now();
             Instant notBefore = validity.isNegative() ? now.minus(Duration.ofDays(2)) : now.minus(Duration.ofHours(1));
-            Instant notAfter = validity.isNegative() ? now.plus(validity) : now.plus(validity);
+            Instant notAfter = now.plus(validity); // validez negativa = certificado ya vencido
             var b = new JcaX509v3CertificateBuilder(ca.name(), BigInteger.valueOf(serial.incrementAndGet()),
-                    Date.from(notBefore), Date.from(notAfter), new X500Name("CN=" + file), keys.getPublic());
+                    Date.from(notBefore), Date.from(notAfter), new X500Name("CN=" + cn(file, spiffePath)),
+                    keys.getPublic());
             List<GeneralName> sans = new ArrayList<>();
             if (spiffePath != null) {
                 sans.add(new GeneralName(GeneralName.uniformResourceIdentifier,
@@ -141,10 +143,19 @@ public final class TestPki {
                     b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(ca.keys().getPrivate())));
             Path certPath = write(file + ".crt", pem("CERTIFICATE", cert.getEncoded()));
             Path keyPath = write(file + ".key", pem("PRIVATE KEY", keys.getPrivate().getEncoded()));
-            return new Material(certPath, keyPath, servicesCa(), terminalsCa());
+            Path bundlePath = write(file + ".bundle.pem", Files.readString(keyPath) + Files.readString(certPath));
+            return new Material(certPath, keyPath, servicesCa(), terminalsCa(), bundlePath);
         } catch (Exception e) {
             throw new IllegalStateException("no se pudo emitir el certificado de prueba " + file, e);
         }
+    }
+
+    /**
+     * CN == nombre de la identidad (el de su SPIFFE ID), como en scripts/dev-pki.sh: Kafka solo mapea el DN, asi el
+     * principal es User:<servicio>.
+     */
+    private static String cn(String file, String spiffePath) {
+        return spiffePath == null ? file : spiffePath.substring(spiffePath.indexOf('/') + 1);
     }
 
     private Ca ca(String cn) {
