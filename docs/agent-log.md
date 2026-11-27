@@ -224,3 +224,49 @@ propuestos, probar la regresión y seguir con mTLS y el contador diario de STIP.
   primeros handshakes, disco HDD); el router corto a los 8 s, el gateway respondio 91 y su 0420 libero el hold
   (`RELEASED`): degrado seguro, sin perdida. Mitigacion pendiente (M4): warm-up antes de marcar ready.
 - Pendiente: TLS en Kafka (con ACL por topic) y Postgres; recarga de certificados sin reinicio; OAuth/FAPI de la wallet.
+
+---
+
+## 2026-11-27 — Sesión 7: TLS en Kafka y Postgres, pipeline de verificación y Spring Boot 4
+
+**Pedido humano:** cerrar el pendiente de la sesión 6 (TLS de datos), poder lanzar todos los chequeos con un solo
+comando (incluidos Sonar y Faraday) y migrar a Spring Boot 4. Antes del merge: "que todo de ok", con tests de
+regresión y lo formal comprobado en Lean. Rama `feat/tls-datos-y-pipeline`.
+
+- **TLS de datos (ADR 0018, segunda etapa)**: Kafka KRaft con TLS 1.3 en todos los listeners (también el
+  controller), certificado de cliente obligatorio, principal = CN del certificado y ACL denegar-por-defecto por
+  servicio (`kafka/init.sh`, con la identidad `kafka-admin`). Postgres con `hostnossl reject`, TLS 1.3 mínimo y
+  clientes con `sslmode=verify-full`. `KafkaTlsDefaults` pone a cada servicio en SSL con su bundle sin configurar
+  nada; lo explícito gana.
+- `TlsContainers` (switch-tls-testing) levanta Kafka y Postgres con **los mismos archivos que el Compose**: los E2E y
+  `TlsDatosIT` corren contra las ACL reales (si el código usa un topic o grupo sin ACL, el E2E falla). `TlsDatosIT`
+  prueba los negativos: el emisor no puede inyectar en `auth.requests`, el gateway no lee `ledger.events`, una
+  terminal (otra CA) y un cliente en texto plano no entran, Postgres rechaza sin TLS, con otra CA y con otro nombre.
+- **Pipeline de verificación (ADR 0028)**: `scripts/pipeline.sh` con diez etapas (secretos, lean, tests, sast,
+  sonar, dependencias, config, imagenes, dast, faraday); corre todas y falla si alguna falla. Quality gate propio
+  sobre todo el código. ZAP baseline contra la API HTTPS de qr-service; `SecurityHeadersFilter` agrega las cabeceras
+  OWASP. Faraday consolida los reportes por corrida.
+- **Spring Boot 4.1.3 (ADR 0029)**: Framework 7, Tomcat 11, Jackson 3 (`tools.jackson`, excepciones unchecked),
+  Testcontainers 2, starters modulares, propiedades OTLP renombradas. Se verificó que **ninguna clave de los
+  `application.yml` quedara sin ligar** (contra los metadatos de los jars de 4.1.3) y que ninguna huella ni hash
+  dependa de la serialización de Jackson (fingerprint, cadena del ledger y archivo de clearing son canónicos propios).
+- Sonar: requireNonNull en consultas escalares (nulabilidad JSpecify), records con arrays pasados a clases (S6218),
+  `QrLeanModelProperties` con anclas fijas a cada estado (con una semilla mala no llegaba a DISPENSED y el chequeo de
+  cobertura Java vs Lean fallaba).
+- **Revisión antes del merge**: el único cambio de lógica de dominio (rama de reversos de `AuthorizationEngine`) es
+  equivalente al anterior y queda cubierto camino por camino (R1–R9) y por `LeanModelProperties`. No se tocó la
+  semántica del núcleo, así que el modelo Lean no cambia. Se agregó `KafkaTlsDefaultsTest` (solo estaba probado
+  indirectamente por los E2E) y `Cross-Origin-Resource-Policy: same-origin` (ZAP 90004, ahora FAIL en el gate);
+  ZAP 10049 queda IGNORE con justificación (es el `no-store` buscado).
+- **Incidente**: Docker se cayó durante el `compose up` del pipeline y dejó los volúmenes del emisor y de Kafka con
+  archivos de 0 bytes (initdb "directory exists but is not empty", Kafka "No FeatureLevelRecord"). La etapa dast
+  hace `down -v`: volvió a arrancar limpia. Con eso quedó probado también el healthcheck de Postgres por TCP en un
+  arranque desde cero.
+- Resultado (`scripts/pipeline.sh` completo, corrida 20261127-183737, 55 min): **PIPELINE OK**, las diez etapas.
+  gitleaks 0; Lean 40 teoremas sin `sorryAx`; `verify -Dlean.model.required=true` 326 tests, 0 fallas (E2E con TLS y
+  ACL reales); cobertura agregada 94 % instrucciones / 83 % ramas; semgrep 0; Sonar gate OK (0 bugs, 0
+  vulnerabilidades, 0 hotspots, 0 code smells, cobertura 89,7 %, duplicación 0,2 %); Trivy 0 HIGH/CRITICAL en
+  dependencias, JAR, config y las 6 imágenes; Compose desde cero + demo (retiros por mTLS, QR, clearing) y ZAP 67
+  PASS, 0 FAIL, 0 WARN; Faraday con los 11 reportes.
+- Pendiente: el humano acepta o corrige ADR 0018 (etapa 2) y ADR 0028 (siguen "Propuesto"); recarga de certificados
+  sin reinicio; warm-up antes de marcar ready (M4).

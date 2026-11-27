@@ -101,6 +101,7 @@ class HttpsMtlsTest {
         assertThat(h.getFirst("Content-Security-Policy")).contains("default-src 'none'");
         assertThat(h.getFirst("X-Frame-Options")).isEqualTo("DENY");
         assertThat(h.getFirst("Cache-Control")).isEqualTo("no-cache, no-store, must-revalidate");
+        assertThat(h.getFirst("Cross-Origin-Resource-Policy")).isEqualTo("same-origin");
         assertThat(h.getFirst("Server")).as("sin version del servidor").isNull();
     }
 

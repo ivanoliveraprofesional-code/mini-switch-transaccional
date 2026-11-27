@@ -27,6 +27,8 @@ public final class SecurityHeadersFilter extends OncePerRequestFilter {
         response.setHeader("Cache-Control", "no-cache, no-store, must-revalidate"); // ZAP 10015: las tres
         response.setHeader("Pragma", "no-cache");
         response.setHeader("Referrer-Policy", "no-referrer");
+        // Ninguna otra origen puede incrustar ni leer estas respuestas (Spectre / XS-Leaks; ZAP 90004).
+        response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
         chain.doFilter(request, response);
     }
 }
