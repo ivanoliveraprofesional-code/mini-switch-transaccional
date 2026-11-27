@@ -105,10 +105,12 @@ services:
       - ./pki/postgres-issuer:/run/secrets/tls:ro
     ports: ["127.0.0.1:15432:5432"]   # solo para scripts/demo.sh (alta de tarjetas, por TLS); no exponer fuera de localhost
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d issuer"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d issuer"]
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
+      # Por TCP (-h): por socket local la base da "lista" durante el servidor temporal de initdb, que no escucha
+      # TCP; el servicio arrancaba en ese momento, recibia "connection refused" y se caia. Igual en las 5 bases.
     restart: unless-stopped
 
   postgres-vault:
@@ -124,7 +126,7 @@ services:
       - ./postgres:/etc/mini-switch/postgres:ro
       - ./pki/postgres-vault:/run/secrets/tls:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d vault"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d vault"]
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
@@ -186,7 +188,7 @@ services:
       - ./postgres:/etc/mini-switch/postgres:ro
       - ./pki/postgres-router:/run/secrets/tls:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d router"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d router"]
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
@@ -249,7 +251,7 @@ services:
       - ./pki/postgres-qr:/run/secrets/tls:ro
     ports: ["127.0.0.1:15433:5432"]   # solo para scripts/demo.sh (enrolar la wallet de prueba)
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d qr"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d qr"]
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
@@ -292,7 +294,7 @@ services:
       - ./postgres:/etc/mini-switch/postgres:ro
       - ./pki/postgres-recon:/run/secrets/tls:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d recon"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d recon"]
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
