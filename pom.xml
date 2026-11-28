@@ -45,6 +45,9 @@
     <java.version>21</java.version>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- Builds reproducibles (ADR 0028): mismo codigo => mismo JAR byte a byte. La imagen copia el JAR, asi que un
+         servicio sin cambios reusa TODAS sus capas cacheadas (jlink, AppCDS) en lugar de reconstruirse. -->
+    <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
 
     <!-- Versiones fijadas (ADR 0002). jPOS 3.x esta compilado para Java 24: se usa la linea 2.1.x. -->
     <jpos.version>2.1.10</jpos.version>

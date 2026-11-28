@@ -4,6 +4,7 @@
 variable "REGISTRY" { default = "mini-switch" }
 variable "VERSION"  { default = "0.1.0-SNAPSHOT" }
 variable "REVISION" { default = "unknown" }
+variable "APK_SEMANA" { default = "" }   // scripts/pipeline.sh: anio + semana ISO (parches de Alpine semanales)
 
 group "default" {
   targets = ["acquirer-gateway", "token-vault", "switch-router", "issuer-authorizer", "qr-service", "clearing-recon",
@@ -54,7 +55,9 @@ target "clearing-recon" {
 target "kafka" {
   context    = "."
   dockerfile = "docker/kafka.Dockerfile"
+  contexts   = { jars = "target/jars" }
   platforms  = ["linux/amd64"]
   attest     = ["type=provenance,mode=max", "type=sbom"]
+  args       = { APK_SEMANA = APK_SEMANA }
   tags       = ["${REGISTRY}/kafka:${VERSION}"]
 }

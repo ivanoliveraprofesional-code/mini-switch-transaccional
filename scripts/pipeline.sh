@@ -6,6 +6,13 @@
 #   scripts/pipeline.sh --lista            # etapas disponibles
 #   PIPELINE_SERIAL=1 scripts/pipeline.sh  # una etapa por vez (para aislar un problema de recursos)
 #
+# Recursos (se adapta solo a la maquina; ADR 0028): cada etapa tiene un peso aproximado en GB de RAM y solo arranca si
+# entra en el presupuesto (RAM de Docker - 2 GB); los ZAP, los Trivy y los builds de imagenes en paralelo tambien se
+# acotan por la RAM. En una maquina chica el pipeline se vuelve mas serial, no se queda sin memoria.
+#   PIPELINE_MEMORIA_GB=8   forzar el presupuesto (por defecto: la RAM que ve Docker)
+#   PIPELINE_ATTEST=1       imagenes con SBOM y provenance (CI siempre; en local no: son imagenes descartables
+#                           del pipeline y la SBOM se genera escaneando cada imagen, I/O pura en un disco lento)
+#
 # Las etapas corren EN PARALELO salvo sus dependencias reales (ADR 0028), en tres carriles:
 #   maven:    compilar -> tests -> sonar -> fuzz      (comparten target/: Maven no admite dos builds sobre el mismo arbol)
 #   entorno:  compilar -> imagenes -> dast             (los JAR de compilar; el Compose con las imagenes nuevas)
@@ -42,6 +49,8 @@ ETAPAS=(secretos lean compilar tests sast sonar dependencias config imagenes fuz
 # Dependencias. ORDEN: solo esperar (no se pisan). DATO: necesita lo que produce (si fallo, se omite).
 declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar tests sonar" [faraday]="*" )
 declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" )
+# RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
+declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 )
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -82,6 +91,25 @@ preparar() {
   command -v lake >/dev/null || falta+=("lake (instalar elan o fijar ELAN_HOME en deploy/pipeline/.env)")
   [[ -x "${JAVA_HOME:-}/bin/java" || -x "${JAVA_HOME:-}/bin/java.exe" ]] || falta+=("JDK 21 (JAVA_HOME)")
   if [[ ${#falta[@]} -gt 0 ]]; then printf 'falta: %s\n' "${falta[@]}"; exit 2; fi
+  local mem
+  mem=$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 8589934592)
+  MEMORIA_GB=${PIPELINE_MEMORIA_GB:-$(( mem / 1073741824 ))}
+  PRESUPUESTO=$(( MEMORIA_GB - 2 ))
+  [[ -z "${PIPELINE_SERIAL:-}" ]] || PRESUPUESTO=0
+  # Cuantos procesos pesados en paralelo dentro de una etapa (ZAP ~1 GB, build de imagen ~2 GB, Trivy ~0,5 GB).
+  ZAP_PARALELO=$(acotar $(( MEMORIA_GB - 16 )) 1 7)
+  BAKE_PARALELO=$(acotar $(( MEMORIA_GB / 4 )) 1 7)
+  TRIVY_PARALELO=$(acotar $(( MEMORIA_GB / 3 )) 1 7)
+  nota "recursos: ${MEMORIA_GB} GB para Docker; en paralelo hasta ${ZAP_PARALELO} ZAP, ${BAKE_PARALELO} imagenes, ${TRIVY_PARALELO} Trivy"
+}
+
+acotar() { local v=$1; (( v < $2 )) && v=$2; (( v > $3 )) && v=$3; echo "$v"; }
+
+# en_paralelo <max> <cmd...>: lanza en segundo plano sin pasar de <max> trabajos vivos de este shell.
+en_paralelo() {
+  local max=$1; shift
+  while (( $(jobs -rp | wc -l) >= max )); do wait -n; done
+  "$@" &
 }
 
 # ------------------------------------------------------------------------------------------------ etapas
@@ -99,7 +127,7 @@ etapa_lean() {
 }
 
 etapa_compilar() {
-  ./mvnw -B -ntp install -DskipTests -Djacoco.skip=true > "$OUT/compilar.log" 2>&1 || { tail -30 "$OUT/compilar.log"; return 1; }
+  ./mvnw -B -ntp -T 1C install -DskipTests -Djacoco.skip=true > "$OUT/compilar.log" 2>&1 || { tail -30 "$OUT/compilar.log"; return 1; }
   bash scripts/jars.sh || return 1
   nota "$(ls target/jars | wc -l) JAR en target/jars"
 }
@@ -197,19 +225,33 @@ etapa_config() {
   trivy config --severity HIGH,CRITICAL --exit-code 1 --format json --output "/src/$OUT/trivy-config.json" /src
 }
 
+trivy_imagen() {   # deja el rc en $OUT/trivy-imagen-<s>.rc (los trabajos en paralelo no devuelven su rc a wait)
+  docker run --rm -v trivy-cache:/root/.cache -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:/src" "$TRIVY" \
+    image --skip-db-update --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json -q \
+    --output "/src/$OUT/trivy-imagen-$1.json" "mini-switch/$1:0.1.0-SNAPSHOT"
+  echo $? > "$OUT/trivy-imagen-$1.rc"
+}
+
 etapa_imagenes() {
-  docker buildx bake > "$OUT/bake.log" 2>&1 || { tail -20 "$OUT/bake.log"; return 1; }
-  local s p rc=0 pids=()
+  local attest=(--provenance=false --sbom=false) objetivos=("${SERVICIOS[@]}" kafka) i
+  [[ "${PIPELINE_ATTEST:-0}" == 1 ]] && attest=()
+  : > "$OUT/bake.log"
+  # Builds reproducibles (project.build.outputTimestamp): un servicio sin cambios sale entero del cache.
+  for (( i = 0; i < ${#objetivos[@]}; i += BAKE_PARALELO )); do
+    APK_SEMANA=$(date +%G%V) docker buildx bake "${attest[@]}" "${objetivos[@]:i:BAKE_PARALELO}" >> "$OUT/bake.log" 2>&1 \
+      || { tail -20 "$OUT/bake.log"; return 1; }
+  done
+  nota "$(grep -c ' CACHED' "$OUT/bake.log") pasos del build salieron del cache"
+  local s rc=0
   # La base de CVE se baja una vez; despues las 7 imagenes se escanean en paralelo (solo leen el cache).
   docker run --rm -v trivy-cache:/root/.cache "$TRIVY" image --download-db-only -q >/dev/null 2>&1
   for s in "${SERVICIOS[@]}" kafka; do
-    docker run --rm -v trivy-cache:/root/.cache -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:/src" "$TRIVY" \
-      image --skip-db-update --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json -q \
-      --output "/src/$OUT/trivy-imagen-$s.json" "mini-switch/$s:0.1.0-SNAPSHOT" &
-    pids+=("$!:$s")
+    en_paralelo "$TRIVY_PARALELO" trivy_imagen "$s"
   done
-  for p in "${pids[@]}"; do
-    wait "${p%%:*}" || { nota "${p#*:}: vulnerabilidades"; rc=1; }
+  wait
+  for s in "${SERVICIOS[@]}" kafka; do
+    [[ "$(cat "$OUT/trivy-imagen-$s.rc" 2>/dev/null)" == 0 ]] || { nota "$s: vulnerabilidades"; rc=1; }
+    rm -f "$OUT/trivy-imagen-$s.rc"
   done
   return $rc
 }
@@ -248,7 +290,9 @@ zap_api() {
           -config "network.clientCertificates.pkcs12.password=$ZAP_P12_PASSWORD"
           -config network.clientCertificates.pkcs12.index=0 -config network.clientCertificates.pkcs12.store=true)
   fi
+  # Heap fijo: con cgroup v2 zap.sh no ve el limite del contenedor y toma 1/4 de la RAM del host POR instancia.
   docker run --rm --network mini-switch_obs -v "$ROOT/$OUT/zap:/zap/wrk:rw" -v "$ROOT/deploy/pipeline:/zap/cfg:ro" \
+    -v "$ROOT/deploy/pipeline/zap-jvm.properties:/home/zap/.ZAP/.ZAP_JVM.properties:ro" \
     "$ZAP" zap-api-scan.py -t "http://$svc:8081/actuator/openapi" -f openapi -O "https://$svc:$port" \
     -c /zap/cfg/zap-baseline.conf -I -J "api-$nombre.json" -x "api-$nombre.xml" -r "api-$nombre.html" \
     -z "${cert[*]} -config scanner.maxScanDurationInMins=${ZAP_MINUTOS:-4} -config scanner.maxRuleDurationInMins=1" \
@@ -262,6 +306,11 @@ zap_api() {
     return 1
   fi
   [[ $rc -le 2 ]]   # 0 = ok, 2 = solo avisos (con -I); 1 = una regla FAIL de zap-baseline.conf
+}
+
+zap_api_aparte() {   # zap_api con su salida y su rc en archivos (corre en paralelo con los demas)
+  zap_api "$@" > "$OUT/zap/nota-$1.txt" 2>&1
+  echo $? > "$OUT/zap/rc-$1.txt"
 }
 
 etapa_dast() {
@@ -288,7 +337,7 @@ etapa_dast() {
   grep -E "^FAIL" "$OUT/zap.log" | head -10
   # Escaneo ACTIVO de todas las APIs, cada una con la identidad que permite (ADR 0028). Los 7 en paralelo: cada ZAP
   # es su propio contenedor y casi todo el tiempo espera respuestas. Los .p12 se generan antes (clave compartida).
-  local id e pids=() escaneos=(
+  local id e escaneos=(
     "qr-wallet       qr-service     8092 -"
     "qr-terminal     qr-service     8092 ATM00001"
     "qr-interna      qr-service     8092 clearing-recon"
@@ -300,11 +349,12 @@ etapa_dast() {
   for id in ATM00001 clearing-recon ops acquirer-gateway issuer-authorizer; do zap_identidad "$id"; done
   for e in "${escaneos[@]}"; do
     # shellcheck disable=SC2086
-    zap_api $e > "$OUT/zap/nota-${e%% *}.txt" 2>&1 &
-    pids+=("$!")
+    en_paralelo "$ZAP_PARALELO" zap_api_aparte $e
   done
-  for e in "${pids[@]}"; do wait "$e" || rc=1; done
-  cat "$OUT"/zap/nota-*.txt; rm -f "$OUT"/zap/nota-*.txt "$OUT"/zap/*.p12
+  wait
+  cat "$OUT"/zap/nota-*.txt
+  for e in "$OUT"/zap/rc-*.txt; do [[ "$(cat "$e")" == 0 ]] || rc=1; done
+  rm -f "$OUT"/zap/nota-*.txt "$OUT"/zap/rc-*.txt "$OUT"/zap/*.p12
   return $rc
 }
 
@@ -397,14 +447,20 @@ inicio=$SECONDS
 declare -A PID T0
 pendientes=("${pedidas[@]}")
 corriendo=0
+usado=0
+# Sonar tarda minutos en arrancar (Elasticsearch): si hay RAM, se levanta ya y esta listo cuando terminan los tests.
+if pedida sonar && (( MEMORIA_GB >= 16 )); then
+  "${PIPE_COMPOSE[@]}" up -d sonar-db sonarqube > "$OUT/sonar-precalentado.log" 2>&1 &
+fi
 while [[ ${#pendientes[@]} -gt 0 || $corriendo -gt 0 ]]; do
   quedan=()
   for e in "${pendientes[@]}"; do
     lista "$e"; estado=$?
     if [[ $estado -eq 2 ]]; then
       RESULTADO[$e]=OMITIDA; DURACION[$e]=0; paso "$e  OMITIDA (fallo una etapa de la que depende)"
-    elif [[ $estado -eq 0 && ( -z "${PIPELINE_SERIAL:-}" || $corriendo -eq 0 ) ]]; then
+    elif [[ $estado -eq 0 ]] && (( corriendo == 0 || usado + ${PESO[$e]:-1} <= PRESUPUESTO )); then
       T0[$e]=$SECONDS
+      usado=$(( usado + ${PESO[$e]:-1} ))
       printf '    [%s] arranca %s\n' "$(date +%H:%M:%S)" "$e"
       ( "etapa_$e" ) > "$OUT/etapa-$e.log" 2>&1 &
       PID[$e]=$!
@@ -420,7 +476,8 @@ while [[ ${#pendientes[@]} -gt 0 || $corriendo -gt 0 ]]; do
   wait -n -p fin "${PID[@]}"; rc=$?
   for e in "${!PID[@]}"; do
     if [[ ${PID[$e]} == "$fin" ]]; then
-      unset "PID[$e]"; corriendo=$((corriendo - 1)); terminar "$e" "$rc"; break
+      unset "PID[$e]"; corriendo=$((corriendo - 1)); usado=$(( usado - ${PESO[$e]:-1} ))
+      terminar "$e" "$rc"; break
     fi
   done
 done

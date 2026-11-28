@@ -75,6 +75,16 @@ pruebas en paralelo. Decisión:
 - **Las imágenes no compilan**: empaquetan el JAR de la etapa `compilar` (`target/jars`, contexto `jars` del bake),
   que es además el mismo binario que pasó los tests. Trivy baja su base una vez y escanea las 7 imágenes en paralelo.
 - **Los 7 escaneos activos de ZAP en paralelo** (un contenedor cada uno).
+- **Adaptativo a la máquina** (el pipeline va a pasar a una máquina con muchos menos recursos y Docker queda en un
+  disco mecánico: hay que ganar por software). Cada etapa tiene un peso en GB y arranca solo si entra en el
+  presupuesto (RAM de Docker − 2 GB); los ZAP, los Trivy y los builds de imágenes simultáneos también se acotan por la
+  RAM. Cada ZAP con heap fijo (768 MB): con cgroup v2 `zap.sh` no ve el límite del contenedor y tomaba 1/4 de la RAM
+  del host por instancia.
+- **Evitar trabajo antes que paralelizar.** JAR reproducibles (`project.build.outputTimestamp`): un servicio sin cambios
+  sale entero del caché de Docker (jlink y AppCDS incluidos). La imagen de Kafka solo se reconstruye si cambia el POM
+  raíz o una vez por semana (parches de Alpine, `APK_SEMANA`). `compilar` usa `-T 1C`. Sonar se levanta al empezar
+  (si hay RAM) y está listo cuando terminan los tests. Las imágenes locales van sin SBOM ni provenance
+  (`PIPELINE_ATTEST=1` las agrega; CI siempre): son descartables y la SBOM es I/O pura.
 - Resultado esperado: ~1 h. Lo que queda es el carril más largo (Compose desde cero + ZAP, o tests E2E + Sonar).
   `PIPELINE_SERIAL=1` vuelve a una etapa por vez para aislar un problema de recursos (p. ej. un test con deadline
   que falla solo con la máquina cargada).

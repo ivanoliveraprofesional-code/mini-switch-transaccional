@@ -47,7 +47,8 @@ métricas HTTP (`SwitchObservabilityAutoConfiguration`).
 todas, como chequeo final antes de un merge (~1 h). Las etapas van **en paralelo** salvo sus dependencias reales: el
 carril Maven (compilar, tests, sonar, fuzz) en fila, el de entorno (compilar, imagenes, dast) en fila, y el resto
 suelto; faraday al final. La salida de cada etapa queda en `target/pipeline/etapa-<nombre>.log`.
-`PIPELINE_SERIAL=1` corre una por vez. Reportes en `target/pipeline/`. Etapas: secretos (gitleaks), lean, tests
+`PIPELINE_SERIAL=1` corre una por vez. El paralelismo se adapta a la RAM que ve Docker (`PIPELINE_MEMORIA_GB` lo fuerza):
+en una máquina chica corre más en serie en lugar de quedarse sin memoria. Reportes en `target/pipeline/`. Etapas: secretos (gitleaks), lean, tests
 (`mvnw verify`, incluye el corpus de fuzzing como regresion), sast (Semgrep), sonar (quality gate propio), dependencias
 (Trivy sobre POM y JAR), config (Trivy IaC), imagenes (bake + Trivy, tambien el broker Kafka), fuzz (Jazzer sobre el
 8583, 2 min por objetivo), dast (Compose desde cero + demo + ZAP baseline + **ZAP activo** de las 7 combinaciones
