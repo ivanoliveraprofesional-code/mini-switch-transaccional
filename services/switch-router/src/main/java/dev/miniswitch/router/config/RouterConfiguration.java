@@ -44,6 +44,15 @@ public class RouterConfiguration {
         return new GrpcIssuerGateway(channels);
     }
 
+    /** Warm-up (spec preparacion-m4): el primer retiro no paga el handshake mTLS con el emisor. */
+    @Bean
+    dev.miniswitch.observability.WarmUp routerIssuerWarmUp(GrpcIssuerGateway gateway) {
+        return dev.miniswitch.observability.WarmUp.of("issuer-grpc", () -> {
+            gateway.connectAll(java.time.Duration.ofSeconds(30));
+            return null;
+        });
+    }
+
     /**
      * Acumulado diario de STIP (ADR 0027): compartido en Postgres por defecto. Sin base configurada el router no
      * arranca; {@code router.stip.shared-counter=false} usa memoria (una sola instancia: desarrollo y tests).

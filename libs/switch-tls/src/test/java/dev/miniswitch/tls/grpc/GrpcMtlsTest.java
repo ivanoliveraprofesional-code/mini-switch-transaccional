@@ -143,6 +143,30 @@ class GrpcMtlsTest {
         assertThat(codeOf(() -> call(pki.service("switch-router"), UNLISTED))).isEqualTo(Status.Code.PERMISSION_DENIED);
     }
 
+    /** Warm-up (spec preparacion-m4): connect deja el canal READY con mTLS y falla rapido si no hay handshake. */
+    @Test
+    void connectDejaElCanalListoOFallaEnseguidaSinHandshake() throws Exception {
+        TestPki.Material router = pki.service("switch-router");
+        io.grpc.ManagedChannel ok = GrpcTls.channel("localhost:" + server.getPort(),
+                TlsMaterial.load(router.cert(), router.key(), router.ca(), router.terminalCa())).build();
+        TestPki.Material terminal = pki.terminal("ATM00001");
+        io.grpc.ManagedChannel rechazado = GrpcTls.channel("localhost:" + server.getPort(),
+                TlsMaterial.load(terminal.cert(), terminal.key(), terminal.ca(), terminal.terminalCa())).build();
+        try {
+            GrpcTls.connect(ok, java.time.Duration.ofSeconds(20));
+            assertThat(ok.getState(false)).isEqualTo(io.grpc.ConnectivityState.READY);
+            long t0 = System.nanoTime();
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> GrpcTls.connect(rechazado, java.time.Duration.ofSeconds(20)))
+                    .isInstanceOf(java.util.concurrent.TimeoutException.class);
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - t0)).as("no espera el presupuesto entero")
+                    .isLessThan(java.time.Duration.ofSeconds(10));
+        } finally {
+            ok.shutdownNow();
+            rechazado.shutdownNow();
+        }
+    }
+
     @Test
     void unaTerminalNoLlegaNiAlHandshake() {
         // El servidor gRPC solo confia en la CA de servicios: el certificado de terminal no pasa el handshake.

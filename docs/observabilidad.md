@@ -83,7 +83,8 @@ en 50 ms, 100 ms, 300 ms, 1 s y 5 s.
 | `switch_gateway_reversals_total` | gateway | `origin` (router_timeout / issuer_unavailable / terminal), `outcome` (queued / stored / rejected_full) | reversos originados (M2) |
 | `switch_gateway_saf_pending_reversals` | gateway | — | reversos retenidos en memoria porque Kafka no los acepta |
 | `switch_router_reversal_seconds` | router | `mti`, `outcome` (approved / retry / dead_letter / no_route) | reintentos del SAF hacia el emisor |
-| `switch_issuer_reversal_seconds` | issuer | `effect` (released / tombstone / no_effect / duplicate / collision) | qué hizo cada reverso |
+| `switch_issuer_reversal_seconds` | issuer | `effect` (released / partial / tombstone / no_effect / duplicate / collision), `cause` (fingerprint_mismatch / original_declined / hold_not_active / invalid_replacement / none) | qué hizo cada reverso y, si no tuvo efecto, por qué (alerta `ReversalFingerprintMismatch`) |
+| `switch_warmup_seconds` | todos | `task`, `outcome` (ok / failed / skipped) | calentamiento antes de aceptar tráfico (spec preparacion-m4) |
 | `switch_vault_detokenize_total` | token-vault | `caller` (allowlist mTLS u `other`), `outcome` | abuso: el endpoint esta cerrado (ADR 0018), todo intento es `forbidden` |
 | `switch_issuer_grpc_access_total` | issuer | `method`, `identity` (o `rejected`), `outcome` | quien llama a cada RPC del emisor por mTLS; `denied` = identidad fuera de la allowlist |
 | `grpc_client_seconds`, `grpc_server_seconds` | router, issuer | método, `grpc_status_code` | salud del tramo gRPC |
@@ -115,6 +116,4 @@ trazas. **Nunca** PAN ni token, ni en métricas ni en trazas.
 | `MANAGEMENT_PORT` | `8081` | puerto de health y métricas |
 
 ## Pendiente
-- El relay del outbox publica en `ledger.events` con una traza nueva: falta guardar el `traceparent` en el evento
-  para enlazarlo con la autorización original.
 - Colector, Prometheus, Loki, Tempo y Grafana son infraestructura (Compose/Terraform): no están en este repo.

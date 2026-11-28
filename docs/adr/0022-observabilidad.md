@@ -30,4 +30,13 @@ tenían ni health ni métricas.
 ## Consecuencias
 - Cada servicio tiene un Tomcat chico en 8081 (≈10 MB de heap) solo para gestión.
 - Los tags de métricas se limitan a baja cardinalidad; RRN/terminal/STAN solo en trazas.
-- Falta enlazar la traza del evento del outbox con la autorización original (guardar `traceparent` en el evento).
+- ~~Falta enlazar la traza del evento del outbox con la autorización original~~: resuelto (spec preparacion-m4): el
+  contexto W3C se guarda con el evento (`outbox_event.trace_context`, lista cerrada de campos) y el relay publica en
+  un span hijo.
+
+## Ampliación (2026-11-28, spec preparacion-m4)
+- **Warm-up antes de estar listo**: `WarmUp` + `WarmUpRunner` en `switch-observability` (un `ApplicationRunner`:
+  corre después de liveness `CORRECT` y antes de readiness `ACCEPTING_TRAFFIC`), con presupuesto total y métrica
+  `switch_warmup_seconds{task,outcome}`. Nunca impide arrancar. El HEALTHCHECK de las imágenes mira readiness.
+- **Reversos sin efecto con causa**: tag `cause` en `switch_issuer_reversal_seconds` y alerta
+  `ReversalFingerprintMismatch`.

@@ -84,6 +84,8 @@ corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo 
 - Si un cambio toca el núcleo (ledger, idempotencia, máquinas de estado), actualizar también el modelo Lean y los
   tests basados en modelo (`LeanModelProperties`): Java y Lean deben seguir coincidiendo.
 - Mensajes de excepción nunca incluyen PAN, PIN, claves ni el contenido crudo de un mensaje.
+- Un cliente de red nuevo en el camino de una autorización registra un `WarmUp` (`switch-observability`, sin efectos):
+  el servicio no queda listo (readiness, HEALTHCHECK) hasta hacer sus primeros handshakes (spec preparacion-m4).
 
 ## Fuera de alcance por ahora
 Terraform y Helm: los arma el humano. OAuth/FAPI de la wallet,

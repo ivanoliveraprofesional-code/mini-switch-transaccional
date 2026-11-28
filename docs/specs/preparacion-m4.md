@@ -1,6 +1,6 @@
 # Preparación de M4: trazas del outbox, reversos con otra huella y warm-up
 
-> Estado: **en implementación** (2026-11-28). Prioridad 1 acordada con el humano (agent-log, sesión 9): lo que hace que
+> Estado: **implementado** (2026-11-28). Prioridad 1 acordada con el humano (agent-log, sesión 9): lo que hace que
 > los chaos tests de M4 se puedan leer. Decisiones de detalle: **[DECISIÓN DEL AGENTE]**. Amplía ADR 0022
 > (observabilidad) y ADR 0023 (imágenes: healthcheck).
 
@@ -32,6 +32,7 @@ hacer que el detector de terminales use esta señal (puede ser una regla D7 más
 | `fingerprint_mismatch` | la original existe y su huella es distinta |
 | `original_declined` | la original existe con la misma huella pero no dejó hold (rechazada) |
 | `hold_not_active` | la original aprobada tiene el hold ya liberado o capturado |
+| `invalid_replacement` | reverso parcial cuyo importe dispensado no es menor al hold |
 | `none` | cualquier otro efecto (released, partial, tombstone, duplicate, collision) |
 
 Alerta `ReversalFingerprintMismatch` (warning): cualquier `fingerprint_mismatch` en 10 minutos.
@@ -44,7 +45,11 @@ Alerta `ReversalFingerprintMismatch` (warning): cualquier `fingerprint_mismatch`
 - Métrica `switch_warmup_seconds{task, outcome}` (`ok` / `failed` / `skipped` por presupuesto agotado).
 - Tareas: emisor (pool de Postgres con TLS y las consultas del camino de autorización, solo lectura; handshake con el
   vault del PIN); router (canal gRPC con el emisor: handshake mTLS); gateway (handshake con el vault, metadatos de
-  Kafka de `auth.requests`); qr-service y clearing-recon (canal gRPC con el emisor). Ninguna tiene efectos.
+  Kafka de `auth.requests`); qr-service (canal gRPC con el emisor). Ninguna tiene efectos. clearing-recon no: llama
+  al emisor una vez por día con 120 s de deadline. Un canal gRPC en `TRANSIENT_FAILURE` (servidor caído o TLS
+  rechazado) falla enseguida, sin esperar el backoff.
+- El relay del outbox envía con el `Producer` directo y pone él mismo el `traceparent`: la observación de
+  `KafkaTemplate` no toma como padre un span que no sea una Observation y abría una traza nueva (lo atrapó P1).
 - El HEALTHCHECK de las imágenes pasa de liveness a **readiness**: Compose (`depends_on: service_healthy`) no da
   por sano un servicio que todavía no terminó el warm-up.
 
@@ -52,10 +57,10 @@ Alerta `ReversalFingerprintMismatch` (warning): cualquier `fingerprint_mismatch`
 | Id | Criterio | Test |
 |---|---|---|
 | P1 | El `HoldPlaced` de una autorización llega a `ledger.events` con un `traceparent` de la misma traza que la autorización | `SwitchEndToEndIT` |
-| P2 | Un evento encolado sin traza en curso se publica igual, sin contexto heredado | `OutboxRelayIT` |
-| P3 | El contexto guardado en el outbox nunca contiene PAN ni token | `OutboxRelayIT` |
+| P2 | El contexto se guarda con el evento; sin traza en curso queda vacío y el evento se publica igual | `JdbcIssuerStoreIT` (c1b), `SwitchEndToEndIT` |
+| P3 | El contexto guardado en el outbox nunca contiene PAN ni token (lista cerrada de campos) | `TraceContextCaptureTest` |
 | R1 | Un reverso con otra huella que la original aprobada no tiene efecto y queda con `cause=fingerprint_mismatch` | `ReversalTest`, `IssuerGrpcServiceTest` |
 | R2 | Los otros "sin efecto" se distinguen (`original_declined`, `hold_not_active`) y el modelo Lean no cambia | `ReversalTest`, `LeanModelProperties` |
 | W1 | La aplicación no está lista (readiness 503) mientras corre el warm-up y sí después | `WarmUpTest` |
-| W2 | Una tarea que falla o agota el presupuesto no impide arrancar y queda en la métrica | `WarmUpTest` |
+| W2 | Una tarea que falla o agota el presupuesto no impide arrancar y queda en la métrica; un canal gRPC sin handshake falla rápido | `WarmUpTest`, `GrpcMtlsTest` |
 | W3 | Después de un `compose up` desde cero, el primer retiro se aprueba (el pipeline ya no hace un demo de calentamiento) | `scripts/pipeline.sh dast` |

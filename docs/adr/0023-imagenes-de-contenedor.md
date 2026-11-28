@@ -17,7 +17,9 @@ Un único `Dockerfile` multi-etapa parametrizado por `SERVICE` (+ `docker-bake.h
 4. **Runtime `gcr.io/distroless/java-base-debian13:nonroot`** (debian12 hasta nov-2026: Trivy encontro brotli, expat, lcms2 y pcre2 sin parche en su ultimo digest): sin shell ni gestor de paquetes, usuario 65532,
    archivos de la app propiedad de root (la app no puede modificar su propio código). Funciona con `--read-only`,
    `--cap-drop=ALL` y `no-new-privileges` (verificado).
-5. Imágenes base **fijadas por digest**; HEALTHCHECK con un programa Java mínimo (no hay curl).
+5. Imágenes base **fijadas por digest**; HEALTHCHECK con un programa Java mínimo (no hay curl) contra
+   **readiness** (desde 2026-11-28: un servicio no está sano hasta terminar su warm-up, spec preparacion-m4), con
+   `start-period` de 180 s y `start-interval` de 3 s.
 6. **Sin heap dumps** ante OOM: un volcado del gateway o del vault tendría PAN en claro (PCI DSS 3.3).
 
 ## Alternativas descartadas

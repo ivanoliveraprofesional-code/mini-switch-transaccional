@@ -23,6 +23,11 @@ public class GrpcIssuerClient implements IssuerPort, AutoCloseable {
     private final ManagedChannel channel;
     private final Duration deadline;
 
+    /** Warm-up (spec preparacion-m4): handshake mTLS con el emisor, sin llamar a ningun RPC. */
+    public void connect(Duration max) throws java.util.concurrent.TimeoutException, InterruptedException {
+        dev.miniswitch.tls.grpc.GrpcTls.connect(channel, max);
+    }
+
     public GrpcIssuerClient(ManagedChannel channel, Duration deadline) {
         this.channel = channel;
         this.deadline = deadline;

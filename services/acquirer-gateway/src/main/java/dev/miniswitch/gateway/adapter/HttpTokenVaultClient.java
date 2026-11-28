@@ -23,6 +23,14 @@ public class HttpTokenVaultClient implements TokenizationClient {
     record TokenResponse(String token) {
     }
 
+    /**
+     * Warm-up (spec preparacion-m4): handshake mTLS y conexion al pool contra el vault, sin efectos. Cualquier
+     * respuesta HTTP (un 404 en "/") alcanza; solo falla si no hay conexion o el TLS no pasa.
+     */
+    public void warmUp() {
+        http.get().uri("/").retrieve().onStatus(status -> true, (req, res) -> { }).toBodilessEntity();
+    }
+
     @Override
     public PanToken tokenize(Pan pan) throws TokenizationUnavailableException {
         try {

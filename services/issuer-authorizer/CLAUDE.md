@@ -21,6 +21,10 @@ Autoriza contra cuentas. Fuera del CDE: solo ve tokens.
 - Tests: `AuthorizationEngineTest` + `ReversalTest` + `PinStipPartialTest` (aceptación, en memoria), `LedgerTest`, `LeanModelProperties` (Java vs Lean,
   con cobertura obligatoria de los 5 efectos del reverso),
   `JdbcIssuerStoreIT` (Postgres real: concurrencia, permisos, triggers, manipulación, original vs reverso concurrentes).
+- Outbox (spec preparacion-m4): `enqueue` guarda el contexto W3C de la traza en curso (`TraceContextCapture`, lista
+  cerrada: traceparent, tracestate, rrn del baggage) y `OutboxRelay` publica en un span hijo con el Producer directo.
+  Reversos sin efecto llevan su causa (`NoEffectCause`, solo observabilidad: el modelo Lean no cambia).
+- Warm-up: pool de Postgres (solo lecturas) y handshake con el vault del PIN antes de estar listo.
 - mTLS (ADR 0018): el gRPC exige certificado de la CA de servicios y aplica `IssuerAccess.ALLOWLIST` por RPC
   (Authorize/Reverse: router y qr-service; Advise: router; Credit: qr-service; Capture: clearing-recon). Cambiar la tabla
   es una decisión de seguridad (ADR). Al vault (PIN) va como `svc/issuer-authorizer` con `SwitchTls.httpRequestFactory`.

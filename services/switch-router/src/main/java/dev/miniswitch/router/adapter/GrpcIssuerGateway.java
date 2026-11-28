@@ -68,6 +68,13 @@ public class GrpcIssuerGateway implements IssuerGateway, AutoCloseable {
         }
     }
 
+    /** Warm-up (spec preparacion-m4): conecta cada canal (handshake mTLS) sin llamar a ningun RPC. */
+    public void connectAll(Duration max) throws java.util.concurrent.TimeoutException, InterruptedException {
+        for (ManagedChannel channel : channels.values()) {
+            dev.miniswitch.tls.grpc.GrpcTls.connect(channel, max);
+        }
+    }
+
     @Override
     public void close() {
         channels.values().forEach(ManagedChannel::shutdownNow);

@@ -74,6 +74,46 @@ public class IssuerConfiguration {
                 http.baseUrl(url).requestFactory(factory).build());
     }
 
+    /**
+     * Warm-up (spec preparacion-m4): conexiones TLS al pool y las consultas del camino de autorizacion, solo lectura.
+     * Varias conexiones a la vez para que el primer pico no las abra de a una (cada una es TLS 1.3 + SCRAM).
+     */
+    @Bean
+    dev.miniswitch.observability.WarmUp issuerPostgresWarmUp(javax.sql.DataSource ds) {
+        return dev.miniswitch.observability.WarmUp.of("postgres", () -> {
+            java.util.List<java.sql.Connection> abiertas = new java.util.ArrayList<>();
+            try {
+                for (int i = 0; i < 4; i++) {
+                    java.sql.Connection c = ds.getConnection();
+                    abiertas.add(c);
+                    try (var st = c.prepareStatement("SELECT a.account_id FROM card c JOIN account a USING (account_id)"
+                            + " WHERE c.pan_token = ?")) {
+                        st.setString(1, "warm-up");
+                        st.executeQuery().close();
+                    }
+                    try (var st = c.prepareStatement("SELECT seq, head_hash FROM ledger_chain_head WHERE id = 1")) {
+                        st.executeQuery().close();
+                    }
+                }
+            } finally {
+                for (java.sql.Connection c : abiertas) {
+                    c.close();
+                }
+            }
+            return null;
+        });
+    }
+
+    @Bean
+    dev.miniswitch.observability.WarmUp issuerVaultWarmUp(dev.miniswitch.issuer.domain.PinVerification pin) {
+        return dev.miniswitch.observability.WarmUp.of("vault-pin", () -> {
+            if (pin instanceof dev.miniswitch.issuer.adapter.pin.HttpPinVerificationClient http) {
+                http.warmUp();
+            }
+            return null;
+        });
+    }
+
     @Bean
     FundingService fundingService(IssuerStore store, TransactionRunner tx, Clock clock) {
         return new FundingService(store, tx, clock);

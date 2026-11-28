@@ -46,6 +46,23 @@ public class GatewayConfiguration {
         return new HttpTokenVaultClient(http.baseUrl(props.tokenVaultUrl()).build());
     }
 
+    /** Warm-up (spec preparacion-m4): handshake mTLS con el vault, sin tokenizar nada. */
+    @Bean
+    dev.miniswitch.observability.WarmUp gatewayVaultWarmUp(TokenizationClient vault) {
+        return dev.miniswitch.observability.WarmUp.of("vault", () -> {
+            if (vault instanceof dev.miniswitch.gateway.adapter.HttpTokenVaultClient http) {
+                http.warmUp();
+            }
+            return null;
+        });
+    }
+
+    /** Warm-up: conexion SASL_SSL del productor y metadatos de auth.requests (el primer send no los pide). */
+    @Bean
+    dev.miniswitch.observability.WarmUp gatewayKafkaWarmUp(ReplyingKafkaTemplate<String, String, String> template) {
+        return dev.miniswitch.observability.WarmUp.of("kafka", () -> template.partitionsFor(Topics.AUTH_REQUESTS));
+    }
+
     /**
      * Cada instancia escucha respuestas con su propio group id para recibir solo las suyas
      * (la correlacion la hace ReplyingKafkaTemplate por header).

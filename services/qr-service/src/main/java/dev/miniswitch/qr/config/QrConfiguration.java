@@ -62,6 +62,15 @@ public class QrConfiguration {
                 p.issuerDeadline());
     }
 
+    /** Warm-up (spec preparacion-m4): canal gRPC con el emisor conectado antes de atender. */
+    @Bean
+    dev.miniswitch.observability.WarmUp qrIssuerWarmUp(GrpcIssuerClient issuer) {
+        return dev.miniswitch.observability.WarmUp.of("issuer-grpc", () -> {
+            issuer.connect(java.time.Duration.ofSeconds(30));
+            return null;
+        });
+    }
+
     /**
      * Estado de las terminales (ADR 0030) desde terminal.status. Sin el feed (solo tests sin Kafka) el tablero queda
      * vacio y al dia: todas operan, y se avisa en cada arranque.

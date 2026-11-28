@@ -52,4 +52,29 @@ public final class GrpcTls {
         NettyChannelBuilder b = NettyChannelBuilder.forTarget(target);
         return material == null ? b.usePlaintext() : b.sslContext(client(material));
     }
+
+    /**
+     * Conecta el canal y espera a que quede READY (handshake TCP + mTLS hecho), hasta {@code max}. Para el warm-up
+     * antes de aceptar trafico (spec preparacion-m4): sin efectos, no llama a ningun RPC.
+     *
+     * @throws java.util.concurrent.TimeoutException si no quedo READY a tiempo (el servidor no esta, o rechaza el TLS)
+     */
+    public static void connect(io.grpc.ManagedChannel channel, java.time.Duration max)
+            throws java.util.concurrent.TimeoutException, InterruptedException {
+        long deadline = System.nanoTime() + max.toNanos();
+        io.grpc.ConnectivityState state = channel.getState(true);
+        while (state != io.grpc.ConnectivityState.READY) {
+            long left = deadline - System.nanoTime();
+            // TRANSIENT_FAILURE: el servidor no esta o rechazo el TLS. Se falla enseguida (no se espera el backoff):
+            // en el Compose el cliente arranca recien con el servidor sano, y en tests sin servidor no suma 30 s.
+            if (left <= 0 || state == io.grpc.ConnectivityState.SHUTDOWN
+                    || state == io.grpc.ConnectivityState.TRANSIENT_FAILURE) {
+                throw new java.util.concurrent.TimeoutException("canal gRPC en " + state);
+            }
+            java.util.concurrent.CountDownLatch changed = new java.util.concurrent.CountDownLatch(1);
+            channel.notifyWhenStateChanged(state, changed::countDown);
+            changed.await(left, java.util.concurrent.TimeUnit.NANOSECONDS);
+            state = channel.getState(true);
+        }
+    }
 }

@@ -332,8 +332,8 @@ etapa_dast() {
   # Entorno desde cero: lo que se prueba es exactamente lo que levanta el Compose.
   "${SWITCH_COMPOSE[@]}" down -v >/dev/null 2>&1
   "${SWITCH_COMPOSE[@]}" up -d --wait > "$OUT/compose-up.log" 2>&1 || { tail -20 "$OUT/compose-up.log"; return 1; }
-  # Calentamiento: la primera autorizacion despues de un arranque en frio puede superar el deadline (agent-log s6).
-  DEMO_SIN_BUILD=1 bash scripts/demo.sh > "$OUT/demo-calentamiento.log" 2>&1
+  # Sin demo de calentamiento: los servicios no quedan sanos (readiness) hasta terminar su warm-up, asi que el primer
+  # retiro despues de un arranque en frio tiene que aprobarse (spec preparacion-m4, W3).
   DEMO_SIN_BUILD=1 bash scripts/demo.sh > "$OUT/demo.log" 2>&1 || { tail -20 "$OUT/demo.log"; return 1; }
   if ! grep -q "rc=00" "$OUT/demo.log" || grep -E "stan=.* rc=(91|96)" "$OUT/demo.log"; then
     nota "el demo no aprobo los retiros"; return 1

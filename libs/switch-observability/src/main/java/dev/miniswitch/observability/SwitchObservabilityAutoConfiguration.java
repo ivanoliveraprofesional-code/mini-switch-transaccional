@@ -24,6 +24,21 @@ public class SwitchObservabilityAutoConfiguration {
     }
 
     /**
+     * Warm-up antes de aceptar trafico (spec preparacion-m4): las {@link WarmUp} de cada servicio.
+     * {@code switch.warmup.enabled=false} lo apaga (p. ej. una herramienta); {@code switch.warmup.budget} (60 s).
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "switch.warmup.enabled",
+            havingValue = "true", matchIfMissing = true)
+    WarmUpRunner switchWarmUpRunner(ObjectProvider<WarmUp> tasks,
+                                    ObjectProvider<io.micrometer.core.instrument.MeterRegistry> meters,
+                                    org.springframework.core.env.Environment env) {
+        return new WarmUpRunner(tasks.orderedStream().toList(),
+                env.getProperty("switch.warmup.budget", java.time.Duration.class, java.time.Duration.ofSeconds(60)),
+                meters.getIfAvailable());
+    }
+
+    /**
      * Sin trazas ni metricas HTTP de /actuator: health checks cada 15 s y el scrape de Prometheus taparian las trazas de
      * las transacciones en Tempo y gastarian presupuesto de muestreo.
      */
