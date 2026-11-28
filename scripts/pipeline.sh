@@ -105,6 +105,20 @@ preparar() {
 
 acotar() { local v=$1; (( v < $2 )) && v=$2; (( v > $3 )) && v=$3; echo "$v"; }
 
+# Windows: que la maquina no se suspenda por inactividad en medio de una corrida (paso: se durmio a los 10 min y la
+# corrida quedo congelada 8 h). SetThreadExecutionState vale mientras vive el proceso de PowerShell, que termina solo
+# cuando muere este script (lo vigila por su PID de Windows), aunque lo maten. La pantalla si puede apagarse.
+mantener_despierta() {
+  command -v powershell.exe >/dev/null 2>&1 || return 0
+  local yo
+  yo=$(cat "/proc/$$/winpid" 2>/dev/null) || return 0
+  powershell.exe -NoProfile -NonInteractive -Command "
+    \$k = Add-Type -Name Energia -Namespace Pipeline -PassThru -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'
+    [void]\$k::SetThreadExecutionState([uint32]'0x80000001')
+    while (Get-Process -Id $yo -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 20 }" >/dev/null 2>&1 &
+  nota "la maquina no se suspende mientras corre el pipeline"
+}
+
 # en_paralelo <max> <cmd...>: lanza en segundo plano sin pasar de <max> trabajos vivos de este shell.
 en_paralelo() {
   local max=$1; shift
@@ -451,6 +465,7 @@ terminar() {   # terminar <etapa> <rc>
 }
 
 preparar
+mantener_despierta
 inicio=$SECONDS
 declare -A PID T0
 pendientes=("${pedidas[@]}")
