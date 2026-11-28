@@ -69,6 +69,11 @@
       <artifactId>switch-tls-testing</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>com.code-intelligence</groupId>
+      <artifactId>jazzer-junit</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>

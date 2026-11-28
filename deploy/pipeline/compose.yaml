@@ -39,6 +39,11 @@ services:
       SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:?}
       # Docker Desktop: el chequeo de vm.max_map_count de Elasticsearch no aplica a una instancia local de un nodo.
       SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+      # Heaps fijos por proceso (ADR 0028): web, motor de analisis y Elasticsearch embebido. Con menos que esto el
+      # Elasticsearch se vuelve inestable. Tope total del contenedor: 2 GB (antes 3). La etapa lo apaga al terminar.
+      SONAR_WEB_JAVAOPTS: "-Xms256m -Xmx512m"
+      SONAR_CE_JAVAOPTS: "-Xms256m -Xmx512m"
+      SONAR_SEARCH_JAVAOPTS: "-Xms768m -Xmx768m"
     volumes:
       - sonar-data:/opt/sonarqube/data
       - sonar-extensions:/opt/sonarqube/extensions
@@ -48,7 +53,7 @@ services:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /api/system/status HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
       interval: 10s
       retries: 60
-    mem_limit: 3g
+    mem_limit: 2g
     restart: unless-stopped
 
   faraday-db:

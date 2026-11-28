@@ -54,6 +54,20 @@ class IsoMessagesTest {
         assertThat(fr.toString()).doesNotContain("4111111111111111");
     }
 
+    /** Regresion del fuzzing (ADR 0028): el mismo MAC escrito en minusculas es otro mensaje y no verifica. */
+    @Test
+    void unMacConOtraCodificacionHexNoVerifica() throws Exception {
+        byte[] raw = auth.signAndPack(sample0200(), tak);
+        String s = new String(raw, StandardCharsets.ISO_8859_1);
+        String mac = s.substring(s.length() - 16);
+        assertThat(mac).matches("[0-9A-F]{16}");
+        String alterado = s.substring(0, s.length() - 16) + mac.toLowerCase(java.util.Locale.ROOT);
+        org.junit.jupiter.api.Assumptions.assumeTrue(!alterado.equals(s), "MAC sin letras: nada que probar");
+        byte[] tampered = alterado.getBytes(StandardCharsets.ISO_8859_1);
+        assertThat(auth.verify(tampered, IsoCodec.unpack(tampered), tak)).isFalse();
+        assertThat(auth.verify(raw, IsoCodec.unpack(raw), tak)).isTrue();
+    }
+
     @Test
     void cambiarElMontoEnTransitoInvalidaElMac() throws Exception {
         byte[] raw = auth.signAndPack(sample0200(), tak);

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pipeline de verificacion completo del switch (ADR 0028). Un solo comando:
 #
-#   scripts/pipeline.sh                    # todas las etapas, en orden
-#   scripts/pipeline.sh tests sonar        # solo esas etapas
+#   scripts/pipeline.sh                    # todas las etapas, en orden (chequeo final antes de un merge)
+#   scripts/pipeline.sh tests sonar        # solo esas etapas (el modo normal de trabajo)
 #   scripts/pipeline.sh --lista            # etapas disponibles
 #
 # Etapas (cada una con su propio criterio de corte; el pipeline corre todas y falla si alguna fallo):
@@ -14,8 +14,10 @@
 #   sonar         SonarQube: bugs, vulnerabilidades, hotspots, code smells, duplicacion y cobertura con quality gate
 #   dependencias  trivy: vulnerabilidades conocidas de las dependencias (SCA)
 #   config        trivy: Dockerfile y Compose (IaC)
-#   imagenes      construccion de las imagenes + trivy sobre cada una
-#   dast          entorno Compose desde cero, demo de humo y OWASP ZAP contra la API publica (HTTPS)
+#   imagenes      construccion de las imagenes (servicios y broker Kafka) + trivy sobre cada una
+#   fuzz          Jazzer (guiado por cobertura) sobre el framing, el parser ISO 8583 y el procesador del gateway
+#   dast          entorno Compose desde cero, demo de humo, OWASP ZAP baseline (pasivo) y escaneo ACTIVO de todas las
+#                 APIs HTTP con su OpenAPI y el certificado de cliente de la identidad que cada una permite
 #   faraday       consolida los reportes de todas las etapas en un workspace de Faraday por corrida
 #
 # Requisitos: Docker, JDK 21 (JAVA_HOME) y elan/lake (PATH o ELAN_HOME). Reportes en target/pipeline/.
@@ -25,7 +27,7 @@ cd "$(dirname "$0")/.."
 # conversion de rutas del classpath.
 docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
 
-ETAPAS=(secretos lean tests sast sonar dependencias config imagenes dast faraday)
+ETAPAS=(secretos lean tests sast sonar dependencias config imagenes fuzz dast faraday)
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -132,6 +134,10 @@ etapa_sonar() {
   nota "$(sed -E 's/.*"measures":\[(.*)\].*/\1/; s/\{"metric":"([a-z_]+)","value":"([^"]+)"[^}]*\}/\1=\2/g' "$OUT/sonar-medidas.json")"
   nota "detalle: $SONAR_URL/dashboard?id=mini-switch"
   [[ $rc -eq 0 ]] || tail -20 "$OUT/sonar.log"
+  # En reposo no consume memoria (ADR 0028): los datos quedan en sus volumenes. Para ver el tablero despues:
+  #   docker compose -f deploy/pipeline/compose.yaml --env-file deploy/pipeline/.env up -d sonarqube
+  "${PIPE_COMPOSE[@]}" stop sonarqube sonar-db >/dev/null 2>&1
+  nota "SonarQube apagado (resultados en $OUT/sonar-*.json)"
   return $rc
 }
 
@@ -179,12 +185,60 @@ etapa_config() {
 etapa_imagenes() {
   docker buildx bake > "$OUT/bake.log" 2>&1 || { tail -20 "$OUT/bake.log"; return 1; }
   local s rc=0
-  for s in "${SERVICIOS[@]}"; do
+  for s in "${SERVICIOS[@]}" kafka; do
     docker run --rm -v trivy-cache:/root/.cache -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:/src" "$TRIVY" \
       image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json \
       --output "/src/$OUT/trivy-imagen-$s.json" "mini-switch/$s:0.1.0-SNAPSHOT" || { nota "$s: vulnerabilidades"; rc=1; }
   done
   return $rc
+}
+
+# Fuzzing guiado por cobertura (Jazzer, ADR 0028) de lo que ZAP no ve: el 8583. Cada objetivo corre su presupuesto de
+# tiempo; los hallazgos quedan en src/test/resources/.../*Inputs (corpus de regresion que la etapa tests vuelve a correr).
+etapa_fuzz() {
+  JAZZER_FUZZ=1 ./mvnw -B -ntp -pl services/acquirer-gateway,libs/iso8583 -am test -Djacoco.skip=true \
+    -Dtest='*FuzzTest' -Dsurefire.failIfNoSpecifiedTests=false \
+    > "$OUT/fuzz.log" 2>&1
+  local rc=$?
+  nota "$(grep -cE 'Tests run:.*Fail' "$OUT/fuzz.log") reportes; ejecuciones: $(grep -oE '#[0-9]+.*DONE' "$OUT/fuzz.log" | tail -3 | tr '\n' ' ')"
+  [[ $rc -eq 0 ]] || grep -E "FAIL|Exception|==" "$OUT/fuzz.log" | head -20
+  return $rc
+}
+
+# --- ZAP activo ----------------------------------------------------------------------------------------------------
+# Cada API con la identidad que permite (ADR 0018) y su OpenAPI del puerto de management. El certificado va a ZAP en
+# PKCS#12 con una clave al azar de esta corrida (los archivos quedan en target/, fuera de git).
+ZAP_P12_PASSWORD=""
+zap_identidad() {   # zap_identidad <identidad> -> $OUT/zap/<identidad>.p12
+  [[ -n "$ZAP_P12_PASSWORD" ]] || ZAP_P12_PASSWORD=$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+  mkdir -p "$OUT/zap"
+  openssl pkcs12 -export -in "deploy/compose/pki/$1/cert.pem" -inkey "deploy/compose/pki/$1/key.pem" -name zap \
+    -out "$OUT/zap/$1.p12" -passout "pass:$ZAP_P12_PASSWORD" 2>/dev/null
+}
+
+# zap_api <nombre> <servicio> <puerto de negocio> <identidad o -> : escaneo activo; falla con riesgo medio o alto
+zap_api() {
+  local nombre=$1 svc=$2 port=$3 id=$4 cert=()
+  if [[ "$id" != "-" ]]; then
+    zap_identidad "$id"
+    cert=(-config network.clientCertificates.use=true -config "network.clientCertificates.pkcs12.file=/zap/wrk/$id.p12"
+          -config "network.clientCertificates.pkcs12.password=$ZAP_P12_PASSWORD"
+          -config network.clientCertificates.pkcs12.index=0 -config network.clientCertificates.pkcs12.store=true)
+  fi
+  docker run --rm --network mini-switch_obs -v "$ROOT/$OUT/zap:/zap/wrk:rw" -v "$ROOT/deploy/pipeline:/zap/cfg:ro" \
+    "$ZAP" zap-api-scan.py -t "http://$svc:8081/actuator/openapi" -f openapi -O "https://$svc:$port" \
+    -c /zap/cfg/zap-baseline.conf -I -J "api-$nombre.json" -x "api-$nombre.xml" -r "api-$nombre.html" \
+    -z "${cert[*]} -config scanner.maxScanDurationInMins=${ZAP_MINUTOS:-4} -config scanner.maxRuleDurationInMins=1" \
+    > "$OUT/zap/api-$nombre.log" 2>&1
+  local rc=$? graves=0
+  [[ -s "$OUT/zap/api-$nombre.json" ]] || { nota "$nombre: ZAP no genero reporte (rc=$rc)"; tail -5 "$OUT/zap/api-$nombre.log"; return 1; }
+  graves=$(grep -cE '"riskcode": *"(2|3)"' "$OUT/zap/api-$nombre.json")
+  nota "$nombre ($svc como ${id/-/sin certificado}): $(grep -c '"pluginid"' "$OUT/zap/api-$nombre.json") alertas, $graves de riesgo medio o alto, $(grep -oE 'FAIL-NEW: [0-9]+' "$OUT/zap/api-$nombre.log")"
+  if [[ $graves -gt 0 ]]; then
+    grep -oE '"alert": *"[^"]+"|"riskcode": *"[23]"' "$OUT/zap/api-$nombre.json" | paste - - | grep -E '"[23]"' | sort -u | head -10
+    return 1
+  fi
+  [[ $rc -le 2 ]]   # 0 = ok, 2 = solo avisos (con -I); 1 = una regla FAIL de zap-baseline.conf
 }
 
 etapa_dast() {
@@ -209,6 +263,15 @@ etapa_dast() {
   local rc=$?
   grep -E "^(FAIL|WARN-NEW|PASS):" "$OUT/zap.log" | awk '{print $1}' | sort | uniq -c | sed 's/^/    /'
   grep -E "^FAIL" "$OUT/zap.log" | head -10
+  # Escaneo ACTIVO de todas las APIs, cada una con la identidad que permite (ADR 0028).
+  zap_api qr-wallet       qr-service     8092 -                  || rc=1
+  zap_api qr-terminal     qr-service     8092 ATM00001           || rc=1
+  zap_api qr-interna      qr-service     8092 clearing-recon     || rc=1
+  zap_api recon-ops       clearing-recon 8093 ops                || rc=1
+  zap_api recon-terminal  clearing-recon 8093 ATM00001           || rc=1
+  zap_api vault-gateway   token-vault    8091 acquirer-gateway   || rc=1
+  zap_api vault-emisor    token-vault    8091 issuer-authorizer  || rc=1
+  rm -f "$OUT"/zap/*.p12
   return $rc
 }
 
@@ -225,7 +288,7 @@ etapa_faraday() {
     -d "{\"name\":\"$ws\",\"description\":\"Pipeline $RUN_ID\"}" >/dev/null || { nota "no se pudo crear el workspace"; return 1; }
   csrf=$(faraday_api "$FARADAY_URL/_api/session" | sed -E 's/.*"csrf_token":"([^"]+)".*/\1/')
   local f subidos=0 rc=0
-  for f in gitleaks.json semgrep.json trivy-dependencias.json trivy-config.json trivy-imagen-*.json zap.xml; do
+  for f in gitleaks.json semgrep.json trivy-dependencias.json trivy-config.json trivy-imagen-*.json zap.xml zap/api-*.xml; do
     for path in "$OUT"/$f; do
       [[ -s "$path" ]] || continue
       if faraday_api -X POST "$FARADAY_URL/_api/v3/ws/$ws/upload_report" -F "csrf_token=$csrf" \
@@ -237,6 +300,11 @@ etapa_faraday() {
     done
   done
   nota "$subidos reportes en el workspace $ws: $FARADAY_URL/#/ws/$ws"
+  # En reposo no consume memoria (ADR 0028). Para revisar el workspace:
+  #   docker compose -f deploy/pipeline/compose.yaml --env-file deploy/pipeline/.env up -d faraday-server faraday-worker
+  sleep 20   # upload_report es asincronico: que el worker termine de procesar antes de apagar
+  "${PIPE_COMPOSE[@]}" stop faraday-worker faraday-server faraday-redis faraday-db >/dev/null 2>&1
+  nota "Faraday apagado (para verlo: docker compose -f deploy/pipeline/compose.yaml up -d faraday-server faraday-worker)"
   return $rc
 }
 

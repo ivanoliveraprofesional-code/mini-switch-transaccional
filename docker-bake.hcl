@@ -5,7 +5,8 @@ variable "VERSION"  { default = "0.1.0-SNAPSHOT" }
 variable "REVISION" { default = "unknown" }
 
 group "default" {
-  targets = ["acquirer-gateway", "token-vault", "switch-router", "issuer-authorizer", "qr-service", "clearing-recon"]
+  targets = ["acquirer-gateway", "token-vault", "switch-router", "issuer-authorizer", "qr-service", "clearing-recon",
+             "kafka"]
 }
 
 target "_base" {
@@ -45,4 +46,13 @@ target "clearing-recon" {
   inherits = ["_base"]
   args     = { SERVICE = "clearing-recon", PORTS = "8093 8081" }
   tags     = ["${REGISTRY}/clearing-recon:${VERSION}"]
+}
+
+// Broker Kafka con el principal builder SPIFFE (ADR 0018 etapa 3). Otro Dockerfile: no es un servicio Spring Boot.
+target "kafka" {
+  context    = "."
+  dockerfile = "docker/kafka.Dockerfile"
+  platforms  = ["linux/amd64"]
+  attest     = ["type=provenance,mode=max", "type=sbom"]
+  tags       = ["${REGISTRY}/kafka:${VERSION}"]
 }

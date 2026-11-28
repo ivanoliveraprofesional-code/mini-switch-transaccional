@@ -45,6 +45,14 @@ public final class MessageAuthentication {
             return false;
         }
         byte[] mac = parsed.getBytes(macField);
+        // El MAC viaja en hex y jPOS acepta minusculas al decodificarlo: "fA" y "FA" dan los mismos bytes, y como el MAC
+        // no se firma a si mismo, el mismo mensaje con otra codificacion del MAC pasaria. Solo vale la canonica
+        // (mayusculas, como la genera signAndPack). Lo encontro el fuzzing (Iso8583FuzzTest, ADR 0028).
+        byte[] packedMac = Arrays.copyOfRange(raw, raw.length - PACKED_MAC_LENGTH, raw.length);
+        if (mac == null || !Arrays.equals(packedMac, java.util.HexFormat.of().withUpperCase().formatHex(mac)
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
+            return false;
+        }
         byte[] input = Arrays.copyOf(raw, raw.length - PACKED_MAC_LENGTH);
         return macService.verifyMac(key, input, mac);
     }

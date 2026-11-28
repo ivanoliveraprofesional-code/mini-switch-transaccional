@@ -72,3 +72,4 @@ docker-compose.override.yml
 
 # --- PKI local de mTLS (scripts/dev-pki.sh, ADR 0018): nunca a git ---------------
 deploy/compose/pki/
+.cifuzz-corpus/
