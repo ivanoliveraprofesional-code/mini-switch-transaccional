@@ -195,6 +195,12 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
     }
 
     @Override
+    public Optional<PinReference> pinReference(String panToken) {
+        CardAccount ca = cards.get(panToken);
+        return ca == null ? Optional.empty() : ca.pin();
+    }
+
+    @Override
     public Optional<CardAccount> lockCardAccount(String panToken) {
         return Optional.ofNullable(cards.get(panToken));
     }

@@ -100,10 +100,29 @@ public final class AuthorizationEngine {
         if (req.isReversal() || req.isAdvice() || req.isCredit()) {
             throw new IllegalArgumentException("un reverso, advice o credito no se autoriza: " + req.mti());
         }
-        return tx.inTransaction(() -> process(req));
+        // El PIN se verifica contra el vault ANTES de abrir la transaccion (spec M4): la llamada HTTP (~230 ms en el
+        // Compose) no retiene la fila de idempotencia ni el lock de la cuenta. La decision se toma adentro, igual que
+        // antes (orden de reglas, intentos, 75, 96): el resultado del vault es un dato, como en el modelo Lean.
+        PinPrecheck pre = precheckPin(req);
+        return tx.inTransaction(() -> process(req, pre));
     }
 
-    private AuthorizationResponse process(AuthorizationRequest req) {
+    /** Resultado del vault para el PVV vigente al verificar ({@code null}: no hubo verificacion previa). */
+    private record PinPrecheck(String pvv, int pvki, PinVerification.Result result) {
+    }
+
+    private PinPrecheck precheckPin(AuthorizationRequest req) {
+        if (req.pinBlockUnderZpk() == null) {
+            return null;
+        }
+        return store.pinReference(req.panToken().value())
+                .filter(ref -> !ref.blocked())
+                .map(ref -> new PinPrecheck(ref.pvv(), ref.pvki(),
+                        pins.verify(req.panToken().value(), req.pinBlockUnderZpk(), ref.pvv(), ref.pvki())))
+                .orElse(null);
+    }
+
+    private AuthorizationResponse process(AuthorizationRequest req, PinPrecheck pre) {
         IdempotencyKey key = req.idempotencyKey();
         String fingerprint = req.fingerprint();
         IssuerStore.ClaimResult claim = store.claim(key, fingerprint, req.rrn());
@@ -115,13 +134,13 @@ public final class AuthorizationEngine {
             log.warn("colision de clave de idempotencia {} con distinto contenido: 94 sin efecto", key);
             return AuthorizationResponse.declined(ResponseCode.DUPLICATE_TRANSMISSION, req);
         }
-        Decision decision = decide(req);
+        Decision decision = decide(req, pre);
         store.complete(key, decision.response(), decision.holdId());
         log.info("autorizacion {} rrn={} -> {}", key, req.rrn(), decision.response().responseCode().code());
         return decision.response();
     }
 
-    private Decision decide(AuthorizationRequest req) {
+    private Decision decide(AuthorizationRequest req, PinPrecheck pre) {
         TransactionType type = req.transactionType();
         long amount = req.amount().minorUnits();
         if (type == TransactionType.DEPOSIT) {
@@ -139,7 +158,7 @@ public final class AuthorizationEngine {
         if (!ca.cardActive() || !ca.accountActive() || !ca.currency().equals(req.amount().currency())) {
             return Decision.of(AuthorizationResponse.declined(ResponseCode.TRANSACTION_NOT_PERMITTED, req));
         }
-        Optional<ResponseCode> pinFailure = checkPin(ca, req);
+        Optional<ResponseCode> pinFailure = checkPin(ca, req, pre);
         if (pinFailure.isPresent()) {
             return Decision.of(AuthorizationResponse.declined(pinFailure.get(), req));
         }
@@ -177,7 +196,7 @@ public final class AuthorizationEngine {
      * intento (55, o 75 si llega al maximo); correcto → resetea el contador. Si el servicio del CDE no responde → 96:
      * nunca se aprueba sin verificar (seguridad antes que disponibilidad).
      */
-    private Optional<ResponseCode> checkPin(CardAccount ca, AuthorizationRequest req) {
+    private Optional<ResponseCode> checkPin(CardAccount ca, AuthorizationRequest req, PinPrecheck pre) {
         PinReference ref = ca.pin().orElse(null);
         if (ref == null) {
             return Optional.empty();
@@ -185,9 +204,15 @@ public final class AuthorizationEngine {
         if (ref.blocked()) {
             return Optional.of(ResponseCode.PIN_TRIES_EXCEEDED);
         }
-        PinVerification.Result result = req.pinBlockUnderZpk() == null
-                ? PinVerification.Result.MISMATCH
-                : pins.verify(ca.panToken(), req.pinBlockUnderZpk(), ref.pvv(), ref.pvki());
+        PinVerification.Result result;
+        if (req.pinBlockUnderZpk() == null) {
+            result = PinVerification.Result.MISMATCH;
+        } else if (pre != null && pre.pvv().equals(ref.pvv()) && pre.pvki() == ref.pvki()) {
+            result = pre.result(); // verificado afuera contra este mismo PVV
+        } else {
+            // sin verificacion previa o el PVV cambio en el medio (re-PIN): se verifica aca, como antes
+            result = pins.verify(ca.panToken(), req.pinBlockUnderZpk(), ref.pvv(), ref.pvki());
+        }
         return switch (result) {
             case MATCH -> {
                 if (ref.failedTries() > 0) {

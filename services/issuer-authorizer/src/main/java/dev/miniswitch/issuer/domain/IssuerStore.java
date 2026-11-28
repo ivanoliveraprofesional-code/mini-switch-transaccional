@@ -77,6 +77,12 @@ public interface IssuerStore {
     /** Resultado de la verificacion de PIN: exito resetea el contador, fallo lo incrementa. */
     void recordPinResult(String panToken, boolean success);
 
+    /**
+     * PVV de la tarjeta SIN lock (fuera de la transaccion): para verificar el PIN contra el vault antes de abrirla
+     * (spec M4). La decision se toma igual adentro, con la fila lockeada.
+     */
+    Optional<PinReference> pinReference(String panToken);
+
     /** Busca tarjeta + cuenta de cliente y bloquea la cuenta hasta el fin de la transaccion. */
     Optional<CardAccount> lockCardAccount(String panToken);
 

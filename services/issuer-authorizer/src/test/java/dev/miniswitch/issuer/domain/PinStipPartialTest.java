@@ -56,6 +56,54 @@ class PinStipPartialTest {
 
     // ------------------------------------------------------------------ PIN
 
+    /**
+     * Spec M4: el PIN se verifica contra el vault con la transaccion CERRADA (la llamada HTTP no retiene locks). Las
+     * reglas no cambian: correcto aprueba, incorrecto 55 y suma un intento.
+     */
+    @Test
+    void p0_elPinSeVerificaFueraDeLaTransaccionYLasReglasNoCambian() {
+        java.util.concurrent.atomic.AtomicBoolean enTx = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger llamadasEnTx = new java.util.concurrent.atomic.AtomicInteger();
+        TransactionRunner tx = new TransactionRunner() {
+            @Override
+            public <T> T inTransaction(java.util.function.Supplier<T> work) {
+                enTx.set(true);
+                try {
+                    return store.inTransaction(work);
+                } finally {
+                    enTx.set(false);
+                }
+            }
+        };
+        PinVerification pins = (token, block, pvv, pvki) -> {
+            if (enTx.get()) {
+                llamadasEnTx.incrementAndGet();
+            }
+            return OK.equals(block) ? PinVerification.Result.MATCH : PinVerification.Result.MISMATCH;
+        };
+        AuthorizationEngine e = new AuthorizationEngine(store, tx, clock, () -> "AUTH01", pins);
+        assertThat(e.authorize(withdrawal("000901", 1_000, OK)).responseCode()).isEqualTo(ResponseCode.APPROVED);
+        assertThat(e.authorize(withdrawal("000902", 1_000, BAD)).responseCode()).isEqualTo(ResponseCode.INCORRECT_PIN);
+        assertThat(store.pinTries(TOKEN)).isEqualTo(1);
+        assertThat(llamadasEnTx).as("ninguna llamada al vault con la transaccion abierta").hasValue(0);
+    }
+
+    @Test
+    void p0b_siElPvvCambiaEntreLaVerificacionYLaTransaccionSeVuelveAVerificarAdentro() {
+        java.util.concurrent.atomic.AtomicInteger llamadas = new java.util.concurrent.atomic.AtomicInteger();
+        PinVerification pins = (token, block, pvv, pvki) -> {
+            if (llamadas.incrementAndGet() == 1) {
+                store.addCardWithPin(TOKEN, ACC, 50_000, "9999"); // re-PIN en el medio
+            }
+            return "9999".equals(pvv) && OK.equals(block) ? PinVerification.Result.MATCH
+                    : PinVerification.Result.MISMATCH;
+        };
+        AuthorizationEngine e = new AuthorizationEngine(store, store, clock, () -> "AUTH01", pins);
+        assertThat(e.authorize(withdrawal("000903", 1_000, OK)).responseCode())
+                .as("se decide con el PVV vigente en la transaccion").isEqualTo(ResponseCode.APPROVED);
+        assertThat(llamadas).hasValue(2);
+    }
+
     @Test
     void p1_pinCorrectoApruebaYPinIncorrectoResponde55SinMoverDinero() {
         assertThat(engine.authorize(withdrawal("000001", 1_000, OK)).responseCode()).isEqualTo(ResponseCode.APPROVED);

@@ -32,7 +32,12 @@ public class AuthRequestListener {
         this.telemetry = telemetry;
     }
 
-    @KafkaListener(topics = Topics.AUTH_REQUESTS, groupId = "switch-router")
+    /**
+     * Un consumidor por particion de auth.requests (24 por defecto, deploy/compose/kafka/init.sh): cada uno llama al
+     * emisor en serie, asi que la concurrencia es el techo de TPS del router (spec M4).
+     */
+    @KafkaListener(topics = Topics.AUTH_REQUESTS, groupId = "switch-router",
+            concurrency = "${router.requests-concurrency:24}")
     @SendTo
     public String onRequest(String payload) throws JacksonException {
         AuthorizationRequest req = json.readValue(payload, AuthorizationRequest.class);

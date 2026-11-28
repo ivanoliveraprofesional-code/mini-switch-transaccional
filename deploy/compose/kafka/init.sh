@@ -27,10 +27,18 @@ ssl.enabled.protocols=TLSv1.3
 EOF
 
 until "$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --list >/dev/null 2>&1; do sleep 2; done
-for t in auth.requests auth.responses auth.reversals auth.advices ledger.events; do
+for t in auth.responses auth.reversals auth.advices ledger.events; do
   "$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --create --if-not-exists \
     --topic "$t" --partitions 3 --replication-factor 1
 done
+# auth.requests: el router procesa cada particion en serie contra el emisor, asi que las particiones son el techo de
+# concurrencia (spec M4: con 3 la carga medio 5 TPS). El orden por tarjeta se mantiene (clave = token).
+requests_partitions=${AUTH_REQUESTS_PARTITIONS:-24}
+"$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --create --if-not-exists \
+  --topic auth.requests --partitions "$requests_partitions" --replication-factor 1
+# Un topic de una version anterior (3 particiones) se amplia; nunca se achica.
+"$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --alter --topic auth.requests \
+  --partitions "$requests_partitions" >/dev/null 2>&1 || true
 # Estado de las terminales: compactado (la ultima foto por terminal es su estado) y sin borrado por tiempo.
 "$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --create --if-not-exists   --topic terminal.status --partitions 3 --replication-factor 1   --config cleanup.policy=compact --config retention.ms=-1 --config min.compaction.lag.ms=60000
 for t in auth.reversals.DLT auth.advices.DLT; do

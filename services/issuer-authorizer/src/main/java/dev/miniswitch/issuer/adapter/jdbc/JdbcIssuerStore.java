@@ -334,6 +334,14 @@ public class JdbcIssuerStore implements IssuerStore {
     }
 
     @Override
+    public Optional<dev.miniswitch.issuer.domain.PinReference> pinReference(String panToken) {
+        return jdbc.sql("SELECT pvv, pvki, failed_tries FROM card_pin WHERE pan_token = :t").param("t", panToken)
+                .query((rs, i) -> new dev.miniswitch.issuer.domain.PinReference(rs.getString("pvv"), rs.getInt("pvki"),
+                        rs.getInt("failed_tries")))
+                .optional();
+    }
+
+    @Override
     public void enqueue(OutboxEvent e) {
         try {
             jdbc.sql("""
