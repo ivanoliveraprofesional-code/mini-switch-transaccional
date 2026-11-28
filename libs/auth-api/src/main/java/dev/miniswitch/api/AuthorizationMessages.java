@@ -36,14 +36,22 @@ public final class AuthorizationMessages {
                 .build();
     }
 
+    /**
+     * Valida en la frontera: un request cuya clave de idempotencia (terminal, STAN, fecha local, MTI) o huella no se
+     * pueden calcular se rechaza aca con {@link IllegalArgumentException} (el servidor responde INVALID_ARGUMENT), y no
+     * adentro del motor y de su transaccion. Lo encontro {@code IssuerGrpcRobustezProperties} (ADR 0028).
+     */
     public static AuthorizationRequest fromProto(AuthorizeRequest p) {
-        return new AuthorizationRequest(
+        AuthorizationRequest r = new AuthorizationRequest(
                 p.getMti(), p.getProcessingCode(), new PanToken(p.getPanToken()),
                 Money.of(p.getAmountMinor(), p.getCurrency()),
                 emptyToNull(p.getTransmissionDateTime()), p.getStan(), emptyToNull(p.getLocalTime()),
                 p.getLocalDate(), p.getRrn(), p.getTerminalId(),
                 emptyToNull(p.getCardAcceptorId()), emptyToNull(p.getPinBlockUnderZpk()),
                 p.hasReplacementAmountMinor() ? p.getReplacementAmountMinor() : null);
+        r.idempotencyKey();
+        r.fingerprint();
+        return r;
     }
 
     public static AuthorizeResponse toProto(AuthorizationResponse r) {
