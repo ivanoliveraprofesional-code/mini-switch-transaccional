@@ -97,6 +97,9 @@ class ClearingReconIT {
         r.add("recon.ledger.user", () -> "recon_ro");
         r.add("recon.ledger.password", () -> "recon_ro_it");
         r.add("recon.clearing.dir", () -> clearingDir.toString());
+        // Sin Kafka en este test: el estado de terminales queda en el proceso (ADR 0030).
+        r.add("recon.terminal-status-enabled", () -> "false");
+        r.add("switch.kafka.password", () -> "sin-kafka-en-este-test");
     }
 
     @BeforeAll
@@ -235,6 +238,9 @@ class ClearingReconIT {
             assertThat(((Map<?, ?>) e).get("kind")).isEqualTo("DEBITO_SIN_DISPENSADO");
             assertThat(((Map<?, ?>) e).get("stan")).isEqualTo("000002");
         });
+        // D6 (ADR 0030): UNA diferencia de dinero no alcanza para poner la terminal en cuarentena (umbral 2).
+        assertThat(http().get().uri("/internal/v1/terminals/ATM00001").retrieve().body(Map.class).get("status"))
+                .isEqualTo("ACTIVE");
 
         // repetible: nada nuevo que capturar, mismo archivo
         Map<?, ?> again = http().post().uri("/internal/v1/clearing/2026-11-25/run").retrieve().body(Map.class);
@@ -267,5 +273,26 @@ class ClearingReconIT {
         assertThat(run.get("chainValid")).isEqualTo(false);
         assertThat(Files.exists(clearingDir.resolve("clearing-20261125.csv"))).isFalse();
         assertThat(store.exceptionsOf(D)).extracting(e -> e.kind()).containsExactly("LEDGER_INVALIDO");
+    }
+
+    /** T11 (spec terminal comprometida): solo operaciones pone en cuarentena y libera, siguiendo la maquina de estados. */
+    @Test
+    void soloOperacionesPoneEnCuarentenaYLiberaUnaTerminal() {
+        RestClient atm = http(pki.terminal("ATM00007"));
+        assertThatThrownBy(() -> atm.post().uri("/internal/v1/terminals/ATM00007/release").retrieve()
+                .toBodilessEntity()).hasMessageContaining("403");
+        assertThatThrownBy(() -> atm.get().uri("/internal/v1/terminals/ATM00007").retrieve().toBodilessEntity())
+                .hasMessageContaining("403");
+        assertThatThrownBy(() -> http().post().uri("/internal/v1/terminals/ATM00007/release").retrieve()
+                .toBodilessEntity()).as("release de una terminal activa: transicion invalida").hasMessageContaining("409");
+        assertThat(http().post().uri("/internal/v1/terminals/ATM00007/quarantine").retrieve().body(Map.class)
+                .get("status")).isEqualTo("QUARANTINED");
+        Map<?, ?> view = http().get().uri("/internal/v1/terminals/ATM00007").retrieve().body(Map.class);
+        assertThat(view.get("status")).isEqualTo("QUARANTINED");
+        assertThat(view.get("reasons")).isEqualTo(List.of("OPS"));
+        assertThat(http().post().uri("/internal/v1/terminals/ATM00007/release").retrieve().body(Map.class)
+                .get("status")).isEqualTo("ACTIVE");
+        assertThatThrownBy(() -> http().post().uri("/internal/v1/terminals/ATM 07/quarantine").retrieve()
+                .toBodilessEntity()).hasMessageContaining("400");
     }
 }

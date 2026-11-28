@@ -53,20 +53,30 @@ class KafkaTlsDefaultsTest {
 
     @Test
     void fallaCerradaSiElServicioUsaKafkaYFaltaLaContrasena() {
-        assertThatThrownBy(() -> env(Map.of("spring.kafka.bootstrap-servers", "kafka:9092",
-                "spring.application.name", "switch-router")))
+        assertThatThrownBy(() -> KafkaTlsDefaults.verify(env(Map.of("spring.application.name", "switch-router"))))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("SWITCH_KAFKA_PASSWORD");
-        // un servicio sin Kafka no necesita la contrasena
-        assertThat(env(Map.of("spring.application.name", "token-vault"))
-                .getProperty("spring.kafka.properties.sasl.jaas.config")).isNull();
+        KafkaTlsDefaults.verify(env(Map.of("spring.application.name", "switch-router", "switch.kafka.password", "p")));
+        // sin TLS no se exige (modo inseguro de desarrollo)
+        KafkaTlsDefaults.verify(env(Map.of("switch.tls.enabled", "false")));
+        // un JAAS propio explicito tampoco
+        KafkaTlsDefaults.verify(env(Map.of("spring.kafka.properties.sasl.jaas.config", "otro;")));
+    }
+
+    @Test
+    void laContrasenaQueLlegaDespuesTambienSeUsa() {
+        // como @DynamicPropertySource en un test: la propiedad aparece despues del post-procesador
+        StandardEnvironment env = env(Map.of("spring.application.name", "qr-service"));
+        env.getPropertySources().addFirst(new MapPropertySource("tarde", Map.of("switch.kafka.password", "tarde")));
+        assertThat(env.getProperty("spring.kafka.properties.sasl.jaas.config")).contains("password=\"tarde\"");
     }
 
     @Test
     void unaContrasenaOIdentidadQueRomperiaLaConfiguracionJaasSeRechazaSinMostrarla() {
-        assertThatThrownBy(() -> env(Map.of("spring.application.name", "gw", "switch.kafka.password", "a\"b")))
-                .isInstanceOf(IllegalStateException.class).hasMessageNotContaining("a\"b");
-        assertThatThrownBy(() -> env(Map.of("spring.application.name", "gw x", "switch.kafka.password", "p")))
-                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> KafkaTlsDefaults.verify(env(Map.of("spring.application.name", "gw",
+                "switch.kafka.password", "a\"b")))).isInstanceOf(IllegalStateException.class)
+                .hasMessageNotContaining("a\"b");
+        assertThatThrownBy(() -> KafkaTlsDefaults.verify(env(Map.of("spring.application.name", "gw x",
+                "switch.kafka.password", "p")))).isInstanceOf(IllegalStateException.class);
     }
 
     @Test

@@ -91,6 +91,9 @@ class QrServiceIT {
         r.add("qr.issuer-target", () -> "localhost:" + GRPC.getPort());
         PKI.service("qr-service").springProperties().forEach((k, v) -> r.add(k, () -> v));
         r.add("qr.token-key-base64", () -> Base64.getEncoder().encodeToString(new byte[32]));
+        // Sin Kafka en este test: el tablero de terminales arranca vacio y el test lo maneja a mano (ADR 0030).
+        r.add("qr.terminal-status-enabled", () -> "false");
+        r.add("switch.kafka.password", () -> "sin-kafka-en-este-test");
     }
 
     @AfterAll
@@ -237,6 +240,29 @@ class QrServiceIT {
         // Y la terminal legitima si puede.
         assertThat(post(atm1, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.qr())).get("state"))
                 .isEqualTo("AUTHORIZED");
+    }
+
+    @Autowired
+    dev.miniswitch.terminal.TerminalStatusBoard terminals;
+
+    /** T7 (spec terminal comprometida): una terminal en cuarentena no opera por QR (403 sin efecto) hasta el release. */
+    @Test
+    void unaTerminalEnCuarentenaNoOperaPorQrHastaQueOperacionesLaLibera() {
+        var created = qrService.createWithdrawal("W-IT", 4_000, "032");
+        terminals.apply(new dev.miniswitch.terminal.TerminalStatusEvent("ATM00001",
+                dev.miniswitch.common.terminal.TerminalStatus.QUARANTINED, java.util.List.of("D2"),
+                java.time.Instant.now(), "acquirer-gateway"));
+        try {
+            assertThatThrownBy(() -> post(atm1, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.qr())))
+                    .isEqualTo(new HttpError(403));
+            assertThat(ISSUER.authorizations).as("teorema 9b: nada llego al emisor").isEmpty();
+        } finally {
+            terminals.apply(new dev.miniswitch.terminal.TerminalStatusEvent("ATM00001",
+                    dev.miniswitch.common.terminal.TerminalStatus.ACTIVE, java.util.List.of(), java.time.Instant.now(),
+                    "ops"));
+        }
+        assertThat(post(atm1, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.qr())).get("state"))
+                .as("el token no se consumio mientras estaba en cuarentena").isEqualTo("AUTHORIZED");
     }
 
     @Test

@@ -37,11 +37,14 @@ public class ReconController {
     private final Ports.ReconStore store;
     private final ReconMetrics metrics;
     private final HttpCallers callers;
+    private final ReconTerminalGuard terminals;
 
     /** Identidad de operaciones (corridas manuales y consultas): {@code svc/ops}. */
     static final String OPS = "ops";
 
-    public ReconController(DailyClearing clearing, Ports.ReconStore store, ReconMetrics metrics, HttpCallers callers) {
+    public ReconController(DailyClearing clearing, Ports.ReconStore store, ReconMetrics metrics, HttpCallers callers,
+                           ReconTerminalGuard terminals) {
+        this.terminals = terminals;
         this.callers = callers;
         this.clearing = clearing;
         this.store = store;
@@ -71,7 +74,9 @@ public class ReconController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         Ports.RunSummary run = clearing.run(day);
-        metrics.record(run, store.exceptionsOf(day));
+        List<ReconException> exceptions = store.exceptionsOf(day);
+        metrics.record(run, exceptions);
+        terminals.afterRun(day, exceptions); // D6 (ADR 0030)
         return ResponseEntity.ok(run);
     }
 
@@ -82,6 +87,53 @@ public class ReconController {
         }
         return store.runOf(day).map(r -> ResponseEntity.ok(new DayView(r, store.exceptionsOf(day))))
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    // ------------------------------------------------------------------ terminales (ADR 0030, solo svc/ops)
+
+    record TerminalView(String terminalId, String status, List<String> reasons, String source, String at) {
+    }
+
+    @GetMapping("/internal/v1/terminals/{terminalId}")
+    public ResponseEntity<TerminalView> terminal(@PathVariable String terminalId, HttpServletRequest request) {
+        if (!callers.isService(request, OPS)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        requireTerminalId(terminalId);
+        var last = terminals.status(terminalId);
+        return ResponseEntity.ok(new TerminalView(terminalId, terminals.current(terminalId).name(),
+                last.map(e -> e.reasons()).orElse(List.of()), last.map(e -> e.source()).orElse(null),
+                last.map(e -> e.at().toString()).orElse(null)));
+    }
+
+    @PostMapping("/internal/v1/terminals/{terminalId}/quarantine")
+    public ResponseEntity<Map<String, String>> quarantine(@PathVariable String terminalId, HttpServletRequest request) {
+        return terminalAction(terminalId, request, () -> terminals.quarantine(terminalId));
+    }
+
+    @PostMapping("/internal/v1/terminals/{terminalId}/release")
+    public ResponseEntity<Map<String, String>> release(@PathVariable String terminalId, HttpServletRequest request) {
+        return terminalAction(terminalId, request, () -> terminals.release(terminalId));
+    }
+
+    private ResponseEntity<Map<String, String>> terminalAction(String terminalId, HttpServletRequest request,
+                                                               java.util.function.Supplier<ReconTerminalGuard.Outcome> action) {
+        if (!callers.isService(request, OPS)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "prohibido"));
+        }
+        requireTerminalId(terminalId);
+        return switch (action.get()) {
+            case APPLIED -> ResponseEntity.ok(Map.of("status", terminals.current(terminalId).name()));
+            case NOT_ALLOWED -> ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "transicion_invalida"));
+            case NOT_PUBLISHED -> ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "no_disponible"));
+        };
+    }
+
+    private static void requireTerminalId(String terminalId) {
+        if (!terminalId.matches("[A-Za-z0-9]{1,8}")) {
+            throw new IllegalArgumentException("terminal invalida");
+        }
     }
 
     @ExceptionHandler({IllegalArgumentException.class,

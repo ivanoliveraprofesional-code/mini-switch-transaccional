@@ -84,6 +84,18 @@ public class SwitchTlsAutoConfiguration {
         return SwitchTls.enabled(material, identity);
     }
 
+    /** Falla cerrada de Kafka (ADR 0018 etapa 3): un servicio con Kafka y TLS no arranca sin su contrasena SCRAM. */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.kafka.core.KafkaTemplate")
+    static class KafkaScram {
+
+        @Bean
+        Object switchKafkaScramCheck(Environment env) {
+            KafkaTlsDefaults.verify(env);
+            return new Object();
+        }
+    }
+
     /** Estado del CRL para alertas: vencido, revocados y recargas fallidas. */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")

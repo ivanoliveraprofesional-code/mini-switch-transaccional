@@ -107,13 +107,49 @@ public class ReconConfiguration {
         return new DailyClearing(issuer, ledger, qr, store, files, new Reconciler(qrTerminal));
     }
 
+    // ------------------------------------------------------------------ estado de terminales (ADR 0030)
+
+    /** Sin el feed (solo tests sin Kafka) el tablero queda vacio y al dia, y no se publica nada. */
+    @Bean
+    dev.miniswitch.terminal.TerminalStatusBoard terminalStatusBoard(
+            @Value("${recon.terminal-status-enabled:true}") boolean enabled) {
+        if (!enabled) {
+            log.warn("INSEGURO: recon.terminal-status-enabled=false: D6 y las acciones de operaciones no salen del "
+                    + "proceso (ADR 0030)");
+            return dev.miniswitch.terminal.TerminalStatusBoard.standalone();
+        }
+        return new dev.miniswitch.terminal.TerminalStatusBoard();
+    }
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "recon.terminal-status-enabled", havingValue = "true", matchIfMissing = true)
+    dev.miniswitch.terminal.KafkaTerminalStatusFeed terminalStatusFeed(
+            org.springframework.kafka.core.ConsumerFactory<String, String> cf,
+            dev.miniswitch.terminal.TerminalStatusBoard board, tools.jackson.databind.ObjectMapper json) {
+        return new dev.miniswitch.terminal.KafkaTerminalStatusFeed(cf.getConfigurationProperties(), board, json).start();
+    }
+
+    @Bean
+    dev.miniswitch.recon.adapter.ReconTerminalGuard reconTerminalGuard(
+            dev.miniswitch.terminal.TerminalStatusBoard board,
+            org.springframework.beans.factory.ObjectProvider<org.springframework.kafka.core.ProducerFactory<String, String>> pf,
+            tools.jackson.databind.ObjectMapper json, io.micrometer.core.instrument.MeterRegistry meters,
+            @Value("${recon.terminal-status-enabled:true}") boolean enabled) {
+        dev.miniswitch.terminal.TerminalStatusPublisher publisher = enabled
+                ? dev.miniswitch.terminal.TerminalStatusPublisher.kafka(pf.getObject().createProducer(), json,
+                java.time.Duration.ofSeconds(5))
+                : dev.miniswitch.terminal.TerminalStatusPublisher.none();
+        return new dev.miniswitch.recon.adapter.ReconTerminalGuard(board, publisher, Clock.systemUTC(), meters);
+    }
+
     // ------------------------------------------------------------------ tareas
 
     @Bean
     @ConditionalOnProperty(name = "recon.clearing.scheduled", havingValue = "true", matchIfMissing = true)
     DailyJob dailyJob(DailyClearing clearing, Ports.ReconStore store, dev.miniswitch.recon.adapter.ReconMetrics metrics,
+                      dev.miniswitch.recon.adapter.ReconTerminalGuard terminals,
                       @Value("${recon.business-zone:America/Argentina/Buenos_Aires}") String zone) {
-        return new DailyJob(clearing, store, metrics, Clock.system(ZoneId.of(zone)));
+        return new DailyJob(clearing, store, metrics, terminals, Clock.system(ZoneId.of(zone)));
     }
 
     @Bean
@@ -123,13 +159,15 @@ public class ReconConfiguration {
 
     /** Corrida del dia anterior despues del corte (por defecto 02:00 de la zona del negocio). */
     public record DailyJob(DailyClearing clearing, Ports.ReconStore store, dev.miniswitch.recon.adapter.ReconMetrics metrics,
-                           Clock clock) {
+                           dev.miniswitch.recon.adapter.ReconTerminalGuard terminals, Clock clock) {
         @Scheduled(cron = "${recon.clearing.cron:0 0 2 * * *}", zone = "${recon.business-zone:America/Argentina/Buenos_Aires}")
         public void run() {
             LocalDate yesterday = LocalDate.now(clock).minusDays(1);
             try {
                 var run = clearing.run(yesterday);
-                metrics.record(run, store.exceptionsOf(yesterday));
+                var exceptions = store.exceptionsOf(yesterday);
+                metrics.record(run, exceptions);
+                terminals.afterRun(yesterday, exceptions); // D6 (ADR 0030)
             } catch (RuntimeException e) {
                 log.error("fallo la conciliacion de {}", yesterday, e);
             }

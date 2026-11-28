@@ -14,6 +14,9 @@ spring:
     url: ${QR_DB_URL:jdbc:postgresql://localhost:5434/qr}
     username: ${QR_DB_USER:qr_app}
     password: ${QR_DB_PASSWORD:}
+  kafka:
+    # Solo se lee terminal.status (ADR 0030); TLS + SCRAM los agrega switch-tls (SWITCH_KAFKA_PASSWORD).
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
   flyway:
     locations: classpath:db/migration/qr
     enabled: ${QR_FLYWAY_ENABLED:false}
@@ -35,6 +38,8 @@ qr:
   issuer-deadline: 8s
   expire-every: 5s
   relay-every: 2s
+  # ADR 0030: una terminal en cuarentena o revocada no opera. false SOLO en tests sin Kafka (deja un WARN).
+  terminal-status-enabled: ${QR_TERMINAL_STATUS_ENABLED:true}
 
 # mTLS (ADR 0018): HTTPS de negocio. Servicios y terminales presentan certificado y cada endpoint decide por la
 # identidad; "want" porque la API de wallet todavia no usa certificado de cliente (OAuth 2.1/FAPI pendiente).

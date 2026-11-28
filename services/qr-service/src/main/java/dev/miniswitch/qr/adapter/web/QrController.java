@@ -63,11 +63,17 @@ public class QrController {
     private final QrService qr;
     private final SwitchTelemetry telemetry;
     private final HttpCallers callers;
+    private final dev.miniswitch.terminal.TerminalStatusBoard terminals;
+    private final io.micrometer.core.instrument.MeterRegistry meters;
 
-    public QrController(QrService qr, SwitchTelemetry telemetry, HttpCallers callers) {
+    public QrController(QrService qr, SwitchTelemetry telemetry, HttpCallers callers,
+                        dev.miniswitch.terminal.TerminalStatusBoard terminals,
+                        io.micrometer.core.instrument.MeterRegistry meters) {
         this.qr = qr;
         this.telemetry = telemetry;
         this.callers = callers;
+        this.terminals = terminals;
+        this.meters = meters;
     }
 
     @PostMapping("/v1/wallets/{walletId}/qr/withdrawals")
@@ -168,11 +174,34 @@ public class QrController {
         }
     }
 
-    /** Una terminal solo puede operar en su nombre: el id de la ruta tiene que ser el de su certificado. */
+    /**
+     * Una terminal solo puede operar en su nombre (el id de la ruta tiene que ser el de su certificado) y solo si esta
+     * ACTIVE (ADR 0030): en cuarentena o revocada, 403 sin efecto. Hasta conocer el estado de las terminales, 503.
+     */
     private void requireTerminal(HttpServletRequest request, String terminalId) {
         if (!callers.isTerminal(request, terminalId)) {
             throw new QrService.ForbiddenException();
         }
+        if (!terminals.caughtUp()) {
+            throw new TerminalStatusUnknownException();
+        }
+        if (!terminals.admits(terminalId)) {
+            log.warn("terminal {} en {}: operacion QR rechazada", terminalId, terminals.status(terminalId));
+            meters.counter("switch_qr_terminal_blocked").increment();
+            throw new QrService.ForbiddenException();
+        }
+    }
+
+    /** Todavia no se leyo terminal.status: no se sabe si la terminal puede operar (falla cerrada, ADR 0030). */
+    static final class TerminalStatusUnknownException extends RuntimeException {
+        TerminalStatusUnknownException() {
+            super("estado de terminales desconocido");
+        }
+    }
+
+    @ExceptionHandler(TerminalStatusUnknownException.class)
+    ResponseEntity<Map<String, String>> terminalStatusUnknown() {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "no_disponible");
     }
 
     private SessionView transition(String name, Supplier<QrSession> action) {

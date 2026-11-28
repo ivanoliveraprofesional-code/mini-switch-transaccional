@@ -62,6 +62,29 @@ public class QrConfiguration {
                 p.issuerDeadline());
     }
 
+    /**
+     * Estado de las terminales (ADR 0030) desde terminal.status. Sin el feed (solo tests sin Kafka) el tablero queda
+     * vacio y al dia: todas operan, y se avisa en cada arranque.
+     */
+    @Bean
+    dev.miniswitch.terminal.TerminalStatusBoard terminalStatusBoard(
+            @org.springframework.beans.factory.annotation.Value("${qr.terminal-status-enabled:true}") boolean enabled) {
+        if (!enabled) {
+            log.warn("INSEGURO: qr.terminal-status-enabled=false: no se aplica la cuarentena de terminales (ADR 0030)");
+            return dev.miniswitch.terminal.TerminalStatusBoard.standalone();
+        }
+        return new dev.miniswitch.terminal.TerminalStatusBoard();
+    }
+
+    @Bean(destroyMethod = "close")
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "qr.terminal-status-enabled",
+            havingValue = "true", matchIfMissing = true)
+    dev.miniswitch.terminal.KafkaTerminalStatusFeed terminalStatusFeed(
+            org.springframework.kafka.core.ConsumerFactory<String, String> cf,
+            dev.miniswitch.terminal.TerminalStatusBoard board, tools.jackson.databind.ObjectMapper json) {
+        return new dev.miniswitch.terminal.KafkaTerminalStatusFeed(cf.getConfigurationProperties(), board, json).start();
+    }
+
     @Bean
     QrToken qrToken(QrProperties p) {
         if (p.tokenKeyBase64() == null || p.tokenKeyBase64().isBlank()) {
