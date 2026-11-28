@@ -218,9 +218,10 @@ zap_identidad() {   # zap_identidad <identidad> -> $OUT/zap/<identidad>.p12
 
 # zap_api <nombre> <servicio> <puerto de negocio> <identidad o -> : escaneo activo; falla con riesgo medio o alto
 zap_api() {
-  local nombre=$1 svc=$2 port=$3 id=$4 cert=()
+  local nombre=$1 svc=$2 port=$3 id=$4 cert=() quien="sin certificado"
+  mkdir -p "$OUT/zap"
   if [[ "$id" != "-" ]]; then
-    zap_identidad "$id"
+    zap_identidad "$id"; quien="como $id"
     cert=(-config network.clientCertificates.use=true -config "network.clientCertificates.pkcs12.file=/zap/wrk/$id.p12"
           -config "network.clientCertificates.pkcs12.password=$ZAP_P12_PASSWORD"
           -config network.clientCertificates.pkcs12.index=0 -config network.clientCertificates.pkcs12.store=true)
@@ -233,7 +234,7 @@ zap_api() {
   local rc=$? graves=0
   [[ -s "$OUT/zap/api-$nombre.json" ]] || { nota "$nombre: ZAP no genero reporte (rc=$rc)"; tail -5 "$OUT/zap/api-$nombre.log"; return 1; }
   graves=$(grep -cE '"riskcode": *"(2|3)"' "$OUT/zap/api-$nombre.json")
-  nota "$nombre ($svc como ${id/-/sin certificado}): $(grep -c '"pluginid"' "$OUT/zap/api-$nombre.json") alertas, $graves de riesgo medio o alto, $(grep -oE 'FAIL-NEW: [0-9]+' "$OUT/zap/api-$nombre.log")"
+  nota "$nombre ($svc $quien): $(grep -c '"pluginid"' "$OUT/zap/api-$nombre.json") alertas, $graves de riesgo medio o alto, $(grep -oE 'FAIL-NEW: [0-9]+' "$OUT/zap/api-$nombre.log")"
   if [[ $graves -gt 0 ]]; then
     grep -oE '"alert": *"[^"]+"|"riskcode": *"[23]"' "$OUT/zap/api-$nombre.json" | paste - - | grep -E '"[23]"' | sort -u | head -10
     return 1

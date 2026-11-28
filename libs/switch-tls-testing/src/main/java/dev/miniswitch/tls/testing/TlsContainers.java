@@ -22,7 +22,7 @@ import java.util.Map;
  */
 public final class TlsContainers {
 
-    public static final String KAFKA_IMAGE = "apache/kafka:3.9.1";
+    public static final String KAFKA_IMAGE = "apache/kafka:4.3.0";
     public static final String POSTGRES_IMAGE = "postgres:17-alpine";
 
     private TlsContainers() {

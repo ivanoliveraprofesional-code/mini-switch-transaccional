@@ -41,7 +41,7 @@ libs/auth-api          contrato gRPC router→issuer (Authorize, Reverse) y topi
 libs/switch-observability  auto-config de telemetría: OTLP, Prometheus :8081, baggage rrn, defaults
 libs/switch-tls        mTLS (ADR 0018): material PEM, identidad SPIFFE por CA, allowlist gRPC, auto-config Spring
 libs/switch-tls-testing  solo tests: PKI efímera (TestPki, CRL, certificados por rol) y Kafka/Postgres con TLS; nunca en scope compile
-libs/kafka-spiffe-principal  principal builder del broker Kafka (corre DENTRO del broker; kafka-clients 3.9.1 provided)
+libs/kafka-spiffe-principal  principal builder del broker Kafka (corre DENTRO del broker; kafka-clients 4.3.0 provided, imagen endurecida)
 libs/terminal-status   estado de terminales (ADR 0030): tablero + feed del topic compactado terminal.status
 services/hsm-mock      HSM simulado (AES-CMAC, ISO 9564 formato 0 con TDES) — didáctico
 services/token-vault   única bóveda del PAN (envelope encryption, índice HMAC)

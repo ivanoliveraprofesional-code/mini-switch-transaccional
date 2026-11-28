@@ -14,8 +14,8 @@
   <description>Principal builder del broker Kafka (ADR 0018 etapa 3): identidad SPIFFE del certificado + usuario SCRAM del mismo servicio</description>
 
   <properties>
-    <!-- Corre DENTRO del broker: se compila contra la version de kafka-clients de la imagen (apache/kafka:3.9.1). -->
-    <kafka-broker.version>3.9.1</kafka-broker.version>
+    <!-- Corre DENTRO del broker: se compila contra la version de kafka-clients de la imagen (apache/kafka:4.3.0, docker/kafka.Dockerfile). -->
+    <kafka-broker.version>4.3.0</kafka-broker.version>
   </properties>
 
   <dependencies>
