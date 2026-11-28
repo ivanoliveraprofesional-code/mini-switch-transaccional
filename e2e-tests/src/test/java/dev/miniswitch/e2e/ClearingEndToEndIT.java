@@ -83,7 +83,7 @@ class ClearingEndToEndIT {
         kafka = dev.miniswitch.tls.testing.TlsContainers.Kafka.start(E2eTls.PKI);
 
         issuerOwner = new HikariDataSource();
-        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb));
+        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb, "issuer-authorizer", "issuer_owner"));
         issuerOwner.setUsername(issuerDb.getUsername());
         issuerOwner.setPassword(issuerDb.getPassword());
         ledger = JdbcClient.create(issuerOwner);
@@ -94,7 +94,7 @@ class ClearingEndToEndIT {
         int grpcPort = freePort();
         Map<String, String> ip = E2eTls.service("issuer-authorizer");
         ip.put("spring.application.name", "issuer-authorizer");
-        ip.put("spring.datasource.url", E2eTls.jdbc(issuerDb));
+        ip.put("spring.datasource.url", E2eTls.jdbc(issuerDb, "issuer-authorizer", "issuer_app"));
         ip.put("spring.datasource.username", "issuer_app");
         ip.put("spring.datasource.password", "issuer_app_e2e");
         ip.put("spring.flyway.enabled", "false");
@@ -119,16 +119,17 @@ class ClearingEndToEndIT {
         ledger.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, :a)").param("t", token).param("a", ACCOUNT).update();
         issuer.getBean(FundingService.class).fund(ACCOUNT, 100_000, "alta-clr");
 
-        JdbcClient qrOwner = JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(qrDb), qrDb.getUsername(),
+        JdbcClient qrOwner = JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(qrDb, "qr-service", "qr_owner"), qrDb.getUsername(),
                 qrDb.getPassword()));
         qrOwner.sql("CREATE ROLE qr_app LOGIN PASSWORD 'qr_app_e2e'").update();
         Map<String, String> qp = E2eTls.httpsService("qr-service", "want", "services-and-terminals");
         qp.put("spring.application.name", "qr-service");
-        qp.put("spring.datasource.url", E2eTls.jdbc(qrDb));
+        qp.put("spring.datasource.url", E2eTls.jdbc(qrDb, "qr-service", "qr_app"));
         qp.put("spring.datasource.username", "qr_app");
         qp.put("spring.datasource.password", "qr_app_e2e");
         qp.put("spring.flyway.enabled", "true");
         qp.put("spring.flyway.locations", "classpath:db/migration/qr");
+        qp.put("spring.flyway.url", E2eTls.jdbc(qrDb, "qr-service", "qr_owner"));
         qp.put("spring.flyway.user", qrDb.getUsername());
         qp.put("spring.flyway.password", qrDb.getPassword());
         qp.put("qr.issuer-target", "localhost:" + grpcPort);
@@ -139,23 +140,24 @@ class ClearingEndToEndIT {
         qrOwner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES (:w, :t)").param("w", WALLET).param("t", token)
                 .update();
 
-        JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(reconDb), reconDb.getUsername(), reconDb.getPassword()))
+        JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(reconDb, "clearing-recon", "recon_owner"), reconDb.getUsername(), reconDb.getPassword()))
                 .sql("CREATE ROLE recon_app LOGIN PASSWORD 'recon_app_e2e'").update();
         clearingDir = Files.createTempDirectory("clearing-e2e");
         Map<String, String> rp = E2eTls.httpsService("clearing-recon", "need", "services-and-terminals");
         rp.put("spring.application.name", "clearing-recon");
-        rp.put("spring.datasource.url", E2eTls.jdbc(reconDb));
+        rp.put("spring.datasource.url", E2eTls.jdbc(reconDb, "clearing-recon", "recon_app"));
         rp.put("spring.datasource.username", "recon_app");
         rp.put("spring.datasource.password", "recon_app_e2e");
         rp.put("spring.flyway.enabled", "true");
         rp.put("spring.flyway.locations", "classpath:db/migration/recon");
+        rp.put("spring.flyway.url", E2eTls.jdbc(reconDb, "clearing-recon", "recon_owner"));
         rp.put("spring.flyway.user", reconDb.getUsername());
         rp.put("spring.flyway.password", reconDb.getPassword());
         rp.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
         rp.put("spring.kafka.consumer.auto-offset-reset", "earliest");
         rp.put("spring.kafka.consumer.key-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
         rp.put("spring.kafka.consumer.value-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
-        rp.put("recon.ledger.url", E2eTls.jdbc(issuerDb));
+        rp.put("recon.ledger.url", E2eTls.jdbc(issuerDb, "clearing-recon", "recon_ro"));
         rp.put("recon.ledger.user", "recon_ro");
         rp.put("recon.ledger.password", "recon_ro_e2e");
         rp.put("recon.issuer-target", "localhost:" + grpcPort);
@@ -249,7 +251,7 @@ class ClearingEndToEndIT {
                 .toBodilessEntity();
 
         // 4) los eventos del emisor llegan al event store por Kafka
-        JdbcClient reconDbClient = JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(reconDb),
+        JdbcClient reconDbClient = JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(reconDb, "clearing-recon", "recon_owner"),
                 reconDb.getUsername(), reconDb.getPassword()));
         await().atMost(Duration.ofSeconds(60)).until(() -> reconDbClient
                 .sql("SELECT count(*) FROM event_store WHERE event_type = 'HoldPlaced'").query(Long.class).single() == 3);

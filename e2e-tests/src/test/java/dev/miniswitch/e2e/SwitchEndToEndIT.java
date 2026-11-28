@@ -111,7 +111,7 @@ class SwitchEndToEndIT {
 
         // Base del emisor como en produccion: el owner migra, la app se conecta con un rol sin UPDATE/DELETE.
         issuerOwner = new HikariDataSource();
-        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb));
+        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb, "issuer-authorizer", "issuer_owner"));
         issuerOwner.setUsername(issuerDb.getUsername());
         issuerOwner.setPassword(issuerDb.getPassword());
         db = JdbcClient.create(issuerOwner);
@@ -121,7 +121,7 @@ class SwitchEndToEndIT {
         Map<String, String> vaultProps = E2eTls.httpsService("token-vault", "need", "services");
         vaultProps.putAll(Map.of(
                 "spring.application.name", "token-vault",
-                "spring.datasource.url", E2eTls.jdbc(vaultDb),
+                "spring.datasource.url", E2eTls.jdbc(vaultDb, "token-vault", "vault_owner"),
                 "spring.datasource.username", vaultDb.getUsername(),
                 "spring.datasource.password", vaultDb.getPassword(),
                 "spring.flyway.enabled", "true",
@@ -134,7 +134,7 @@ class SwitchEndToEndIT {
         int grpcPort = freePort();
         Map<String, String> issuerProps = E2eTls.service("issuer-authorizer");
         issuerProps.put("spring.application.name", "issuer-authorizer");
-        issuerProps.put("spring.datasource.url", E2eTls.jdbc(issuerDb));
+        issuerProps.put("spring.datasource.url", E2eTls.jdbc(issuerDb, "issuer-authorizer", "issuer_app"));
         issuerProps.put("spring.datasource.username", "issuer_app");
         issuerProps.put("spring.datasource.password", APP_PASSWORD);
         issuerProps.put("spring.flyway.enabled", "false");
@@ -151,16 +151,19 @@ class SwitchEndToEndIT {
         routerProps.put("spring.application.name", "switch-router");
         // Base propia del router (acumulado de STIP compartido, ADR 0027): otra base en el mismo Postgres del emisor
         // para no sumar un contenedor; como en produccion, el owner migra y la app entra con router_app.
-        db.sql("CREATE DATABASE router").update();
+        // Con certificado de cliente (pg_ident): el router solo entra como router_owner (migra) o router_app.
+        db.sql("CREATE ROLE router_owner LOGIN PASSWORD 'router-owner-e2e-only'").update();
+        db.sql("CREATE DATABASE router OWNER router_owner").update();
         db.sql("CREATE ROLE router_app LOGIN PASSWORD 'router-app-e2e-only'").update();
-        String routerDbUrl = E2eTls.jdbc(issuerDb).replace("/issuer", "/router");
+        String routerDbUrl = E2eTls.jdbc(issuerDb, "switch-router", "router_app").replace("/issuer", "/router");
         routerProps.put("spring.datasource.url", routerDbUrl);
         routerProps.put("spring.datasource.username", "router_app");
         routerProps.put("spring.datasource.password", "router-app-e2e-only");
         routerProps.put("spring.flyway.enabled", "true");
         routerProps.put("spring.flyway.locations", "classpath:db/migration/router");
-        routerProps.put("spring.flyway.user", issuerDb.getUsername());
-        routerProps.put("spring.flyway.password", issuerDb.getPassword());
+        routerProps.put("spring.flyway.url", E2eTls.jdbc(issuerDb, "switch-router", "router_owner").replace("/issuer", "/router"));
+        routerProps.put("spring.flyway.user", "router_owner");
+        routerProps.put("spring.flyway.password", "router-owner-e2e-only");
         routerProps.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
         routerProps.put("spring.kafka.consumer.group-id", "switch-router");
         routerProps.put("spring.kafka.consumer.auto-offset-reset", "earliest");

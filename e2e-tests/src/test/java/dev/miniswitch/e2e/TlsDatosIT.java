@@ -41,12 +41,16 @@ class TlsDatosIT {
     TestPki pki;
     TlsContainers.Kafka kafka;
     PostgreSQLContainer pg;
+    /** Certificado del emisor revocado ANTES de arrancar Postgres (que lee el CRL al iniciar o con un reload). */
+    TestPki.Material revocado;
 
     @BeforeAll
     void start() throws Exception {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker no disponible");
         pki = TestPki.create(Files.createTempDirectory("tls-datos-pki"));
-        pg = TlsContainers.postgres(pki, "datos");
+        revocado = pki.database("issuer-authorizer", "issuer_owner");
+        pki.revoke(revocado);
+        pg = TlsContainers.postgres(pki, "issuer");
         Startables.deepStart(pg).join();
         kafka = TlsContainers.Kafka.start(pki);
     }
@@ -166,32 +170,73 @@ class TlsDatosIT {
         }
         // qr-service no escribe en ningun topic: el broker lo corta ya a nivel de cluster (productor idempotente).
         try (var qr = producer("qr-service")) {
+            // Segun el momento, la denegacion llega en el Future o ya en send() (productor en estado de error).
             assertThatThrownBy(() -> qr.send(new ProducerRecord<>("terminal.status", "ATM00001", "{}"))
-                    .get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
-                    .hasCauseInstanceOf(org.apache.kafka.common.errors.AuthorizationException.class);
+                    .get(30, TimeUnit.SECONDS)).satisfies(e -> assertThat(causes(e))
+                    .anyMatch(c -> c instanceof org.apache.kafka.common.errors.AuthorizationException));
         }
     }
 
     @Test
     void postgresSoloAceptaTls13YVerificaElNombreDelServidor() throws Exception {
-        try (var c = DriverManager.getConnection(TlsContainers.jdbcUrl(pg, pki), pg.getUsername(), pg.getPassword());
+        String url = TlsContainers.jdbcUrl(pg, pki, pki.database("issuer-authorizer", "issuer_owner"));
+        try (var c = DriverManager.getConnection(url, pg.getUsername(), pg.getPassword());
              ResultSet rs = c.createStatement().executeQuery(
-                     "SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()")) {
+                     "SELECT ssl, version, client_dn FROM pg_stat_ssl WHERE pid = pg_backend_pid()")) {
             assertThat(rs.next()).isTrue();
             assertThat(rs.getBoolean(1)).isTrue();
             assertThat(rs.getString(2)).isEqualTo("TLSv1.3");
+            assertThat(rs.getString(3)).as("el servidor vio el certificado del cliente").contains("issuer_owner");
+        }
+        try (var c = DriverManager.getConnection(url, pg.getUsername(), pg.getPassword());
+             ResultSet rs = c.createStatement().executeQuery("SHOW ssl_crl_file")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString(1)).as("Postgres aplica el CRL de las CA del switch").isEqualTo("/run/secrets/crl/crl.pem");
         }
         // Sin TLS: pg_hba lo rechaza (hostnossl reject).
         assertThatThrownBy(() -> DriverManager.getConnection(pg.getJdbcUrl() + "&sslmode=disable",
                 pg.getUsername(), pg.getPassword()).close())
                 .hasMessageContaining("no encryption");
         // Con otra CA: verify-full no confia en el servidor.
-        String otraCa = TestPki.create(Files.createTempDirectory("otra-pki")).servicesCa().toString().replace('\\', '/');
+        String otraCa = TestPki.create(Files.createTempDirectory("otra-pki")).servicesCa().toString().replace(java.io.File.separatorChar, '/');
         assertThatThrownBy(() -> DriverManager.getConnection(pg.getJdbcUrl() + "&sslmode=verify-full&sslrootcert="
                 + otraCa, pg.getUsername(), pg.getPassword()).close()).isInstanceOf(java.sql.SQLException.class);
         // Con un nombre que no esta en el certificado: verify-full lo rechaza.
-        String porIp = TlsContainers.jdbcUrl(pg, pki).replace("localhost", "127.0.0.2");
+        String porIp = url.replace("localhost", "127.0.0.2");
         assertThatThrownBy(() -> DriverManager.getConnection(porIp, pg.getUsername(), pg.getPassword()).close())
                 .isInstanceOf(java.sql.SQLException.class);
+    }
+
+    /** ADR 0018 etapa 3: Postgres exige certificado de cliente Y contrasena, y el certificado tiene que ser del rol. */
+    @Test
+    void postgresExigeElCertificadoDelServicioDuenoDelRolAdemasDeLaContrasena() {
+        // TLS y contrasena correcta, pero sin certificado de cliente: rechazado.
+        assertThatThrownBy(() -> DriverManager.getConnection(TlsContainers.jdbcUrlWithoutClientCert(pg, pki),
+                pg.getUsername(), pg.getPassword()).close()).isInstanceOf(java.sql.SQLException.class);
+        // Certificado valido de OTRO rol (el de la app no sirve para entrar como owner): rechazado.
+        assertThatThrownBy(() -> DriverManager.getConnection(TlsContainers.jdbcUrl(pg, pki,
+                pki.database("issuer-authorizer", "issuer_app")), pg.getUsername(), pg.getPassword()).close())
+                .isInstanceOf(java.sql.SQLException.class);
+        // Certificado de servicio comun (CN = nombre del servicio, no un rol): rechazado.
+        assertThatThrownBy(() -> DriverManager.getConnection(TlsContainers.jdbcUrl(pg, pki, pki.service("issuer-authorizer")),
+                pg.getUsername(), pg.getPassword()).close()).isInstanceOf(java.sql.SQLException.class);
+        // Certificado correcto con la contrasena equivocada: rechazado.
+        assertThatThrownBy(() -> DriverManager.getConnection(TlsContainers.jdbcUrl(pg, pki,
+                pki.database("issuer-authorizer", "issuer_owner")), pg.getUsername(), "equivocada").close())
+                .isInstanceOf(java.sql.SQLException.class);
+        // Un certificado de terminal (otra CA): rechazado.
+        assertThatThrownBy(() -> DriverManager.getConnection(TlsContainers.jdbcUrl(pg, pki, pki.terminal("ATM00001")),
+                pg.getUsername(), pg.getPassword()).close()).isInstanceOf(java.sql.SQLException.class);
+        // El certificado revocado del mismo servicio: el CRL lo rechaza.
+        assertThatThrownBy(() -> DriverManager.getConnection(TlsContainers.jdbcUrl(pg, pki, revocado),
+                pg.getUsername(), pg.getPassword()).close()).isInstanceOf(java.sql.SQLException.class);
+    }
+
+    static java.util.List<Throwable> causes(Throwable t) {
+        java.util.List<Throwable> out = new java.util.ArrayList<>();
+        for (Throwable c = t; c != null && !out.contains(c); c = c.getCause()) {
+            out.add(c);
+        }
+        return out;
     }
 }

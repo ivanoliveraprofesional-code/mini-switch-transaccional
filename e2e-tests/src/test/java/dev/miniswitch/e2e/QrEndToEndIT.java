@@ -62,7 +62,7 @@ class QrEndToEndIT {
         Startables.deepStart(issuerDb, qrDb).join();
 
         issuerOwner = new HikariDataSource();
-        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb));
+        issuerOwner.setJdbcUrl(E2eTls.jdbc(issuerDb, "issuer-authorizer", "issuer_owner"));
         issuerOwner.setUsername(issuerDb.getUsername());
         issuerOwner.setPassword(issuerDb.getPassword());
         ledger = JdbcClient.create(issuerOwner);
@@ -72,7 +72,7 @@ class QrEndToEndIT {
         int grpcPort = freePort();
         Map<String, String> ip = E2eTls.service("issuer-authorizer");
         ip.put("spring.application.name", "issuer-authorizer");
-        ip.put("spring.datasource.url", E2eTls.jdbc(issuerDb));
+        ip.put("spring.datasource.url", E2eTls.jdbc(issuerDb, "issuer-authorizer", "issuer_app"));
         ip.put("spring.datasource.username", "issuer_app");
         ip.put("spring.datasource.password", "issuer_app_e2e");
         ip.put("spring.flyway.enabled", "false");
@@ -93,15 +93,16 @@ class QrEndToEndIT {
         issuer.getBean(FundingService.class).fund(ACCOUNT, 50_000, "alta-qr");
 
         JdbcClient qrOwner = JdbcClient.create(new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                E2eTls.jdbc(qrDb), qrDb.getUsername(), qrDb.getPassword()));
+                E2eTls.jdbc(qrDb, "qr-service", "qr_owner"), qrDb.getUsername(), qrDb.getPassword()));
         qrOwner.sql("CREATE ROLE qr_app LOGIN PASSWORD 'qr_app_e2e'").update();
         Map<String, String> qp = E2eTls.httpsService("qr-service", "want", "services-and-terminals");
         qp.put("spring.application.name", "qr-service");
-        qp.put("spring.datasource.url", E2eTls.jdbc(qrDb));
+        qp.put("spring.datasource.url", E2eTls.jdbc(qrDb, "qr-service", "qr_app"));
         qp.put("spring.datasource.username", "qr_app");
         qp.put("spring.datasource.password", "qr_app_e2e");
         qp.put("spring.flyway.enabled", "true");
         qp.put("spring.flyway.locations", "classpath:db/migration/qr");
+        qp.put("spring.flyway.url", E2eTls.jdbc(qrDb, "qr-service", "qr_owner"));
         qp.put("spring.flyway.user", qrDb.getUsername());
         qp.put("spring.flyway.password", qrDb.getPassword());
         qp.put("qr.issuer-target", "localhost:" + grpcPort);

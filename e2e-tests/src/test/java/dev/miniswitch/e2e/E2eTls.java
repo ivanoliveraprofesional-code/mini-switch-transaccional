@@ -79,9 +79,12 @@ final class E2eTls {
         return RestClient.builder().baseUrl(baseUrl).requestFactory(new JdkClientHttpRequestFactory(hc)).build();
     }
 
-    /** URL JDBC con TLS (verify-full) contra un Postgres de {@link TlsContainers#postgres}. */
-    static String jdbc(org.testcontainers.postgresql.PostgreSQLContainer pg) {
-        return dev.miniswitch.tls.testing.TlsContainers.jdbcUrl(pg, PKI);
+    /**
+     * URL JDBC con TLS (verify-full) y el certificado de base de {@code service} para {@code role} contra un Postgres
+     * de {@code TlsContainers.postgres}: Postgres exige certificado (CN == rol) + contrasena (ADR 0018 etapa 3).
+     */
+    static String jdbc(org.testcontainers.postgresql.PostgreSQLContainer pg, String service, String role) {
+        return dev.miniswitch.tls.testing.TlsContainers.jdbcUrl(pg, PKI, PKI.database(service, role));
     }
 
     static String https(int port) {

@@ -157,6 +157,15 @@ public final class TestPki {
         return issue("svc-" + name, services, "svc/" + name, List.of("localhost", name), Duration.ofDays(1));
     }
 
+    /**
+     * Certificado de base de datos del servicio {@code svc/<service>} para el rol {@code role} (ADR 0018 etapa 3): SAN
+     * con la identidad del servicio, CN == rol (Postgres con {@code clientcert=verify-full} exige CN == usuario).
+     */
+    public Material database(String service, String role) {
+        return issue("db-" + service + "-" + role, services, "svc/" + service, List.of("localhost"), Duration.ofDays(1),
+                role);
+    }
+
     /** Terminal {@code terminal/<id>}, firmada por la CA de terminales. */
     public Material terminal(String id) {
         return issue("terminal-" + id, terminals, "terminal/" + id, List.of("localhost"), Duration.ofDays(1));
@@ -178,13 +187,17 @@ public final class TestPki {
     }
 
     private Material issue(String file, Ca ca, String spiffePath, List<String> dns, Duration validity) {
+        return issue(file, ca, spiffePath, dns, validity, cn(file, spiffePath));
+    }
+
+    private Material issue(String file, Ca ca, String spiffePath, List<String> dns, Duration validity, String cn) {
         try {
             KeyPair keys = keyPair();
             Instant now = Instant.now();
             Instant notBefore = validity.isNegative() ? now.minus(Duration.ofDays(2)) : now.minus(Duration.ofHours(1));
             Instant notAfter = now.plus(validity); // validez negativa = certificado ya vencido
             var b = new JcaX509v3CertificateBuilder(ca.name(), BigInteger.valueOf(serial.incrementAndGet()),
-                    Date.from(notBefore), Date.from(notAfter), new X500Name("CN=" + cn(file, spiffePath)),
+                    Date.from(notBefore), Date.from(notAfter), new X500Name("CN=" + cn),
                     keys.getPublic());
             List<GeneralName> sans = new ArrayList<>();
             if (spiffePath != null) {
@@ -202,9 +215,12 @@ public final class TestPki {
                     new KeyPurposeId[] {KeyPurposeId.id_kp_serverAuth, KeyPurposeId.id_kp_clientAuth}));
             X509Certificate cert = new JcaX509CertificateConverter().getCertificate(
                     b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(ca.keys().getPrivate())));
-            Path certPath = write(file + ".crt", pem("CERTIFICATE", cert.getEncoded()));
-            Path keyPath = write(file + ".key", pem("PRIVATE KEY", keys.getPrivate().getEncoded()));
-            Path bundlePath = write(file + ".bundle.pem", Files.readString(keyPath) + Files.readString(certPath));
+            // Un archivo por emision (con el serial): volver a emitir la misma identidad no pisa un certificado anterior
+            // (p. ej. uno revocado que un test sigue usando).
+            String name = file + "-" + cert.getSerialNumber().toString(16);
+            Path certPath = write(name + ".crt", pem("CERTIFICATE", cert.getEncoded()));
+            Path keyPath = write(name + ".key", pem("PRIVATE KEY", keys.getPrivate().getEncoded()));
+            Path bundlePath = write(name + ".bundle.pem", Files.readString(keyPath) + Files.readString(certPath));
             return new Material(certPath, keyPath, servicesCa(), terminalsCa(), bundlePath, crl());
         } catch (Exception e) {
             throw new IllegalStateException("no se pudo emitir el certificado de prueba " + file, e);

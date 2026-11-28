@@ -30,14 +30,20 @@ public final class TlsContainers {
 
     // ------------------------------------------------------------------------------------------------- Postgres
 
-    /** Postgres que solo acepta TLS 1.3 (pg_hba rechaza todo {@code hostnossl}); certificado svc/postgres. */
+    /**
+     * Postgres que solo acepta TLS 1.3 con certificado de cliente + contrasena (ADR 0018 etapa 3), con el
+     * {@code pg_hba.conf} del Compose (CN del certificado == rol). El owner es {@code <base>_owner}, como en el
+     * Compose. Certificado del servidor: svc/postgres. Los clientes usan {@link TestPki#database}.
+     */
     @SuppressWarnings("resource")
     public static PostgreSQLContainer postgres(TestPki pki, String database) {
         TestPki.Material m = pki.service("postgres");
         Path dir = repoFile("deploy/compose/postgres");
-        return new PostgreSQLContainer(POSTGRES_IMAGE).withDatabaseName(database)
+        return new PostgreSQLContainer(POSTGRES_IMAGE).withDatabaseName(database).withUsername(database + "_owner")
                 .withCopyFileToContainer(MountableFile.forHostPath(m.cert()), "/run/secrets/tls/cert.pem")
                 .withCopyFileToContainer(MountableFile.forHostPath(m.key()), "/run/secrets/tls/key.pem")
+                .withCopyFileToContainer(MountableFile.forHostPath(m.ca()), "/run/secrets/tls/ca.pem")
+                .withCopyFileToContainer(MountableFile.forHostPath(pki.crl()), "/run/secrets/crl/crl.pem")
                 .withCopyFileToContainer(MountableFile.forHostPath(dir.resolve("tls-entrypoint.sh"), 0755),
                         "/etc/mini-switch/postgres/tls-entrypoint.sh")
                 .withCopyFileToContainer(MountableFile.forHostPath(dir.resolve("pg_hba.conf")),
@@ -46,11 +52,26 @@ public final class TlsContainers {
                 .withTmpFs(Map.of("/var/lib/postgresql/data", "rw")).withStartupTimeout(Duration.ofMinutes(3));
     }
 
-    /** URL JDBC con {@code sslmode=verify-full} contra la CA de servicios de la PKI de prueba. */
-    public static String jdbcUrl(PostgreSQLContainer pg, TestPki pki) {
+    /**
+     * URL JDBC con {@code sslmode=verify-full} contra la CA de servicios y el certificado de cliente de {@code client}
+     * ({@code PemSslSocketFactory}), como en el Compose.
+     */
+    public static String jdbcUrl(PostgreSQLContainer pg, TestPki pki, TestPki.Material client) {
         String url = pg.getJdbcUrl();
-        return url + (url.contains("?") ? "&" : "?") + "sslmode=verify-full&sslrootcert="
-                + pki.servicesCa().toAbsolutePath().toString().replace('\\', '/');
+        return url + (url.contains("?") ? "&" : "?") + "sslmode=verify-full"
+                + "&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory"
+                + "&sslrootcert=" + slash(pki.servicesCa()) + "&sslcert=" + slash(client.cert())
+                + "&sslkey=" + slash(client.key());
+    }
+
+    /** Solo TLS, sin certificado de cliente (negativos). */
+    public static String jdbcUrlWithoutClientCert(PostgreSQLContainer pg, TestPki pki) {
+        String url = pg.getJdbcUrl();
+        return url + (url.contains("?") ? "&" : "?") + "sslmode=verify-full&sslrootcert=" + slash(pki.servicesCa());
+    }
+
+    private static String slash(Path p) {
+        return p.toAbsolutePath().toString().replace(java.io.File.separatorChar, '/');
     }
 
     // ------------------------------------------------------------------------------------------------- Kafka
