@@ -109,6 +109,8 @@ class QrEndToEndIT {
         qp.put("qr.token-key-base64", Base64.getEncoder().encodeToString(new byte[32]));
         qp.put("qr.relay-every", "1h"); // el test entrega el outbox a mano para ser determinista
         qp.put("qr.expire-every", "1h");
+        // Este E2E no tiene Kafka: sin feed de terminal.status (ADR 0030). Con Kafka lo cubre ClearingEndToEndIT.
+        qp.put("qr.terminal-status-enabled", "false");
         qr = start(QrServiceApplication.class, qp);
         qrOwner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES (:w, :t)").param("w", WALLET)
                 .param("t", token).update();

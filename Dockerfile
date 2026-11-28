@@ -113,7 +113,9 @@ USER 65532:65532
 WORKDIR /app
 EXPOSE ${PORTS}
 
-HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 \
+# start-period 180 s: en el disco mecanico y con el pipeline en paralelo el emisor tardo 128 s en arrancar;
+# start-interval sondea cada 3 s mientras arranca, asi un servicio sano se detecta enseguida (Compose --wait).
+HEALTHCHECK --interval=15s --timeout=5s --start-period=180s --start-interval=3s --retries=3 \
     CMD ["/opt/java/bin/java", "-Xshare:off", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-Xmx16m", \
          "-cp", "/opt/health", "HealthCheck"]
 

@@ -136,7 +136,12 @@ class ClearingEndToEndIT {
         qp.put("qr.token-key-base64", Base64.getEncoder().encodeToString(new byte[32]));
         qp.put("qr.relay-every", "1h");
         qp.put("qr.expire-every", "1h");
+        // ADR 0030: qr-service atiende terminales solo despues de leer terminal.status entero (del Kafka real).
+        qp.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
+        qp.put("spring.kafka.consumer.key-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
+        qp.put("spring.kafka.consumer.value-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
         qr = start(QrServiceApplication.class, qp);
+        awaitTerminalStatus(qr);
         qrOwner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES (:w, :t)").param("w", WALLET).param("t", token)
                 .update();
 
@@ -165,6 +170,12 @@ class ClearingEndToEndIT {
         rp.put("recon.clearing.dir", clearingDir.toString());
         rp.put("recon.clearing.scheduled", "false");
         recon = start(ClearingReconApplication.class, rp);
+    }
+
+    private static void awaitTerminalStatus(ConfigurableApplicationContext ctx) throws InterruptedException {
+        if (!ctx.getBean(dev.miniswitch.terminal.TerminalStatusBoard.class).awaitCaughtUp(java.time.Duration.ofSeconds(60))) {
+            throw new IllegalStateException("qr-service no leyo terminal.status");
+        }
     }
 
     private static ConfigurableApplicationContext start(Class<?> app, Map<String, String> props) {

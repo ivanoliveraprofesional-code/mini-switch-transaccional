@@ -124,6 +124,7 @@ services:
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
+      start_interval: 2s
       # Por TCP (-h): por socket local la base da "lista" durante el servidor temporal de initdb, que no escucha
       # TCP; el servicio arrancaba en ese momento, recibia "connection refused" y se caia. Igual en las 5 bases.
     restart: unless-stopped
@@ -146,6 +147,7 @@ services:
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
+      start_interval: 2s
     restart: unless-stopped
 
   # ------------------------------------------------------------------------------------------------ switch
@@ -211,6 +213,7 @@ services:
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
+      start_interval: 2s
     restart: unless-stopped
 
   switch-router:
@@ -279,6 +282,7 @@ services:
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
+      start_interval: 2s
     restart: unless-stopped
 
   qr-service:
@@ -327,6 +331,7 @@ services:
       interval: 5s
       retries: 20
       start_period: 180s   # initdb + TLS en el HDD puede pasar el minuto con todo arrancando
+      start_interval: 2s
     restart: unless-stopped
 
   clearing-recon:

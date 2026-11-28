@@ -27,6 +27,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -Usonar -d sonar"]
       interval: 5s
       retries: 20
+      start_period: 300s   # tras un corte, la recuperacion (fsync de todo el directorio) en el HDD tarda minutos
+      start_interval: 2s
     restart: unless-stopped
 
   sonarqube:
@@ -67,6 +69,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -Ufaraday -d faraday"]
       interval: 5s
       retries: 20
+      start_period: 300s   # tras un corte, la recuperacion (fsync de todo el directorio) en el HDD tarda minutos
+      start_interval: 2s
     restart: unless-stopped
 
   faraday-redis:
