@@ -190,19 +190,16 @@ hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba e
 
 En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
 
-1. **Preparación de M4** (chico, hace legibles los chaos tests): `traceparent` en los eventos del outbox (hoy abren una
-   traza nueva), alerta de reversos sin efecto por huella distinta (spec M2) y warm-up antes de marcar un servicio
-   listo.
-2. **M4: chaos tests y carga.** Toxiproxy sobre el Compose (Kafka, emisor y bases caídos o lentos, particiones,
+1. **M4: chaos tests y carga.** Toxiproxy sobre el Compose (Kafka, emisor y bases caídos o lentos, particiones,
    reinicio del gateway con SAF pendiente), carga a 500 TPS (lock de la cabeza de la cadena, ADR 0003/0004) y límite de
    conexiones por terminal.
-3. **Seguridad de la wallet**, antes del pentest: OAuth 2.1 / FAPI 2.0 (hoy la única superficie sin autenticación
+2. **Seguridad de la wallet**, antes del pentest: OAuth 2.1 / FAPI 2.0 (hoy la única superficie sin autenticación
    fuerte) y rate limiting por usuario.
-4. **Reverso parcial de una extracción QR**, antes de M6 (decisión del humano). Contracargos y devoluciones de
+3. **Reverso parcial de una extracción QR**, antes de M6 (decisión del humano). Contracargos y devoluciones de
    `DEBITO_SIN_DISPENSADO` quedan fuera del switch.
-5. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
+4. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
    certificados y S3 con object lock para el archivo de clearing; pentest final desde ARTEX y write-up.
-6. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
+5. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
    por SHA.
 
 ## Requisitos y build

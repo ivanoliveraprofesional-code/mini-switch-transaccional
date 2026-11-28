@@ -354,3 +354,21 @@ priorizar M4 frente a M6 y frente al resto de lo pendiente. Rama `docs/adr-0027-
   pentest, write-up); (5) reverso parcial de una extracción QR; (6) Renovate/Dependabot cuando haya remoto.
 - **Orden acordado con el humano:** el mismo, salvo que el reverso parcial de una extracción QR va **antes** de M6
   (4 y 5 intercambiados). Renovate/Dependabot queda último.
+
+## 2026-11-28 — Sesión 10: preparación de M4
+
+**Pedido humano:** prioridad 1 del orden acordado (sesión 9). Rama `feat/preparacion-m4`. Spec `preparacion-m4.md`.
+
+- **Traza del outbox**: el contexto W3C (lista cerrada: traceparent, tracestate, rrn del baggage) se guarda con el
+  evento (V9) y el relay publica en un span productor hijo. **Hallazgo** (lo atrapó el E2E nuevo): la observación de
+  `KafkaTemplate` no toma como padre un span que no sea una Observation y abría una traza nueva; el relay envía con el
+  Producer directo y pone el `traceparent` él mismo.
+- **Reversos sin efecto con causa** (`fingerprint_mismatch`, `original_declined`, `hold_not_active`,
+  `invalid_replacement`) y alerta `ReversalFingerprintMismatch`. El efecto y el modelo Lean no cambian.
+- **Warm-up antes de estar listo** (`WarmUp`/`WarmUpRunner`, readiness en el HEALTHCHECK): handshakes con Postgres,
+  vault, emisor y Kafka. **Hallazgo** (lo atrapó el demo del pipeline, que ya no hace calentamiento): el primer
+  retiro en frío seguía dando 91 porque los consumidores de Kafka del router recién tenían particiones a los 85 s;
+  gateway y router ahora no están listos hasta tener la asignación, y `__consumer_offsets` tiene 3 particiones.
+- Sonar encontró que `KafkaTemplate.execute()` puede devolver null en el relay: corregido.
+- Resultado (`scripts/pipeline.sh` completo, corrida 20261128-181209, 47 min): **PIPELINE OK**, las doce etapas; el
+  primer retiro después de un `compose up` desde cero aprueba en 1,4 s (antes 14 s y 91).
