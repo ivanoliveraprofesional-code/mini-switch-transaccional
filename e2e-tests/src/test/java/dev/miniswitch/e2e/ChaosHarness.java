@@ -71,6 +71,7 @@ final class ChaosHarness implements AutoCloseable {
     final Proxy issuerGrpc;
     final Proxy issuerPostgres;
     final Proxy vaultHttp;
+    final Proxy gatewayIso;
     final HikariDataSource issuerOwner;
     final JdbcClient db;
     final Path safDir;
@@ -116,15 +117,17 @@ final class ChaosHarness implements AutoCloseable {
         vault = start(TokenVaultApplication.class, vaultProps);
         int vaultPort = Integer.parseInt(vault.getEnvironment().getProperty("local.server.port"));
         grpcPort = freePort();
+        gatewayPort = freePort();
 
         // Toxiproxy llega a los servicios del proceso del test por el host y a Postgres por la red de Docker.
-        org.testcontainers.Testcontainers.exposeHostPorts(grpcPort, vaultPort);
+        org.testcontainers.Testcontainers.exposeHostPorts(grpcPort, vaultPort, gatewayPort);
         toxi = new ToxiproxyContainer(TOXIPROXY_IMAGE).withNetwork(net);
         toxi.start();
         toxics = new ToxiproxyClient(toxi.getHost(), toxi.getControlPort());
         issuerGrpc = toxics.createProxy("issuer-grpc", "0.0.0.0:8666", "host.testcontainers.internal:" + grpcPort);
         issuerPostgres = toxics.createProxy("issuer-postgres", "0.0.0.0:8667", "issuerdb:5432");
         vaultHttp = toxics.createProxy("vault", "0.0.0.0:8668", "host.testcontainers.internal:" + vaultPort);
+        gatewayIso = toxics.createProxy("gateway-iso", "0.0.0.0:8669", "host.testcontainers.internal:" + gatewayPort);
 
         issuerProps = E2eTls.service("issuer-authorizer");
         issuerProps.put("spring.application.name", "issuer-authorizer");
@@ -164,7 +167,6 @@ final class ChaosHarness implements AutoCloseable {
         routerProps.put("router.reversals.backoff-max", "1s");
         router = start(RouterApplication.class, routerProps);
 
-        gatewayPort = freePort();
         safDir = Files.createTempDirectory("caos-saf");
         gatewayProps = E2eTls.service("acquirer-gateway");
         gatewayProps.putAll(Map.of(
@@ -217,6 +219,11 @@ final class ChaosHarness implements AutoCloseable {
                 Clock.system(ZoneId.of("America/Argentina/Buenos_Aires")), E2eTls.terminal(id));
     }
 
+    /** Terminal que entra por el proxy del gateway (C2) con un STAN y un reloj dados (misma clave y huella). */
+    Terminal terminalViaProxy(String id, int stan, Clock clock) throws IOException {
+        return new Terminal(id, "localhost", toxi.getMappedPort(8669), 20_000, stan, clock, E2eTls.terminal(id));
+    }
+
     void pauseKafka() {
         DockerClientFactory.instance().client().pauseContainerCmd(kafka.container().getContainerId()).exec();
     }
@@ -227,7 +234,7 @@ final class ChaosHarness implements AutoCloseable {
 
     /** Quita todas las fallas inyectadas: toxicos y proxies cortados. */
     void heal() throws IOException {
-        for (Proxy p : List.of(issuerGrpc, issuerPostgres, vaultHttp)) {
+        for (Proxy p : List.of(issuerGrpc, issuerPostgres, vaultHttp, gatewayIso)) {
             for (var t : p.toxics().getAll()) {
                 t.remove();
             }

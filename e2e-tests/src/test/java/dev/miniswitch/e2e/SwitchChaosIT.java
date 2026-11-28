@@ -102,9 +102,38 @@ class SwitchChaosIT {
                 .query(Long.class).single()).as("el advice llego al emisor como hold forzado").isEqualTo(1);
     }
 
-    /** C5: vault caido. Reciente y sin PIN: cache; nueva: 96; con PIN: 96 (el PIN no se puede verificar). */
+    /**
+     * C2: la respuesta se pierde entre el gateway y la terminal (el emisor ya proceso). La terminal reintenta con el
+     * mismo STAN y recibe la respuesta guardada: un solo hold (teorema 2).
+     */
     @Test
     @Order(2)
+    void c2_respuestaPerdidaLaTerminalReintentaYElEmisorNoDuplica() throws Exception {
+        Visto visto = new Visto();
+        java.time.Clock fijo = java.time.Clock.fixed(java.time.Instant.now(),
+                java.time.ZoneId.of("America/Argentina/Buenos_Aires"));
+        int stan = h.stans.getAndAdd(50);
+        h.gatewayIso.toxics().limitData("corte", ToxicDirection.DOWNSTREAM, 0); // corta al primer byte de respuesta
+        try (Terminal t = h.terminalViaProxy("ATMCAOS2", stan, fijo)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> t.withdraw(PAN, PIN, 3_000, ARS))
+                    .as("la terminal no recibe la respuesta").isInstanceOf(IOException.class);
+        } catch (IOException cerrada) {
+            // el close de una conexion ya cortada
+        }
+        h.heal();
+        Terminal.Result r;
+        try (Terminal t = h.terminalViaProxy("ATMCAOS2", stan, fijo)) {
+            r = visto.add(t.withdraw(PAN, PIN, 3_000, ARS));
+        }
+        assertThat(r.responseCode()).as("la respuesta guardada").isEqualTo("00");
+        assertThat(h.db.sql("SELECT count(*) FROM hold WHERE terminal_id = 'ATMCAOS2'").query(Long.class).single())
+                .as("un solo efecto").isEqualTo(1);
+        assertInvariantes("ATMCAOS2", visto);
+    }
+
+    /** C5: vault caido. Reciente y sin PIN: cache; nueva: 96; con PIN: 96 (el PIN no se puede verificar). */
+    @Test
+    @Order(3)
     void c5_vaultCaidoSoloOperaLoRecienteSinPinYNuncaSinVerificar() throws Exception {
         Visto visto = new Visto();
         try (Terminal t = h.terminal("ATMCAOS5")) {
@@ -123,7 +152,7 @@ class SwitchChaosIT {
 
     /** C6: Postgres del emisor lento y despues caido: 91 + reverso; al volver, sin doble efecto. */
     @Test
-    @Order(3)
+    @Order(4)
     void c6_baseDelEmisorLentaOCaidaNoDejaDineroRetenido() throws Exception {
         Visto visto = new Visto();
         try (Terminal t = h.terminal("ATMCAOS6")) {
@@ -139,7 +168,7 @@ class SwitchChaosIT {
 
     /** C3: Kafka caido 30 s: sin efecto mientras tanto; el outbox y los reversos drenan sin perdida al volver. */
     @Test
-    @Order(4)
+    @Order(5)
     void c3_kafkaCaidoNoPierdeNadaYDrenaAlVolver() throws Exception {
         Visto visto = new Visto();
         try (Terminal t = h.terminal("ATMCAOS3")) {
@@ -160,7 +189,7 @@ class SwitchChaosIT {
 
     /** C7: el gateway se reinicia con un reverso en el SAF durable: se recupera y se entrega. */
     @Test
-    @Order(5)
+    @Order(6)
     void c7_unReinicioDelGatewayNoPierdeLosReversosDelSaf() throws Exception {
         Visto visto = new Visto();
         long reversosAntes = h.db.sql("SELECT count(*) FROM processed_message WHERE terminal_id = 'ATMCAOS7'"
