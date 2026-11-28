@@ -38,6 +38,7 @@
     <module>services/qr-service</module>
     <module>services/clearing-recon</module>
     <module>tools/demo-provisioner</module>
+    <module>tools/invariant-checker</module>
     <module>e2e-tests</module>
   </modules>
 
