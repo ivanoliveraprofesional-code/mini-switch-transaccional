@@ -293,7 +293,7 @@ zap_api() {
   # Heap fijo: con cgroup v2 zap.sh no ve el limite del contenedor y toma 1/4 de la RAM del host POR instancia.
   docker run --rm --network mini-switch_obs -v "$ROOT/$OUT/zap:/zap/wrk:rw" -v "$ROOT/deploy/pipeline:/zap/cfg:ro" \
     -v "$ROOT/deploy/pipeline/zap-jvm.properties:/home/zap/.ZAP/.ZAP_JVM.properties:ro" \
-    "$ZAP" zap-api-scan.py -t "http://$svc:8081/actuator/openapi" -f openapi -O "https://$svc:$port" \
+    "$ZAP" zap-api-scan.py -t "/zap/wrk/openapi-$svc.json" -f openapi -O "https://$svc:$port" \
     -c /zap/cfg/zap-baseline.conf -I -J "api-$nombre.json" -x "api-$nombre.xml" -r "api-$nombre.html" \
     -z "${cert[*]} -config scanner.maxScanDurationInMins=${ZAP_MINUTOS:-4} -config scanner.maxRuleDurationInMins=1" \
     > "$OUT/zap/api-$nombre.log" 2>&1
@@ -347,6 +347,14 @@ etapa_dast() {
     "vault-emisor    token-vault    8091 issuer-authorizer")
   mkdir -p "$OUT/zap"
   for id in ATM00001 clearing-recon ops acquirer-gateway issuer-authorizer; do zap_identidad "$id"; done
+  # La OpenAPI de cada servicio se baja UNA vez, antes de atacar: si cada ZAP la pide mientras otro escaneo satura ese
+  # mismo servicio, la importacion falla ("Failed to access the target") y el escaneo no corre.
+  local svc
+  for svc in qr-service clearing-recon token-vault; do
+    docker run --rm --network mini-switch_obs -v "$ROOT/$OUT/zap:/out:rw" "$CURL" -sf --retry 10 --retry-all-errors \
+      --retry-delay 3 --max-time 60 -o "/out/openapi-$svc.json" "http://$svc:8081/actuator/openapi" \
+      || { nota "no se pudo bajar la OpenAPI de $svc"; rc=1; }
+  done
   for e in "${escaneos[@]}"; do
     # shellcheck disable=SC2086
     en_paralelo "$ZAP_PARALELO" zap_api_aparte $e
