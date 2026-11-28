@@ -352,3 +352,5 @@ priorizar M4 frente a M6 y frente al resto de lo pendiente. Rama `docs/adr-0027-
   (2) M4 con el límite de conexiones por terminal; (3) OAuth 2.1/FAPI y rate limiting de la wallet, antes del
   pentest porque es la superficie más expuesta; (4) M6 (Terraform del humano, KMS, CA privada, S3 con object lock,
   pentest, write-up); (5) reverso parcial de una extracción QR; (6) Renovate/Dependabot cuando haya remoto.
+- **Orden acordado con el humano:** el mismo, salvo que el reverso parcial de una extracción QR va **antes** de M6
+  (4 y 5 intercambiados). Renovate/Dependabot queda último.
