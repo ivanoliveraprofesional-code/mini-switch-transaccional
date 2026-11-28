@@ -25,5 +25,7 @@ public record GatewayProperties(
         @DefaultValue("http://localhost:8091") String tokenVaultUrl,
         @DefaultValue("10000") int safCapacity,
         @DefaultValue("") String safDir,
-        @DefaultValue("60s") Duration terminalStatusTimeout) {
+        @DefaultValue("60s") Duration terminalStatusTimeout,
+        @DefaultValue("10m") Duration tokenCacheTtl,
+        @DefaultValue("100000") int tokenCacheMaxEntries) {
 }

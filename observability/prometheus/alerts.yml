@@ -128,6 +128,14 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Muchos reversos llegan antes que su original: latencia anormal entre gateway y emisor"
+      - alert: TokenCacheInUse
+        # ADR 0032: el gateway esta tokenizando desde su cache porque el vault no responde (operacion degradada: solo
+        # tarjetas vistas en los ultimos minutos y sin PIN).
+        expr: sum(rate(switch_gateway_token_cache_total{outcome="hit"}[5m])) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "El vault no responde: el gateway opera con la cache de tokens (solo tarjetas recientes sin PIN)"
       - alert: ReversalFingerprintMismatch
         # spec preparacion-m4: un 0420 que referencia una original aprobada con otros datos (importe, tarjeta) no tiene
         # efecto; posible fraude o terminal defectuosa. El terminal_id esta en el log WARN y en la traza del reverso.

@@ -41,16 +41,24 @@ public class GatewayConfiguration {
     }
 
     @Bean
-    TokenizationClient tokenizationClient(GatewayProperties props, RestClient.Builder http) {
-        // Builder de Spring Boot: instrumentado (span HTTP + traceparent/baggage hacia token-vault).
-        return new HttpTokenVaultClient(http.baseUrl(props.tokenVaultUrl()).build());
+    TokenizationClient tokenizationClient(GatewayProperties props, RestClient.Builder http,
+                                          org.springframework.beans.factory.ObjectProvider<io.micrometer.core.instrument.MeterRegistry> meters) {
+        // Builder de Spring Boot: instrumentado (span HTTP + traceparent/baggage hacia token-vault). Con respaldo en
+        // la cache de tokens recientes si el vault no responde (ADR 0032).
+        return new dev.miniswitch.gateway.processing.CachingTokenizationClient(
+                new HttpTokenVaultClient(http.baseUrl(props.tokenVaultUrl()).build()),
+                new dev.miniswitch.gateway.processing.TokenCache(props.tokenCacheTtl(), props.tokenCacheMaxEntries(),
+                        java.time.Clock.systemUTC()),
+                meters.getIfAvailable());
     }
 
     /** Warm-up (spec preparacion-m4): handshake mTLS con el vault, sin tokenizar nada. */
     @Bean
     dev.miniswitch.observability.WarmUp gatewayVaultWarmUp(TokenizationClient vault) {
         return dev.miniswitch.observability.WarmUp.of("vault", () -> {
-            if (vault instanceof dev.miniswitch.gateway.adapter.HttpTokenVaultClient http) {
+            TokenizationClient real = vault instanceof dev.miniswitch.gateway.processing.CachingTokenizationClient c
+                    ? c.delegate() : vault;
+            if (real instanceof dev.miniswitch.gateway.adapter.HttpTokenVaultClient http) {
                 http.warmUp();
             }
             return null;
