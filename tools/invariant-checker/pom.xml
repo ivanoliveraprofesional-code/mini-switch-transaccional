@@ -36,16 +36,22 @@
       <groupId>tools.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
     </dependency>
+    <dependency>
+      <!-- La linea de comandos se conecta al Postgres del Compose: driver + PemSslSocketFactory (certificado por rol) -->
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>switch-tls</artifactId>
+      <scope>runtime</scope>
+    </dependency>
 
     <dependency>
       <groupId>dev.miniswitch</groupId>
       <artifactId>issuer-authorizer</artifactId>
       <version>${project.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.postgresql</groupId>
-      <artifactId>postgresql</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
