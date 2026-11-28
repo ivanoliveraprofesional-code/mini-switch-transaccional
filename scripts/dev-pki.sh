@@ -55,7 +55,7 @@ leaf() {
     local sans d falta=0
     sans=$(openssl x509 -noout -ext subjectAltName -in "$dir/cert.pem" 2>/dev/null)
     for d in "$@"; do [[ "$sans" == *"DNS:$d"* ]] || falta=1; done
-    [[ $falta -eq 1 ]] || return
+    [[ $falta -eq 1 ]] || return 0
   fi
   local san="URI:spiffe://$domain/$spiffe,IP:127.0.0.1"
   for d in "$@"; do san="$san,DNS:$d"; done
