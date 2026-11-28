@@ -20,7 +20,8 @@ curl_as() {
     "${auth[@]}" "$@"
 }
 
-./mvnw -q -B -pl tools/demo-provisioner,services/terminal-simulator -am install -DskipTests -Djacoco.skip=true
+# DEMO_SIN_BUILD=1 (pipeline): ya los instalo la etapa compilar; no recompilar mientras otra etapa usa el mismo target/.
+[[ "${DEMO_SIN_BUILD:-0}" == 1 ]] ||   ./mvnw -q -B -pl tools/demo-provisioner,services/terminal-simulator -am install -DskipTests -Djacoco.skip=true
 # Las bases solo aceptan TLS con certificado de cliente del rol + contrasena (ADR 0018 etapa 3): el provisionador
 # presenta su certificado de base para cada owner y verifica el del servidor contra la CA de servicios.
 db_tls() {

@@ -21,7 +21,7 @@ el humano) → `Reemplazado por NNNN`. Índice completo en `arquitectura-punta-a
 | [0027](0027-acumulado-stip-compartido.md) | Acumulado diario de STIP compartido entre instancias (Postgres) | Propuesto (nuevo) |
 | [0028](0028-pipeline-de-verificacion.md) | Pipeline de verificación con un solo comando (tests, Lean, Sonar, Trivy, fuzzing, ZAP activo, Faraday) | **Aceptado** |
 | [0029](0029-spring-boot-4.md) | Migración a Spring Boot 4.1 (Framework 7, Jackson 3) | **Aceptado** |
-| [0030](0030-terminal-comprometida.md) | Detección y aislamiento de una terminal comprometida (cuarentena automática, revocación humana) | Propuesto (nuevo) |
+| [0030](0030-terminal-comprometida.md) | Detección y aislamiento de una terminal comprometida (cuarentena automática, revocación humana) | Aceptado |
 
 Los ADR 0001, 0005, 0008–0010, 0012–0017, 0019 y 0020 quedan para cuando se implemente su parte (la infraestructura y la
 seguridad de red los define el humano).

@@ -2,8 +2,9 @@
 #
 # Imagen de cualquier servicio Spring Boot del switch. Un solo Dockerfile, un build por servicio:
 #
-#   docker build --build-arg SERVICE=acquirer-gateway --build-arg PORTS="8583 8081" -t mini-switch/acquirer-gateway .
-#   docker buildx bake            # todos (docker-bake.hcl)
+#   ./mvnw -DskipTests package && scripts/jars.sh       # los JAR en target/jars (el contexto `jars`)
+#   docker buildx bake                                   # todos (docker-bake.hcl)
+#   docker build --build-context jars=target/jars --build-arg SERVICE=acquirer-gateway --build-arg PORTS="8583 8081" #     -t mini-switch/acquirer-gateway .
 #
 # Seguridad (CIS Docker 4.x, PCI DSS 2.2 / 6.3, NIST SP 800-190):
 #   * Runtime distroless: sin shell, sin gestor de paquetes, sin curl. Superficie de ataque minima.
@@ -16,7 +17,7 @@
 # Optimizacion:
 #   * JRE minima con jlink (solo los modulos que usa el servicio, calculados con jdeps).
 #   * Capas de Spring Boot (dependencias / snapshots / aplicacion): un cambio de codigo solo invalida la ultima.
-#   * Cache de ~/.m2 entre builds (BuildKit), sin bajar dependencias en cada build.
+#   * Sin Maven en el build: se empaqueta el JAR que ya probo el pipeline (el mismo binario que paso los tests).
 #   * AppCDS: archivo de clases pre-parseadas generado con una corrida de entrenamiento => arranque mas rapido.
 #   * Flags de JVM para contenedores: limites de memoria por cgroup, ZGC generacional, salir ante OOM.
 #     Sin heap dumps: un volcado de memoria del gateway o del vault contendria PAN en claro (PCI DSS 3.3).
@@ -28,16 +29,9 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/java-base-debian13:nonroot@sha256:4b56aef44d
 FROM ${JDK_IMAGE} AS build
 ARG SERVICE
 RUN test -n "${SERVICE}" || (echo "falta --build-arg SERVICE=<modulo en services/>" && exit 1)
-WORKDIR /src
-
-# 1) Fuentes (el .dockerignore deja solo POMs y src/main: ni tests, ni target/, ni secretos).
-# El .dockerignore ya filtra: entran todos los pom.xml, src/main de libs y servicios, y nada mas.
-COPY --link . .
-
-# 2) Compilacion del servicio y sus librerias. Los tests corren en CI (./mvnw verify), no en el build de la imagen.
-RUN --mount=type=cache,target=/root/.m2,sharing=locked \
-    sh ./mvnw -B -ntp -q -pl "services/${SERVICE}" -am package -DskipTests \
- && cp "services/${SERVICE}/target/${SERVICE}-"*-exec.jar /tmp/app.jar
+# 1-2) El JAR ejecutable que construyo y probo Maven (contexto `jars` = target/jars, scripts/jars.sh). La imagen no
+# compila: siete builds de Maven en paralelo dentro de Docker eran la mitad del tiempo de la etapa (ADR 0028).
+COPY --link --from=jars ${SERVICE}.jar /tmp/app.jar
 
 # 3) Extraccion en capas (formato apto para CDS: app.jar + lib/).
 WORKDIR /layers

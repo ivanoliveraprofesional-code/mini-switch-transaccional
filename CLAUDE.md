@@ -66,8 +66,10 @@ docs/                  specs, ADRs, diagramas, observabilidad, agent-log
 ./mvnw verify -Dlean.model.required=true        # exige el modelo Lean (CI)
 cd formal && lake build                         # teoremas + ejecutable switch-model; #print axioms sin sorryAx
 scripts/pipeline.sh tests sonar                  # etapas sueltas: el modo normal de trabajo (ADR 0028)
-scripts/pipeline.sh                              # todo (chequeo final antes de un merge): secretos, lean, tests, sast,
-                                                #   sonar, dependencias, config, imagenes, fuzz, dast (ZAP activo), faraday
+scripts/pipeline.sh                              # todo, en paralelo salvo dependencias (chequeo final antes de un merge,
+                                                #   ~1 h): secretos, lean, compilar, tests, sast, sonar, dependencias,
+                                                #   config, imagenes, fuzz, dast (ZAP activo), faraday
+./mvnw -DskipTests package && scripts/jars.sh && docker buildx bake   # imagenes: empaquetan el JAR, no compilan
 scripts/revoke-terminal.sh <id>                  # revocacion humana de una terminal (o --service <nombre>)
 ```
 Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainers). `*FuzzTest` (Jazzer) corre su

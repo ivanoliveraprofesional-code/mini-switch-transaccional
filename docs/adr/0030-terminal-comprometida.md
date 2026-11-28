@@ -1,6 +1,6 @@
 # ADR 0030 — Detección y aislamiento de una terminal comprometida
 
-**Estado:** Propuesto (2026-11-27). La política de respuesta la decidió el humano ("cuarentena automática y
+**Estado:** Aceptado (2026-11-28, aprobado por el humano tal cual). Propuesto el 2026-11-27. La política de respuesta la decidió el humano ("cuarentena automática y
 reversible; la revocación la confirma un humano"); las reglas y umbrales son del agente. Spec:
 `docs/specs/terminal-comprometida.md`.
 

@@ -1,4 +1,5 @@
-// Build de todas las imagenes: `docker buildx bake` (o `docker buildx bake acquirer-gateway`).
+// Build de todas las imagenes: `docker buildx bake` (o `docker buildx bake acquirer-gateway`). Antes: los JAR en
+// target/jars (`./mvnw -DskipTests package && scripts/jars.sh`, o `scripts/pipeline.sh imagenes`).
 // Variables: VERSION, REVISION (git sha), REGISTRY.
 variable "REGISTRY" { default = "mini-switch" }
 variable "VERSION"  { default = "0.1.0-SNAPSHOT" }
@@ -12,6 +13,7 @@ group "default" {
 target "_base" {
   context    = "."
   dockerfile = "Dockerfile"
+  contexts   = { jars = "target/jars" }
   platforms  = ["linux/amd64"]
   attest     = ["type=provenance,mode=max", "type=sbom"]
   args       = { VERSION = VERSION, REVISION = REVISION }

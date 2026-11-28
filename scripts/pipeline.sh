@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 # Pipeline de verificacion completo del switch (ADR 0028). Un solo comando:
 #
-#   scripts/pipeline.sh                    # todas las etapas, en orden (chequeo final antes de un merge)
+#   scripts/pipeline.sh                    # todas las etapas (chequeo final antes de un merge)
 #   scripts/pipeline.sh tests sonar        # solo esas etapas (el modo normal de trabajo)
 #   scripts/pipeline.sh --lista            # etapas disponibles
+#   PIPELINE_SERIAL=1 scripts/pipeline.sh  # una etapa por vez (para aislar un problema de recursos)
+#
+# Las etapas corren EN PARALELO salvo sus dependencias reales (ADR 0028), en tres carriles:
+#   maven:    compilar -> tests -> sonar -> fuzz      (comparten target/: Maven no admite dos builds sobre el mismo arbol)
+#   entorno:  compilar -> imagenes -> dast             (los JAR de compilar; el Compose con las imagenes nuevas)
+#   sueltas:  secretos, lean, sast, config; dependencias despues de compilar
+#   faraday al final (consolida los reportes de todas). tests espera a lean (Java == Lean usa su ejecutable).
+# Una etapa cuya entrada fallo (p. ej. dast sin imagenes) queda OMITIDA y cuenta como falla. La salida de cada etapa
+# va a target/pipeline/etapa-<nombre>.log y se imprime entera al terminar, sin mezclarse con las demas.
 #
 # Etapas (cada una con su propio criterio de corte; el pipeline corre todas y falla si alguna fallo):
+#   compilar      ./mvnw install -DskipTests de todo el reactor + scripts/jars.sh (entrada de imagenes, dast y
+#                 dependencias); se agrega sola si se pide una etapa que la necesita
 #   secretos      gitleaks sobre todo el historial
 #   lean          lake build + auditoria de axiomas (ningun teorema con sorryAx)
 #   tests         ./mvnw verify: unitarios, propiedades, Java == Lean, integracion, punta a punta (regresion) y
@@ -27,7 +38,10 @@ cd "$(dirname "$0")/.."
 # conversion de rutas del classpath.
 docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
 
-ETAPAS=(secretos lean tests sast sonar dependencias config imagenes fuzz dast faraday)
+ETAPAS=(secretos lean compilar tests sast sonar dependencias config imagenes fuzz dast faraday)
+# Dependencias. ORDEN: solo esperar (no se pisan). DATO: necesita lo que produce (si fallo, se omite).
+declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar tests sonar" [faraday]="*" )
+declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" )
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -82,6 +96,12 @@ etapa_lean() {
   local teoremas; teoremas=$(grep -c "depends on axioms" "$OUT/lean.txt")
   if grep -q sorryAx "$OUT/lean.txt"; then nota "hay teoremas que dependen de sorryAx"; return 1; fi
   nota "$teoremas teoremas, ninguno con sorryAx"
+}
+
+etapa_compilar() {
+  ./mvnw -B -ntp install -DskipTests -Djacoco.skip=true > "$OUT/compilar.log" 2>&1 || { tail -30 "$OUT/compilar.log"; return 1; }
+  bash scripts/jars.sh || return 1
+  nota "$(ls target/jars | wc -l) JAR en target/jars"
 }
 
 etapa_tests() {
@@ -162,19 +182,14 @@ trivy() { docker run --rm -v trivy-cache:/root/.cache -v "$ROOT:/src" "$TRIVY" "
 
 etapa_dependencias() {
   # 1) Lo declarado en los POM. 2) Lo que realmente se empaqueta: las versiones que fija un BOM (Spring Boot)
-  #    no aparecen en los POM, asi que se escanean tambien los JAR ejecutables que dejo la etapa tests.
+  #    no aparecen en los POM, asi que se escanean tambien los JAR ejecutables (target/jars, etapa compilar).
   local rc=0
   trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
     --skip-dirs formal --format json --output "/src/$OUT/trivy-dependencias.json" /src || rc=1
   trivy convert --format table "/src/$OUT/trivy-dependencias.json" 2>/dev/null | grep -E "HIGH|CRITICAL" | head -20
-  if compgen -G "services/*/target/*.jar" >/dev/null; then
-    trivy rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-      --skip-dirs /src/formal --skip-dirs /src/.git --skip-dirs /src/deploy \
-      --format json --output "/src/$OUT/trivy-jars.json" /src || rc=1
-    trivy convert --format table "/src/$OUT/trivy-jars.json" 2>/dev/null | grep -E "HIGH|CRITICAL" | head -20
-  else
-    nota "sin JAR construidos: solo se revisaron los POM (correr antes la etapa tests)"
-  fi
+  trivy rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+    --format json --output "/src/$OUT/trivy-jars.json" /src/target/jars || rc=1
+  trivy convert --format table "/src/$OUT/trivy-jars.json" 2>/dev/null | grep -E "HIGH|CRITICAL" | head -20
   return $rc
 }
 
@@ -184,11 +199,17 @@ etapa_config() {
 
 etapa_imagenes() {
   docker buildx bake > "$OUT/bake.log" 2>&1 || { tail -20 "$OUT/bake.log"; return 1; }
-  local s rc=0
+  local s p rc=0 pids=()
+  # La base de CVE se baja una vez; despues las 7 imagenes se escanean en paralelo (solo leen el cache).
+  docker run --rm -v trivy-cache:/root/.cache "$TRIVY" image --download-db-only -q >/dev/null 2>&1
   for s in "${SERVICIOS[@]}" kafka; do
     docker run --rm -v trivy-cache:/root/.cache -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:/src" "$TRIVY" \
-      image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json \
-      --output "/src/$OUT/trivy-imagen-$s.json" "mini-switch/$s:0.1.0-SNAPSHOT" || { nota "$s: vulnerabilidades"; rc=1; }
+      image --skip-db-update --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format json -q \
+      --output "/src/$OUT/trivy-imagen-$s.json" "mini-switch/$s:0.1.0-SNAPSHOT" &
+    pids+=("$!:$s")
+  done
+  for p in "${pids[@]}"; do
+    wait "${p%%:*}" || { nota "${p#*:}: vulnerabilidades"; rc=1; }
   done
   return $rc
 }
@@ -221,7 +242,8 @@ zap_api() {
   local nombre=$1 svc=$2 port=$3 id=$4 cert=() quien="sin certificado"
   mkdir -p "$OUT/zap"
   if [[ "$id" != "-" ]]; then
-    zap_identidad "$id"; quien="como $id"
+    [[ -s "$OUT/zap/$id.p12" ]] || zap_identidad "$id"
+    quien="como $id"
     cert=(-config network.clientCertificates.use=true -config "network.clientCertificates.pkcs12.file=/zap/wrk/$id.p12"
           -config "network.clientCertificates.pkcs12.password=$ZAP_P12_PASSWORD"
           -config network.clientCertificates.pkcs12.index=0 -config network.clientCertificates.pkcs12.store=true)
@@ -248,8 +270,8 @@ etapa_dast() {
   "${SWITCH_COMPOSE[@]}" down -v >/dev/null 2>&1
   "${SWITCH_COMPOSE[@]}" up -d --wait > "$OUT/compose-up.log" 2>&1 || { tail -20 "$OUT/compose-up.log"; return 1; }
   # Calentamiento: la primera autorizacion despues de un arranque en frio puede superar el deadline (agent-log s6).
-  bash scripts/demo.sh > "$OUT/demo-calentamiento.log" 2>&1
-  bash scripts/demo.sh > "$OUT/demo.log" 2>&1 || { tail -20 "$OUT/demo.log"; return 1; }
+  DEMO_SIN_BUILD=1 bash scripts/demo.sh > "$OUT/demo-calentamiento.log" 2>&1
+  DEMO_SIN_BUILD=1 bash scripts/demo.sh > "$OUT/demo.log" 2>&1 || { tail -20 "$OUT/demo.log"; return 1; }
   if ! grep -q "rc=00" "$OUT/demo.log" || grep -E "stan=.* rc=(91|96)" "$OUT/demo.log"; then
     nota "el demo no aprobo los retiros"; return 1
   fi
@@ -264,15 +286,25 @@ etapa_dast() {
   local rc=$?
   grep -E "^(FAIL|WARN-NEW|PASS):" "$OUT/zap.log" | awk '{print $1}' | sort | uniq -c | sed 's/^/    /'
   grep -E "^FAIL" "$OUT/zap.log" | head -10
-  # Escaneo ACTIVO de todas las APIs, cada una con la identidad que permite (ADR 0028).
-  zap_api qr-wallet       qr-service     8092 -                  || rc=1
-  zap_api qr-terminal     qr-service     8092 ATM00001           || rc=1
-  zap_api qr-interna      qr-service     8092 clearing-recon     || rc=1
-  zap_api recon-ops       clearing-recon 8093 ops                || rc=1
-  zap_api recon-terminal  clearing-recon 8093 ATM00001           || rc=1
-  zap_api vault-gateway   token-vault    8091 acquirer-gateway   || rc=1
-  zap_api vault-emisor    token-vault    8091 issuer-authorizer  || rc=1
-  rm -f "$OUT"/zap/*.p12
+  # Escaneo ACTIVO de todas las APIs, cada una con la identidad que permite (ADR 0028). Los 7 en paralelo: cada ZAP
+  # es su propio contenedor y casi todo el tiempo espera respuestas. Los .p12 se generan antes (clave compartida).
+  local id e pids=() escaneos=(
+    "qr-wallet       qr-service     8092 -"
+    "qr-terminal     qr-service     8092 ATM00001"
+    "qr-interna      qr-service     8092 clearing-recon"
+    "recon-ops       clearing-recon 8093 ops"
+    "recon-terminal  clearing-recon 8093 ATM00001"
+    "vault-gateway   token-vault    8091 acquirer-gateway"
+    "vault-emisor    token-vault    8091 issuer-authorizer")
+  mkdir -p "$OUT/zap"
+  for id in ATM00001 clearing-recon ops acquirer-gateway issuer-authorizer; do zap_identidad "$id"; done
+  for e in "${escaneos[@]}"; do
+    # shellcheck disable=SC2086
+    zap_api $e > "$OUT/zap/nota-${e%% *}.txt" 2>&1 &
+    pids+=("$!")
+  done
+  for e in "${pids[@]}"; do wait "$e" || rc=1; done
+  cat "$OUT"/zap/nota-*.txt; rm -f "$OUT"/zap/nota-*.txt "$OUT"/zap/*.p12
   return $rc
 }
 
@@ -318,19 +350,85 @@ for e in "${pedidas[@]}"; do
   declare -F "etapa_$e" >/dev/null || { echo "etapa desconocida: $e (ver --lista)"; exit 2; }
 done
 
+# Si se pide una etapa que necesita los JAR (directa o indirectamente), compilar se agrega sola.
+necesita_compilar() {
+  local d
+  for d in ${DATO[$1]:-}; do
+    [[ $d == compilar ]] && return 0
+    necesita_compilar "$d" && return 0
+  done
+  return 1
+}
+for e in "${pedidas[@]}"; do
+  if necesita_compilar "$e" && [[ " ${pedidas[*]} " != *" compilar "* ]]; then pedidas+=(compilar); fi
+done
+ordenadas=()   # orden canonico de ETAPAS (el del resumen)
+for e in "${ETAPAS[@]}"; do [[ " ${pedidas[*]} " == *" $e "* ]] && ordenadas+=("$e"); done
+pedidas=("${ordenadas[@]}")
+
+pedida() { [[ " ${pedidas[*]} " == *" $1 "* ]]; }
+lista() {   # 0 = puede arrancar, 1 = esperar, 2 = omitir (fallo una entrada)
+  local e=$1 d orden
+  for d in ${DATO[$e]:-}; do
+    pedida "$d" || continue
+    [[ -n "${RESULTADO[$d]:-}" ]] || return 1
+    [[ ${RESULTADO[$d]} == OK ]] || return 2
+  done
+  orden=${ORDEN[$e]:-}
+  [[ "$orden" == "*" ]] && orden="${pedidas[*]}"
+  for d in $orden; do
+    [[ $d == "$e" ]] && continue
+    pedida "$d" || continue
+    [[ -n "${RESULTADO[$d]:-}" ]] || return 1
+  done
+  return 0
+}
+
+terminar() {   # terminar <etapa> <rc>
+  local e=$1
+  if [[ $2 -eq 0 ]]; then RESULTADO[$e]=OK; else RESULTADO[$e]=FALLO; fi
+  DURACION[$e]=$((SECONDS - T0[$e]))
+  paso "$e  ${RESULTADO[$e]}  ($(( DURACION[$e] / 60 )) min $(( DURACION[$e] % 60 )) s)"
+  cat "$OUT/etapa-$e.log"
+}
+
 preparar
 inicio=$SECONDS
-for e in "${pedidas[@]}"; do
-  paso "$e"
-  t0=$SECONDS
-  if "etapa_$e"; then RESULTADO[$e]=OK; else RESULTADO[$e]=FALLO; fi
-  DURACION[$e]=$((SECONDS - t0))
+declare -A PID T0
+pendientes=("${pedidas[@]}")
+corriendo=0
+while [[ ${#pendientes[@]} -gt 0 || $corriendo -gt 0 ]]; do
+  quedan=()
+  for e in "${pendientes[@]}"; do
+    lista "$e"; estado=$?
+    if [[ $estado -eq 2 ]]; then
+      RESULTADO[$e]=OMITIDA; DURACION[$e]=0; paso "$e  OMITIDA (fallo una etapa de la que depende)"
+    elif [[ $estado -eq 0 && ( -z "${PIPELINE_SERIAL:-}" || $corriendo -eq 0 ) ]]; then
+      T0[$e]=$SECONDS
+      printf '    [%s] arranca %s\n' "$(date +%H:%M:%S)" "$e"
+      ( "etapa_$e" ) > "$OUT/etapa-$e.log" 2>&1 &
+      PID[$e]=$!
+      corriendo=$((corriendo + 1))
+    else
+      quedan+=("$e")
+    fi
+  done
+  pendientes=("${quedan[@]}")
+  [[ $corriendo -gt 0 ]] || continue
+  # Esperar a que termine alguna y registrar su resultado (las demas siguen).
+  fin=""
+  wait -n -p fin "${PID[@]}"; rc=$?
+  for e in "${!PID[@]}"; do
+    if [[ ${PID[$e]} == "$fin" ]]; then
+      unset "PID[$e]"; corriendo=$((corriendo - 1)); terminar "$e" "$rc"; break
+    fi
+  done
 done
 
 paso "resumen (corrida $RUN_ID, $(( (SECONDS - inicio) / 60 )) min) — reportes en $OUT/"
 fallo=0
 for e in "${pedidas[@]}"; do
-  printf '    %-13s %-6s %5ss\n' "$e" "${RESULTADO[$e]}" "${DURACION[$e]}"
+  printf '    %-13s %-7s %5ss\n' "$e" "${RESULTADO[$e]}" "${DURACION[$e]}"
   [[ ${RESULTADO[$e]} == OK ]] || fallo=1
 done
 [[ $fallo -eq 0 ]] && echo "PIPELINE OK" || echo "PIPELINE CON FALLOS"

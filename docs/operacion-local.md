@@ -5,7 +5,8 @@
 ```bash
 ./scripts/dev-secrets.sh                              # deploy/compose/.env con secretos aleatorios (en .gitignore)
 ./scripts/dev-pki.sh                                  # deploy/compose/pki: CA y certificados mTLS (ADR 0018, en .gitignore)
-docker buildx bake                                    # 6 imágenes (Dockerfile + docker-bake.hcl)
+./mvnw -DskipTests package && scripts/jars.sh       # los JAR que empaquetan las imágenes (target/jars)
+docker buildx bake                                    # 7 imágenes (6 servicios + broker Kafka)
 docker compose -f deploy/compose/compose.yaml up -d --wait
 ./scripts/demo.sh                                     # alta de 2 tarjetas de prueba + 3 retiros desde ATM00001
 ```
@@ -42,8 +43,11 @@ métricas HTTP (`SwitchObservabilityAutoConfiguration`).
 
 ## Pipeline de verificación (ADR 0028)
 
-`scripts/pipeline.sh tests sonar` corre solo esas etapas (el modo normal de trabajo); `scripts/pipeline.sh` corre las
-once, como chequeo final antes de un merge. Reportes en `target/pipeline/`. Etapas: secretos (gitleaks), lean, tests
+`scripts/pipeline.sh tests sonar` corre solo esas etapas (el modo normal de trabajo); `scripts/pipeline.sh` corre
+todas, como chequeo final antes de un merge (~1 h). Las etapas van **en paralelo** salvo sus dependencias reales: el
+carril Maven (compilar, tests, sonar, fuzz) en fila, el de entorno (compilar, imagenes, dast) en fila, y el resto
+suelto; faraday al final. La salida de cada etapa queda en `target/pipeline/etapa-<nombre>.log`.
+`PIPELINE_SERIAL=1` corre una por vez. Reportes en `target/pipeline/`. Etapas: secretos (gitleaks), lean, tests
 (`mvnw verify`, incluye el corpus de fuzzing como regresion), sast (Semgrep), sonar (quality gate propio), dependencias
 (Trivy sobre POM y JAR), config (Trivy IaC), imagenes (bake + Trivy, tambien el broker Kafka), fuzz (Jazzer sobre el
 8583, 2 min por objetivo), dast (Compose desde cero + demo + ZAP baseline + **ZAP activo** de las 7 combinaciones

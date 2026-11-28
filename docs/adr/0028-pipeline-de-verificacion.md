@@ -61,6 +61,24 @@ algunas. Los reportes quedan en `target/pipeline/`.
   (`INVALID_ARGUMENT` sin efecto), límite de tamaño de mensaje, deadline y reflexión deshabilitada; la allowlist ya
   está cubierta (ADR 0018, V3).
 
+### Ampliaciones (2026-11-28): tiempo de la corrida completa
+Medido en esta máquina (16 CPU, 31 GB para Docker, disco mecánico) la corrida en serie tardaba ~2,5 h: DAST 80 min
+(los 7 escaneos activos en fila: 63 min), imágenes 20 min (siete Maven en paralelo **dentro** de Docker), tests ~25
+min y el resto en fila aunque no dependa de nada. El humano pidió bajarlo y preguntó por qué no correr todas las
+pruebas en paralelo. Decisión:
+- **Todo en paralelo salvo las dependencias reales.** Son pruebas sin efecto entre sí; lo único que obliga a esperar:
+  - *Maven sobre el mismo árbol*: `compilar → tests → sonar → fuzz` van en fila (dos builds sobre el mismo `target/`
+    se pisan clases y reportes; Sonar necesita la cobertura de tests).
+  - *Datos*: `imagenes` necesita los JAR de `compilar`, `dast` las imágenes, `dependencias` los JAR; `faraday` todos
+    los reportes. `tests` espera a `lean` (Java == Lean usa su ejecutable).
+  - Quedan dos carriles largos en paralelo (Maven y entorno) más las etapas sueltas.
+- **Las imágenes no compilan**: empaquetan el JAR de la etapa `compilar` (`target/jars`, contexto `jars` del bake),
+  que es además el mismo binario que pasó los tests. Trivy baja su base una vez y escanea las 7 imágenes en paralelo.
+- **Los 7 escaneos activos de ZAP en paralelo** (un contenedor cada uno).
+- Resultado esperado: ~1 h. Lo que queda es el carril más largo (Compose desde cero + ZAP, o tests E2E + Sonar).
+  `PIPELINE_SERIAL=1` vuelve a una etapa por vez para aislar un problema de recursos (p. ej. un test con deadline
+  que falla solo con la máquina cargada).
+
 ## Alternativas descartadas
 - *GitHub Actions como única vía*: no hay remoto. El workflow existente puede llamar al mismo script cuando lo haya.
 - *SonarCloud*: requiere publicar el código. SonarQube Community corre local.
@@ -68,7 +86,9 @@ algunas. Los reportes quedan en `target/pipeline/`.
 - *DefectDojo en lugar de Faraday*: equivalente; el humano pidió Faraday y la edición Community es gratuita.
 
 ## Consecuencias
-- Una corrida completa tarda (tests E2E, imágenes, Compose desde cero): se pueden correr etapas sueltas.
+- Una corrida completa tarda ~1 h (dos carriles en paralelo); para el trabajo diario, etapas sueltas.
+- En paralelo la máquina va cargada: un test sensible al tiempo puede fallar solo así. Se corrige el test (o el
+  timeout), no se vuelve a la corrida en serie.
 - SonarQube pide hasta 2 GB de RAM mientras corre y nada cuando no (se apaga al terminar su etapa).
 - El escaneo activo y el fuzzing alargan la corrida completa; por eso las etapas sueltas son el modo normal.
 - `scripts/ci.sh` queda como atajo de compatibilidad que delega en el pipeline.

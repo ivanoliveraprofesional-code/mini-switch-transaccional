@@ -96,6 +96,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21', cache: maven }
+      - name: JAR (las imagenes empaquetan el JAR, no compilan)
+        run: ./mvnw -B -ntp -DskipTests -Djacoco.skip=true package && scripts/jars.sh
       - uses: docker/setup-buildx-action@v3
       - name: build (docker-bake.hcl)
         run: docker buildx bake --load
