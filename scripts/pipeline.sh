@@ -38,6 +38,10 @@
 #                 APIs HTTP con su OpenAPI y el certificado de cliente de la identidad que cada una permite
 #   faraday       consolida los reportes de todas las etapas en un workspace de Faraday por corrida
 #
+# Etapas APARTE (spec M4, ADR 0031): no entran en la corrida completa; se piden por nombre, p. ej.
+# scripts/pipeline.sh imagenes dast carga. Si se piden con dast, van despues (usan el mismo Compose).
+#   carga         scripts/carga.sh contra el Compose: terminales en paralelo, conciliacion e invariantes I1-I6
+#
 # Requisitos: Docker, JDK 21 (JAVA_HOME) y elan/lake (PATH o ELAN_HOME). Reportes en target/pipeline/.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -46,11 +50,13 @@ cd "$(dirname "$0")/.."
 docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
 
 ETAPAS=(secretos lean compilar tests sast sonar dependencias config imagenes fuzz dast faraday)
+ETAPAS_APARTE=(carga)
 # Dependencias. ORDEN: solo esperar (no se pisan). DATO: necesita lo que produce (si fallo, se omite).
-declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar tests sonar" [faraday]="*" )
-declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" )
+declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar tests sonar" [faraday]="*"
+                   [carga]="dast" )
+declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" )
 # RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
-declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 )
+declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 [carga]=10 )
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -380,6 +386,16 @@ etapa_dast() {
   return $rc
 }
 
+# Carga contra el Compose (spec M4). Lo levanta si no esta (con las imagenes que haya); el detalle en carga.log.
+etapa_carga() {
+  "${SWITCH_COMPOSE[@]}" up -d --wait > "$OUT/carga-up.log" 2>&1 || { tail -20 "$OUT/carga-up.log"; return 1; }
+  CARGA_SALIDA="$OUT" bash scripts/carga.sh > "$OUT/carga.log" 2>&1
+  local rc=$?
+  grep -E "^carga:|^invariantes:|^VIOLACION|errores inesperados" "$OUT/carga.log" | sed 's/^/    /'
+  [[ $rc -eq 0 ]] || tail -15 "$OUT/carga.log"
+  return $rc
+}
+
 faraday_api() { curl -sf -b "$OUT/faraday.cookies" -c "$OUT/faraday.cookies" "$@"; }
 
 etapa_faraday() {
@@ -415,7 +431,7 @@ etapa_faraday() {
 
 # ------------------------------------------------------------------------------------------------ orquestacion
 
-if [[ "${1:-}" == "--lista" ]]; then printf '%s\n' "${ETAPAS[@]}"; exit 0; fi
+if [[ "${1:-}" == "--lista" ]]; then printf '%s\n' "${ETAPAS[@]}"; printf '%s (aparte)\n' "${ETAPAS_APARTE[@]}"; exit 0; fi
 pedidas=("$@")
 [[ ${#pedidas[@]} -gt 0 ]] || pedidas=("${ETAPAS[@]}")
 for e in "${pedidas[@]}"; do
@@ -435,7 +451,7 @@ for e in "${pedidas[@]}"; do
   if necesita_compilar "$e" && [[ " ${pedidas[*]} " != *" compilar "* ]]; then pedidas+=(compilar); fi
 done
 ordenadas=()   # orden canonico de ETAPAS (el del resumen)
-for e in "${ETAPAS[@]}"; do [[ " ${pedidas[*]} " == *" $e "* ]] && ordenadas+=("$e"); done
+for e in "${ETAPAS[@]}" "${ETAPAS_APARTE[@]}"; do [[ " ${pedidas[*]} " == *" $e "* ]] && ordenadas+=("$e"); done
 pedidas=("${ordenadas[@]}")
 
 pedida() { [[ " ${pedidas[*]} " == *" $1 "* ]]; }

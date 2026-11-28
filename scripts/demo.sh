@@ -32,6 +32,8 @@ env $(tls demo-provisioner) VAULT_URL=https://127.0.0.1:18091 \
   ISSUER_DB_URL="jdbc:postgresql://127.0.0.1:15432/issuer?$(db_tls issuer_owner)" \
   QR_DB_URL="jdbc:postgresql://127.0.0.1:15433/qr?$(db_tls qr_owner)" \
   ./mvnw -q -B -pl tools/demo-provisioner exec:java -Dexec.mainClass=dev.miniswitch.demo.DemoProvisioner
+# DEMO_SOLO_ALTA=1 (scripts/carga.sh): solo el alta de tarjetas (con CARGA_TARJETAS, tambien las de la carga).
+[[ "${DEMO_SOLO_ALTA:-0}" == 1 ]] && exit 0
 
 echo "--- 3 retiros de 100,00 ARS desde ATM00001 (PIN 1234), por mTLS con el certificado de la terminal"
 env $(tls ATM00001) ./mvnw -q -B -pl services/terminal-simulator exec:java \

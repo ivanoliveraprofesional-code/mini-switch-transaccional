@@ -18,6 +18,8 @@ domain=mini-switch.local
 services=(token-vault issuer-authorizer switch-router acquirer-gateway qr-service clearing-recon demo-provisioner ops
   kafka kafka-admin postgres-issuer postgres-vault postgres-qr postgres-recon postgres-router)
 terminals=(ATM00001 ATM00002)
+# Terminales de la carga (spec M4): CARGA_TERMINALES=n agrega CARGA001..CARGAnnn (tools/load-generator, LoadCards).
+for ((n = 1; n <= ${CARGA_TERMINALES:-0}; n++)); do terminals+=("$(printf 'CARGA%03d' "$n")"); done
 # Roles de base de cada servicio (los mismos nombres que crean los scripts de deploy/compose/postgres y el Compose).
 declare -A db_roles=(
   [issuer-authorizer]="issuer_app issuer_owner"
