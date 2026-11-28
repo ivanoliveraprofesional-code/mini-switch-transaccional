@@ -1,6 +1,9 @@
 # ADR 0018 — mTLS interno y de terminales, con allowlist por identidad
 
-**Estado:** Propuesto (borrador del agente, 2026-11-26). Implementación: rama `feat/mtls-stip-compartido`.
+**Estado:** Aceptado por el humano (2026-11-27), con la etapa 3 pedida por él ("Kafka seguro por certificado y con su
+propia autenticación; Postgres también con certificado; una terminal comprometida completamente aislada y su certificado
+revocado"). Etapas 1 y 2: ramas `feat/mtls-stip-compartido` y `feat/tls-datos-y-pipeline`; etapa 3:
+`feat/aislamiento-y-pipeline-dast`.
 
 ## Contexto
 Hasta M5 todo el tráfico interno viajaba en texto plano y la identidad del llamador era un header (`X-Caller`) que
@@ -47,8 +50,8 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
    `SWITCH_TLS_TERMINAL_CA`). En AWS lo emite ACM Private CA (M6). En local, `scripts/dev-pki.sh` genera las CA y
    un certificado por servicio y terminal de demo, con vigencia corta.
 7. **Rotación**: certificados de vida corta (servicios 30 días, terminales 90 en local) y reemplazo por reinicio
-   rodante. **Revocación**: no hay CRL/OCSP; una terminal comprometida se da de baja en el registro de terminales
-   (sin TAK no pasa el MAC) y su certificado vence solo.
+   rodante. **Revocación**: por CRL desde la etapa 3 (punto 10). Hasta entonces una terminal comprometida solo se
+   daba de baja en el registro de terminales (sin TAK no pasa el MAC) y su certificado vencía solo.
 8. **Primera etapa**: gRPC, HTTP interno y terminales. El puerto de management (8081: health y métricas, sin datos
    de negocio) sigue en texto plano dentro de la red interna.
 9. **Segunda etapa (Kafka y Postgres)**:
@@ -64,6 +67,30 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
      (roles de mínimo privilegio); certificados de cliente en Postgres no se agregan en esta etapa.
    - Los tests de punta a punta corren con Kafka y Postgres con TLS, montando los mismos archivos que el Compose
      (`TlsContainers`); `TlsDatosIT` prueba permitidos y rechazados.
+
+10. **Tercera etapa (dos factores en los datos y revocación)**:
+   - **Kafka: certificado + SCRAM, y la misma identidad que el resto del switch.** El listener de clientes es
+     `SASL_SSL` con certificado de cliente obligatorio y `SCRAM-SHA-512` (usuario y contraseña por servicio,
+     credenciales creadas al formatear el almacenamiento). Un *principal builder* propio
+     (`libs/kafka-spiffe-principal`, en el classpath del broker) toma la identidad del **SAN URI SPIFFE** del
+     certificado, no del CN, y exige que el usuario SCRAM sea ese mismo servicio: el principal es `User:<servicio>`
+     solo si coinciden; si no, `ANONYMOUS`, que no tiene ninguna ACL. Robar el certificado o la contraseña de un
+     servicio no alcanza: hacen falta los dos, del mismo servicio. El listener entre brokers (solo TLS) acepta
+     únicamente al broker (`svc/kafka`). Con TLS habilitado, `KafkaTlsDefaults` configura `SASL_SSL` y SCRAM con la
+     contraseña del servicio (`switch.kafka.password`); si el servicio usa Kafka y falta la contraseña, no arranca.
+   - **Postgres: certificado de cliente + contraseña.** `pg_hba`: `hostssl ... scram-sha-256 clientcert=verify-full
+     map=switch`. Postgres verifica la cadena contra la CA de servicios y que el CN del certificado corresponda al rol
+     según `pg_ident.conf` (cada servicio solo puede entrar con sus roles: el de la app y, para migrar, el owner).
+     Postgres no lee el SAN: el CN es la identidad, y la PKI emite CN == nombre del servicio == SPIFFE ID. El cliente
+     JDBC presenta el certificado PEM del servicio con `PemSslSocketFactory` (`libs/switch-tls`), el mismo material
+     que el resto del TLS, y verifica el servidor (`verify-full`).
+   - **Revocación por CRL.** Cada CA publica un CRL firmado (`scripts/revoke-terminal.sh`, con la clave de la CA, que
+     ningún contenedor monta). Todo servidor que acepta certificados de cliente lo verifica en el handshake (firma
+     de la CA, vigencia) y lo **recarga sin reiniciar** (cada 30 s); al aparecer un serial revocado se cortan las
+     conexiones abiertas de ese certificado. Falla cerrada: si se configuró un CRL y no se puede leer o su firma no
+     verifica, el servicio no arranca; si vence (`nextUpdate`), se sigue aplicando el último y se alerta
+     (`TlsCrlStale`), porque dejar entrar a todos o a nadie por un CRL vencido es peor. Detección y cuarentena de
+     terminales: ADR 0030.
 
 ## Verificación (criterio → test)
 | # | Criterio | Test |
@@ -86,6 +113,10 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
 - *Service mesh (sidecar con mTLS)*: suma infraestructura y deja la autorización fuera del servicio. Cada servicio
   aplica su allowlist igual (defensa en profundidad).
 - *Seguir con `X-Caller` + segmentación de red*: cualquier proceso comprometido dentro de la red se hace pasar por otro.
+- *Kafka solo con certificado (etapa 2)*: la identidad salía del CN y un solo secreto bastaba. *Solo SCRAM*: una
+  contraseña filtrada alcanzaba desde cualquier lado. Los dos juntos y atados entre sí cierran ambos casos.
+- *OCSP en lugar de CRL*: suma un servicio en línea en el camino del handshake; con pocas terminales y certificados
+  cortos un CRL recargado cada 30 s alcanza y no tiene un punto de falla nuevo.
 
 ## Consecuencias
 - `X-Caller` desaparece: la identidad sale del certificado del par. Los tests de cada servidor prueban que se
@@ -93,6 +124,8 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
 - Con TLS en el gateway, el handshake suma latencia en la conexión (no por mensaje: la conexión ISO es persistente).
 - Con la segunda etapa no queda tráfico de negocio en texto plano. Inyectar en `auth.requests` exige el certificado
   del gateway, y aun con el certificado de otro servicio el broker lo rechaza por ACL.
-- Las ACL de Kafka atan permisos al CN: emitir un certificado con el CN de otro servicio equivale a robar su
-  identidad en Kafka. Por eso la CA de servicios nunca emite para terceros y sus claves no se montan en ningún
-  contenedor.
+- Con la etapa 3 la identidad de Kafka es el SAN (validado por la CA) y además hace falta la contraseña SCRAM del mismo
+  servicio. En Postgres la identidad sigue siendo el CN (Postgres no lee el SAN) más la contraseña: la CA de servicios
+  nunca emite para terceros y su clave no se monta en ningún contenedor.
+- Cada servicio con Kafka tiene un secreto más (su contraseña SCRAM). Una terminal o un servicio revocado queda fuera
+  en a lo sumo 30 s, también en las conexiones que ya tenía abiertas.
