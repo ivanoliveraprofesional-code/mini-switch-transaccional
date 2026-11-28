@@ -12,6 +12,7 @@ import Switch
     CRED <terminal> <stan> <huella> <cuenta> <importe>                         (0220: credito de un deposito QR)
     CAP  <terminal> <stan>                                                     (clearing: captura del hold de esa original)
     QR   <w|d> <evento> ...   maquina de estados QR desde CREATED -> "QRS <estado> <aceptados 0/1> <escaneos>"
+    TERM <evento> ...         estado de una terminal desde ACTIVE -> "TRS <estado> <aceptados 0/1>"
   Salida: una linea por comando ("OK" o el codigo de respuesta ISO) y al final, por cada cuenta
   abierta, "BAL <cuenta> <disponible> <holds> <intentos PIN>", seguido de "SUM <suma del ledger>".
 -/
@@ -34,6 +35,17 @@ def qrStName : Qr.St → String
   | .created => "CREATED" | .scanned => "SCANNED" | .authorized => "AUTHORIZED" | .dispensed => "DISPENSED"
   | .declined => "DECLINED" | .expired => "EXPIRED" | .reversed => "REVERSED"
   | .pending => "PENDING_VERIFICATION" | .credited => "CREDITED" | .rejected => "REJECTED"
+
+def parseTermEv : String → Option Terminal.Ev
+  | "quarantine" => some .quarantine | "release" => some .release | "revoke" => some .revoke
+  | _ => none
+
+def termStName : Terminal.St → String
+  | .active => "ACTIVE" | .quarantined => "QUARANTINED" | .revoked => "REVOKED"
+
+def bitString (l : List Bool) : String :=
+  let b := String.ofList (l.map (fun b => if b then '1' else '0'))
+  if b.isEmpty then "-" else b
 
 def exec (s : State) (line : String) : Option (State × String) :=
   match (line.splitOn " ").filter (· ≠ "") with
@@ -70,8 +82,11 @@ def exec (s : State) (line : String) : Option (State × String) :=
   | "QR" :: kind :: evs => do
       let k ← match kind with | "w" => some Qr.Kind.withdrawal | "d" => some Qr.Kind.deposit | _ => none
       let evs ← evs.mapM parseQrEv
-      let bits := String.mk ((Qr.accepted k .created evs).map (fun b => if b then '1' else '0'))
+      let bits := String.ofList ((Qr.accepted k .created evs).map (fun b => if b then '1' else '0'))
       pure (s, s!"QRS {qrStName (Qr.runSt k .created evs)} {if bits.isEmpty then "-" else bits} {Qr.acceptedScans k .created evs}")
+  | "TERM" :: evs => do
+      let evs ← evs.mapM parseTermEv
+      pure (s, s!"TRS {termStName (Terminal.runSt .active evs)} {bitString (Terminal.accepted .active evs)}")
   | [] => none
   | _ => none
 

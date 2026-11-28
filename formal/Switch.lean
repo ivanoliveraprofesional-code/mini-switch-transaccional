@@ -2,6 +2,7 @@ import Switch.Ledger
 import Switch.Authorizer
 import Switch.HashChain
 import Switch.Qr
+import Switch.Terminal
 
 /-! Auditoria de axiomas: ningun teorema puede depender de `sorryAx`. El pipeline falla si aparece. -/
 #print axioms Switch.ledger_always_balanced
@@ -26,3 +27,7 @@ import Switch.Qr
 #print axioms Switch.capture_idempotent
 #print axioms Switch.capture_never_changes_clients
 #print axioms Switch.reverse_without_hold_no_money
+#print axioms Switch.Terminal.revoked_is_final
+#print axioms Switch.Terminal.revoked_no_money_forever
+#print axioms Switch.Terminal.quarantined_no_money_until_release
+#print axioms Switch.Terminal.only_release_reactivates
