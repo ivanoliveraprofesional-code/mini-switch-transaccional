@@ -31,6 +31,12 @@
       <artifactId>hsm-mock</artifactId>
     </dependency>
     <dependency>
+      <!-- LoadCards: las tarjetas de la carga se derivan del indice (spec M4) -->
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>load-generator</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>
     </dependency>

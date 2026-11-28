@@ -39,6 +39,7 @@
     <module>services/clearing-recon</module>
     <module>tools/demo-provisioner</module>
     <module>tools/invariant-checker</module>
+    <module>tools/load-generator</module>
     <module>e2e-tests</module>
   </modules>
 

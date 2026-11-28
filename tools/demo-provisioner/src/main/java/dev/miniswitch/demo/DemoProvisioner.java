@@ -60,6 +60,39 @@ public final class DemoProvisioner {
         return b.build();
     }
 
+    /** Tokeniza, calcula el PVV y da de alta cuenta, tarjeta y PIN; fondea solo si la cuenta es nueva. */
+    private static boolean provision(DemoCard c, RestClient vault, JdbcClient db, HsmMock hsm, FundingService funding,
+                                     boolean verbose) {
+        Pan pan = Pan.of(c.pan());
+        @SuppressWarnings("unchecked")
+        Map<String, String> r = vault.post().uri("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("pan", c.pan())).retrieve().body(Map.class);
+        String token = token(r);
+        KeyAlias tpk = KeyAlias.terminalPinKey("EMISION1");
+        KeyAlias zpk = KeyAlias.zonePinKey("switch-issuer");
+        String pvv = hsm.generatePvv(hsm.translate(hsm.encryptPinAtTerminal(c.pin().toCharArray(), pan, tpk),
+                pan, tpk, zpk), pan, zpk, new KeyAlias("pvk/issuer-a"), 1);
+
+        int created = db.sql("""
+                        INSERT INTO account (account_id, kind, currency, daily_limit_minor)
+                        VALUES (:a, 'CUSTOMER', '032', :l) ON CONFLICT DO NOTHING""")
+                .param("a", c.account()).param("l", c.dailyLimit()).update();
+        db.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, :a) ON CONFLICT DO NOTHING")
+                .param("t", token).param("a", c.account()).update();
+        db.sql("""
+                        INSERT INTO card_pin (pan_token, pvv, pvki) VALUES (:t, :p, 1)
+                        ON CONFLICT (pan_token) DO UPDATE SET pvv = EXCLUDED.pvv, failed_tries = 0""")
+                .param("t", token).param("p", pvv).update();
+        if (created == 1) {
+            funding.fund(c.account(), c.balance(), "alta-demo");
+        }
+        if (verbose) {
+            System.out.printf("tarjeta %s -> token %s, cuenta %s%s%n", pan, token, c.account(),
+                    created == 1 ? " (creada y fondeada)" : " (ya existia)");
+        }
+        return created == 1;
+    }
+
     public static void main(String[] args) {
         String vaultUrl = env("VAULT_URL", "http://127.0.0.1:18091");
         DriverManagerDataSource ds = new DriverManagerDataSource(
@@ -72,31 +105,21 @@ public final class DemoProvisioner {
         FundingService funding = new FundingService(new JdbcIssuerStore(db, new ObjectMapper()), tx(ds), clock);
 
         for (DemoCard c : CARDS) {
-            Pan pan = Pan.of(c.pan());
-            @SuppressWarnings("unchecked")
-            Map<String, String> r = vault.post().uri("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("pan", c.pan())).retrieve().body(Map.class);
-            String token = token(r);
-            KeyAlias tpk = KeyAlias.terminalPinKey("EMISION1");
-            KeyAlias zpk = KeyAlias.zonePinKey("switch-issuer");
-            String pvv = hsm.generatePvv(hsm.translate(hsm.encryptPinAtTerminal(c.pin().toCharArray(), pan, tpk),
-                    pan, tpk, zpk), pan, zpk, new KeyAlias("pvk/issuer-a"), 1);
-
-            int created = db.sql("""
-                            INSERT INTO account (account_id, kind, currency, daily_limit_minor)
-                            VALUES (:a, 'CUSTOMER', '032', :l) ON CONFLICT DO NOTHING""")
-                    .param("a", c.account()).param("l", c.dailyLimit()).update();
-            db.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, :a) ON CONFLICT DO NOTHING")
-                    .param("t", token).param("a", c.account()).update();
-            db.sql("""
-                            INSERT INTO card_pin (pan_token, pvv, pvki) VALUES (:t, :p, 1)
-                            ON CONFLICT (pan_token) DO UPDATE SET pvv = EXCLUDED.pvv, failed_tries = 0""")
-                    .param("t", token).param("p", pvv).update();
-            if (created == 1) {
-                funding.fund(c.account(), c.balance(), "alta-demo");
+            provision(c, vault, db, hsm, funding, true);
+        }
+        // Tarjetas de la carga (spec M4): CARGA_TARJETAS=n da de alta las n primeras de LoadCards, cada una con su
+        // cuenta, saldo y limite altos (la carga mide el switch, no los rechazos por fondos).
+        int carga = Integer.parseInt(env("CARGA_TARJETAS", "0"));
+        int nuevas = 0;
+        for (int i = 0; i < carga; i++) {
+            if (provision(new DemoCard(dev.miniswitch.load.LoadCards.pan(i), dev.miniswitch.load.LoadCards.PIN,
+                    dev.miniswitch.load.LoadCards.account(i), 100_000_000, 1_000_000_000), vault, db, hsm, funding,
+                    false)) {
+                nuevas++;
             }
-            System.out.printf("tarjeta %s -> token %s, cuenta %s%s%n", pan, token, c.account(),
-                    created == 1 ? " (creada y fondeada)" : " (ya existia)");
+        }
+        if (carga > 0) {
+            System.out.printf("carga: %d tarjetas (%d nuevas)%n", carga, nuevas);
         }
         enrollWallet(vault, db);
     }
