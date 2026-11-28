@@ -311,4 +311,26 @@ aceptados con estas ampliaciones; ADR 0030 y spec `terminal-comprometida.md` nue
 - **Defectos de los tests atrapados**: `TestPki` reescribía el archivo de un certificado al re-emitirlo y un test
   "revocado" usaba en realidad uno nuevo; ahora un archivo por emisión. `@DynamicPropertySource` llega después de los
   `EnvironmentPostProcessor`: el JAAS de Kafka va con placeholders y la falla cerrada en un bean.
-- Resultado: RESULTADO_PENDIENTE
+- **Pipeline rápido** (pedido humano: "no puede ser que tarde medio día"; Docker queda en el disco mecánico y el
+  pipeline va a ir a una máquina más chica): etapas en paralelo salvo dependencias reales (carril Maven
+  compilar→tests→sonar→fuzz, carril entorno compilar→imagenes→dast), presupuesto de RAM por etapa y paralelismo de
+  ZAP/Trivy/builds acotado por la RAM, imágenes que empaquetan el JAR (sin Maven en Docker), JAR reproducibles
+  (`project.build.outputTimestamp`) para reusar el caché, Kafka sin compilar, Sonar precalentado, ZAP con heap fijo y la
+  OpenAPI bajada una vez. La máquina no se suspende mientras corre (se durmió a mitad de una corrida y la congeló 8 h).
+  Serie medida ~2,5 h → **41-65 min** según cuánto caché sirve.
+- **Broker Kafka 4.3.0 endurecido**: la imagen oficial 3.9.1 tenía más de 100 CVE HIGH/CRITICAL con parche; ahora `apk
+  upgrade`, JAR corregidos (Jackson, lz4, snappy) y sin Jetty/jline (de Connect y del metadata shell): 0.
+- **Más hallazgos de las propiedades del gRPC** (con test de regresión): (3) `amount_minor = Long.MAX_VALUE` desbordaba
+  `used + amount` del límite diario → INTERNAL; ahora 61 sin efecto, igual que Lean (Int). (4) un RRN con U+FFFF
+  llegaba al log del emisor (y rompía el reporte XML que lee Sonar); RRN y terminal ahora ASCII imprimible en el modelo
+  y en el parser ISO (30 antes de tokenizar).
+- **Defectos del pipeline atrapados**: E2E de QR y clearing sin `terminal.status` (qr-service 503 por diseño, ADR
+  0030); el reporte agregado de JaCoCo no incluía `terminal-status` ni el principal (Sonar los veía con 0 %); healthcheck
+  de 105 s para un emisor que en el HDD cargado tarda 128 s; ZAP en paralelo no podía bajar la OpenAPI de un servicio
+  saturado; con cgroup v2 cada ZAP tomaba 1/4 de la RAM del host; el feed que nunca arrancó no cerraba su consumer.
+- Resultado (`scripts/pipeline.sh` completo, corrida 20261128-151604, 65 min): **PIPELINE OK**, las doce etapas.
+  539 tests (0 fallas), 48 teoremas sin `sorryAx`, Semgrep 0, Sonar: quality gate OK (cobertura 89,9 %, código nuevo
+  88,1 %, 0 bugs, 0 vulnerabilidades, 0 hotspots, duplicación 0,1 %), Trivy 0 HIGH/CRITICAL en dependencias, JAR,
+  configuración y las 7 imágenes, Jazzer sin hallazgos nuevos, demo con 3 retiros aprobados por mTLS + QR + clearing,
+  ZAP baseline 67 PASS y ZAP activo en las 7 combinaciones API/identidad sin alertas de riesgo medio o alto, 19 reportes
+  en Faraday.
