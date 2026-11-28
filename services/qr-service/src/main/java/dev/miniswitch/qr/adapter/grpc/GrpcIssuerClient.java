@@ -16,7 +16,7 @@ import java.util.function.Function;
 /**
  * Cliente gRPC del emisor con deadline (8 s: terminal 30 s > qr-service 10 s > emisor 8 s). INVALID_ARGUMENT = el
  * emisor no hizo nada; cualquier otro error = resultado incierto (la saga compensa).
- * PENDIENTE (ADR 0018): canal con mTLS.
+ * El canal llega armado con mTLS (`GrpcTls.channel`, identidad svc/qr-service, ADR 0018): ver `QrConfiguration`.
  */
 public class GrpcIssuerClient implements IssuerPort, AutoCloseable {
 

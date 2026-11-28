@@ -1,6 +1,6 @@
 # ADR 0027 — Acumulado diario de STIP compartido entre instancias del router (Postgres)
 
-**Estado:** Propuesto (borrador del agente, 2026-11-26). Completa el pendiente de ADR 0025.
+**Estado:** Aceptado por el humano (2026-11-28; ya implementado y verificado: `RouterStipIT`). Propuesto por el agente el 2026-11-26. Completa el pendiente de ADR 0025.
 
 ## Contexto
 El límite diario de STIP por tarjeta (ADR 0025) es un control de riesgo (arquitectura §3.7 y §7.9): con el emisor

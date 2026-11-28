@@ -334,3 +334,21 @@ aceptados con estas ampliaciones; ADR 0030 y spec `terminal-comprometida.md` nue
   configuración y las 7 imágenes, Jazzer sin hallazgos nuevos, demo con 3 retiros aprobados por mTLS + QR + clearing,
   ZAP baseline 67 PASS y ZAP activo en las 7 combinaciones API/identidad sin alertas de riesgo medio o alto, 19 reportes
   en Faraday.
+
+## 2026-11-28 — Sesión 9: documentación al día y prioridades
+
+**Pedido humano:** aceptar ADR 0027 (ya implementado), actualizar la documentación, descartar las demos grabadas y
+priorizar M4 frente a M6 y frente al resto de lo pendiente. Rama `docs/adr-0027-y-diagramas`.
+
+- ADR 0027 → Aceptado. Diagramas 01–07 reescritos contra el código (eran del 2026-11-25: mostraban QR y clearing como
+  esqueletos y "texto plano, mTLS pendiente"); README raíz al día (estado, teoremas, módulos, resultados del pipeline)
+  y con una sola copia embebida (la arquitectura) para que no vuelva a quedar viejo. Comentario viejo en
+  `GrpcIssuerClient` (decía que faltaba el mTLS, que ya tenía). Demos grabadas fuera del plan.
+- **Prioridad (propuesta del agente):** M4 antes que M6. M6 no le aporta nada a M4 (los chaos tests y la carga corren
+  sobre el Compose con Toxiproxy, y el emulador tampoco es AWS real), pero M4 sí puede cambiarle cosas a M6: la carga a
+  500 TPS puede obligar a particionar la cadena de hash (ADR 0004) y el caos puede cambiar timeouts, reintentos o el
+  warm-up. Desplegar y pentestear antes obligaría a rehacer ambos; el pentest es "final" por definición.
+  Orden: (1) preparación de M4 (traceparent en el outbox, alerta de reversos con huella distinta, warm-up);
+  (2) M4 con el límite de conexiones por terminal; (3) OAuth 2.1/FAPI y rate limiting de la wallet, antes del
+  pentest porque es la superficie más expuesta; (4) M6 (Terraform del humano, KMS, CA privada, S3 con object lock,
+  pentest, write-up); (5) reverso parcial de una extracción QR; (6) Renovate/Dependabot cuando haya remoto.

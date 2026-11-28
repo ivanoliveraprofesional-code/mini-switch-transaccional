@@ -225,7 +225,7 @@ Escenarios con Toxiproxy, cada uno con un test y un dashboard:
 | M5 | Clearing y conciliación | 1–2 semanas |
 | M6 | Despliegue Terraform en aws-emulator + pentest final desde ARTEX + write-up | 1–2 semanas |
 
-Cada milestone cierra con: ADRs al día, entrada en el agent-log y una demo grabada corta (GIF o video).
+Cada milestone cierra con: ADRs al día y entrada en el agent-log. (Las demos grabadas se descartaron: decisión del humano, 2026-11-28.)
 
 ---
 
