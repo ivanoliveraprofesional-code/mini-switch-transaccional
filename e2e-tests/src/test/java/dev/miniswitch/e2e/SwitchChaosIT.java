@@ -212,4 +212,36 @@ class SwitchChaosIT {
                 .query(Long.class).single() > reversosAntes);
         assertInvariantes("ATMCAOS7", visto);
     }
+
+    /**
+     * C4: el emisor se reinicia en medio de la captura del clearing. La corrida se repite y nada se captura dos veces
+     * (captura idempotente, teorema 8). Va ultimo: la captura toma todos los holds activos del dia.
+     */
+    @Test
+    @Order(7)
+    void c4_unReinicioDelEmisorEnMedioDeLaCapturaNoCapturaDosVeces() throws Exception {
+        try (Terminal t = h.terminal("ATMCAOS4")) {
+            for (int i = 0; i < 3; i++) {
+                assertThat(t.withdraw(PAN, PIN, 1_000, ARS).responseCode()).isEqualTo("00");
+            }
+        }
+        java.time.LocalDate hoy = java.time.LocalDate.now(java.time.ZoneId.of("America/Argentina/Buenos_Aires"));
+        long activos = h.db.sql("SELECT count(*) FROM hold WHERE status = 'ACTIVE' AND business_date = :d")
+                .param("d", hoy).query(Long.class).single();
+        try (var clearing = h.clearingClient(Duration.ofSeconds(10))) {
+            h.issuerGrpc.toxics().latency("captura-lenta", ToxicDirection.DOWNSTREAM, 30_000);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> clearing.capture(hoy, List.of()))
+                    .as("la conciliacion no recibe el resultado").isInstanceOf(RuntimeException.class);
+            h.restartIssuer();
+            h.heal();
+            var primera = clearing.capture(hoy, List.of());
+            assertThat(primera.captured() + primera.alreadyCaptured())
+                    .as("cada hold del dia una sola vez, lo haya capturado la corrida cortada o esta")
+                    .isEqualTo((int) activos);
+            assertThat(clearing.capture(hoy, List.of()).captured()).as("repetir no captura de nuevo").isZero();
+        }
+        assertThat(h.db.sql("SELECT count(*) FROM hold WHERE terminal_id = 'ATMCAOS4' AND status = 'CAPTURED'")
+                .query(Long.class).single()).isEqualTo(3);
+        assertThat(h.invariants(List.of(), Duration.ofSeconds(1))).as("I1-I3 despues de la captura").isEmpty();
+    }
 }

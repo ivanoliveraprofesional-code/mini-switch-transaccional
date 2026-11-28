@@ -207,6 +207,20 @@ final class ChaosHarness implements AutoCloseable {
         return ctx;
     }
 
+    /** Reinicia el emisor con la misma configuracion (C4). */
+    void restartIssuer() {
+        issuer.close();
+        apps.remove(issuer);
+        issuer = start(IssuerAuthorizerApplication.class, issuerProps);
+    }
+
+    /** Cliente de captura de la conciliacion (svc/clearing-recon por mTLS) que entra por el proxy del emisor. */
+    dev.miniswitch.recon.adapter.Clients.GrpcIssuerClearing clearingClient(Duration deadline) {
+        return new dev.miniswitch.recon.adapter.Clients.GrpcIssuerClearing(dev.miniswitch.tls.grpc.GrpcTls.channel(
+                "localhost:" + toxi.getMappedPort(8666), E2eTls.material(E2eTls.PKI.service("clearing-recon"))).build(),
+                deadline);
+    }
+
     /** Reinicia el gateway con el mismo directorio de SAF (C7). */
     void restartGateway() {
         gateway.close();
