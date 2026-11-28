@@ -140,6 +140,20 @@ class InvariantCheckerIT {
     }
 
     @Test
+    void losHoldsActivosDeLaTerminalSonExactamenteLosAprobados() {
+        engine.authorize(withdrawal(11, 1_000));
+        engine.authorize(withdrawal(12, 1_000));
+        String r11 = String.format("%012d", 11);
+        String r12 = String.format("%012d", 12);
+        assertThat(checker.activeHoldsMatch("ATM00001", Set.of(r11, r12))).isEmpty();
+        assertThat(checker.activeHoldsMatch("ATM00001", Set.of(r11)))
+                .as("hold de mas").extracting(InvariantChecker.Violation::detail).anyMatch(d -> d.contains(r12));
+        assertThat(checker.activeHoldsMatch("ATM00001", Set.of(r11, r12, "000000000099")))
+                .as("aprobado sin hold").extracting(InvariantChecker.Violation::detail)
+                .anyMatch(d -> d.contains("000000000099"));
+    }
+
+    @Test
     void detectaEventosDelOutboxPerdidosOSinPublicar() {
         engine.authorize(withdrawal(1, 10_000));
         assertThat(checker.outboxDelivered(Set.of())).as("sin publicar").extracting(InvariantChecker.Violation::detail)

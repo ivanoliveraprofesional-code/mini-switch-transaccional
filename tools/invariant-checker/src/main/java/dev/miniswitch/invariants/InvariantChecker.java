@@ -116,6 +116,24 @@ public final class InvariantChecker {
                 .list();
     }
 
+    /**
+     * I4 en su forma fuerte, para los escenarios de caos: una vez drenado todo, los holds activos de la terminal son
+     * exactamente los de las operaciones a las que se le respondio 00. Un hold de mas = dinero retenido por algo que
+     * la terminal no dio por aprobado (91, sin respuesta); uno de menos = la terminal entrego dinero sin debito.
+     */
+    public List<Violation> activeHoldsMatch(String terminalId, Set<String> approvedRrns) {
+        List<Violation> out = new ArrayList<>();
+        Set<String> active = Set.copyOf(issuer.sql("SELECT rrn FROM hold WHERE status = 'ACTIVE' AND terminal_id = :t")
+                .param("t", terminalId).query(String.class).list());
+        active.stream().filter(r -> !approvedRrns.contains(r)).sorted()
+                .forEach(r -> out.add(new Violation("I4", "hold activo de " + terminalId + " rrn " + r
+                        + " que la terminal no recibio como aprobado")));
+        approvedRrns.stream().filter(r -> !active.contains(r)).sorted()
+                .forEach(r -> out.add(new Violation("I4", terminalId + " rrn " + r
+                        + " se respondio 00 y no tiene hold activo")));
+        return out;
+    }
+
     /** I5: todo evento del outbox ya publicado llego a ledger.events ({@code consumed} = event-id leidos). */
     public List<Violation> outboxDelivered(Set<UUID> consumed) {
         List<Violation> out = new ArrayList<>();

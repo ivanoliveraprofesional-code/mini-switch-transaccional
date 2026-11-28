@@ -40,6 +40,7 @@
 #
 # Etapas APARTE (spec M4, ADR 0031): no entran en la corrida completa; se piden por nombre, p. ej.
 # scripts/pipeline.sh imagenes dast carga. Si se piden con dast, van despues (usan el mismo Compose).
+#   caos          e2e-tests/*ChaosIT: escenarios C1-C7 con Toxiproxy sobre el switch entero, invariantes al final
 #   carga         scripts/carga.sh contra el Compose: terminales en paralelo, conciliacion e invariantes I1-I6
 #
 # Requisitos: Docker, JDK 21 (JAVA_HOME) y elan/lake (PATH o ELAN_HOME). Reportes en target/pipeline/.
@@ -50,13 +51,13 @@ cd "$(dirname "$0")/.."
 docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
 
 ETAPAS=(secretos lean compilar tests sast sonar dependencias config imagenes fuzz dast faraday)
-ETAPAS_APARTE=(carga)
+ETAPAS_APARTE=(caos carga)
 # Dependencias. ORDEN: solo esperar (no se pisan). DATO: necesita lo que produce (si fallo, se omite).
 declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar tests sonar" [faraday]="*"
-                   [carga]="dast" )
-declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" )
+                   [caos]="compilar tests sonar fuzz" [carga]="dast" )
+declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" [caos]="compilar" )
 # RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
-declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 [carga]=10 )
+declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 [carga]=10 [caos]=8 )
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -383,6 +384,15 @@ etapa_dast() {
   cat "$OUT"/zap/nota-*.txt
   for e in "$OUT"/zap/rc-*.txt; do [[ "$(cat "$e")" == 0 ]] || rc=1; done
   rm -f "$OUT"/zap/nota-*.txt "$OUT"/zap/rc-*.txt "$OUT"/zap/*.p12
+  return $rc
+}
+
+# Caos (spec M4, ADR 0031): Testcontainers + Toxiproxy; usa los modulos que instalo compilar (carril Maven).
+etapa_caos() {
+  ./mvnw -B -ntp -o -pl e2e-tests verify -Djacoco.skip=true -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false     -Dit.test='*ChaosIT' > "$OUT/caos.log" 2>&1
+  local rc=$?
+  grep -aE "Tests run: [0-9]+, F.*in dev|<<< (FAILURE|ERROR)" "$OUT/caos.log" | sed 's/^/    /' | head -12
+  [[ $rc -eq 0 ]] || grep -aE "invariantes despues|Expecting|but was|expected" "$OUT/caos.log" | head -10
   return $rc
 }
 
