@@ -32,6 +32,13 @@ public final class Topics {
     /** issuer outbox -> event store. Clave: account id (orden por cuenta). */
     public static final String LEDGER_EVENTS = "ledger.events";
 
+    /**
+     * Estado de las terminales (ADR 0030): compactado, clave = id de terminal, valor = TerminalStatusEvent JSON.
+     * Producen el gateway (detector) y la conciliacion (detector diario y operaciones); leen el gateway, qr-service y
+     * la conciliacion, siempre desde el principio (sin grupo de consumo).
+     */
+    public static final String TERMINAL_STATUS = "terminal.status";
+
     private Topics() {
     }
 }

@@ -22,13 +22,20 @@ public final class IdentityVerifier {
 
     private final X509Certificate serviceCa;
     private final X509Certificate terminalCa;
+    private final RevocationList revocation;
 
     public IdentityVerifier(X509Certificate serviceCa, X509Certificate terminalCa) {
+        this(serviceCa, terminalCa, null);
+    }
+
+    /** Con {@code revocation}: un certificado revocado no tiene identidad (ADR 0018, etapa 3). */
+    public IdentityVerifier(X509Certificate serviceCa, X509Certificate terminalCa, RevocationList revocation) {
         if (serviceCa == null) {
             throw new IllegalArgumentException("falta la CA de servicios");
         }
         this.serviceCa = serviceCa;
         this.terminalCa = terminalCa;
+        this.revocation = revocation;
     }
 
     public Optional<PeerIdentity> identify(Certificate[] chain) {
@@ -46,6 +53,9 @@ public final class IdentityVerifier {
         try {
             leaf.checkValidity();
             leaf.verify(ca.getPublicKey());
+            if (revocation != null && revocation.isRevoked(leaf)) {
+                return Optional.empty();
+            }
             return claimed;
         } catch (GeneralSecurityException e) {
             return Optional.empty();

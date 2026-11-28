@@ -10,6 +10,8 @@ import java.time.Duration;
  * Asi el gateway es siempre la capa que se entera primero de un timeout que debe originar el reverso.
  * {@code safCapacity}: reversos que el gateway retiene mientras Kafka no los acepta (spec M2).
  * {@code safDir}: carpeta del journal durable del SAF (volumen persistente). Vacia = solo memoria (dev/tests).
+ * {@code terminalStatusTimeout}: cuanto se espera a leer terminal.status antes de aceptar terminales (ADR 0030); si no
+ * alcanza, el gateway no arranca.
  */
 @ConfigurationProperties("gateway")
 public record GatewayProperties(
@@ -22,5 +24,6 @@ public record GatewayProperties(
         @DefaultValue("zpk/switch-issuer") String zonePinKey,
         @DefaultValue("http://localhost:8091") String tokenVaultUrl,
         @DefaultValue("10000") int safCapacity,
-        @DefaultValue("") String safDir) {
+        @DefaultValue("") String safDir,
+        @DefaultValue("60s") Duration terminalStatusTimeout) {
 }

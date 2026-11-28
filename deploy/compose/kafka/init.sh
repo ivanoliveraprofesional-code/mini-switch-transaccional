@@ -5,6 +5,7 @@
 #   router   lee auth.requests, auth.reversals y auth.advices; escribe auth.responses, auth.advices y las DLT
 #   emisor   escribe ledger.events (outbox)
 #   recon    lee ledger.events (grupo clearing-recon)
+#   terminal.status (ADR 0030, compactado): escriben gateway y recon; leen gateway, qr-service y recon, sin grupo
 # Uso: [TLS_DIR=<material de kafka-admin>] init.sh <bootstrap>   (por defecto /run/secrets/tls y kafka:9092)
 set -euo pipefail
 bootstrap=${1:-kafka:9092}
@@ -25,6 +26,8 @@ for t in auth.requests auth.responses auth.reversals auth.advices ledger.events;
   "$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --create --if-not-exists \
     --topic "$t" --partitions 3 --replication-factor 1
 done
+# Estado de las terminales: compactado (la ultima foto por terminal es su estado) y sin borrado por tiempo.
+"$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --create --if-not-exists   --topic terminal.status --partitions 3 --replication-factor 1   --config cleanup.policy=compact --config retention.ms=-1 --config min.compaction.lag.ms=60000
 for t in auth.reversals.DLT auth.advices.DLT; do
   "$bin/kafka-topics.sh" --bootstrap-server "$bootstrap" --command-config "$cfg" --create --if-not-exists \
     --topic "$t" --partitions 1 --replication-factor 1
@@ -44,5 +47,11 @@ acl --allow-principal User:switch-router --producer --topic auth.responses --top
 # emisor y conciliacion
 acl --allow-principal User:issuer-authorizer --producer --topic ledger.events
 acl --allow-principal User:clearing-recon --consumer --topic ledger.events --group clearing-recon
+# estado de las terminales: lectura sin grupo (assign) => solo Read y Describe sobre el topic
+for p in acquirer-gateway qr-service clearing-recon; do
+  acl --allow-principal "User:$p" --operation Read --operation Describe --topic terminal.status
+done
+acl --allow-principal User:acquirer-gateway --producer --topic terminal.status
+acl --allow-principal User:clearing-recon --producer --topic terminal.status
 echo "kafka-init: topics y ACL listos"
 rm -f "$cfg"

@@ -43,7 +43,7 @@ public final class TestPki {
 
     /** Rutas del material de un participante: lo que se le pasa en {@code switch.tls.*}. */
     /** {@code bundle}: clave + certificado en un PEM (keystore PEM de Kafka). */
-    public record Material(Path cert, Path key, Path ca, Path terminalCa, Path bundle) {
+    public record Material(Path cert, Path key, Path ca, Path terminalCa, Path bundle, Path crl) {
 
         /** Propiedades Spring {@code switch.tls.*} con TLS habilitado. */
         public Map<String, String> springProperties() {
@@ -53,6 +53,8 @@ public final class TestPki {
             p.put("switch.tls.key", key.toString());
             p.put("switch.tls.ca", ca.toString());
             p.put("switch.tls.terminal-ca", terminalCa.toString());
+            p.put("switch.tls.crl", crl.toString());
+            p.put("switch.tls.crl-reload", "200ms");
             return p;
         }
 
@@ -70,6 +72,7 @@ public final class TestPki {
     private final Ca services;
     private final Ca terminals;
     private final AtomicLong serial = new AtomicLong(System.nanoTime());
+    private final List<X509Certificate> revoked = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private TestPki(Path dir) {
         this.dir = dir;
@@ -77,6 +80,64 @@ public final class TestPki {
         this.terminals = ca("mini-switch terminals CA (test)");
         write("services-ca.crt", pem("CERTIFICATE", encoded(services.cert())));
         write("terminals-ca.crt", pem("CERTIFICATE", encoded(terminals.cert())));
+        writeCrl(Duration.ofDays(1));
+    }
+
+    /** CRL vigente de las dos CA (un PEM con dos CRL), como el que publica scripts/revoke-terminal.sh. */
+    public Path crl() {
+        return dir.resolve("crl.pem");
+    }
+
+    /** Revoca el certificado del material y regenera el CRL (reemplazo atomico del archivo). */
+    public synchronized void revoke(Material m) {
+        try (var in = Files.newInputStream(m.cert())) {
+            revoked.add((X509Certificate) java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(in));
+        } catch (Exception e) {
+            throw new IllegalStateException("no se pudo leer el certificado a revocar", e);
+        }
+        writeCrl(Duration.ofDays(1));
+    }
+
+    /** Negativo: CRL ya vencido ({@code nextUpdate} en el pasado), con las revocaciones actuales. */
+    public synchronized void publishStaleCrl() {
+        writeCrl(Duration.ofHours(-1));
+    }
+
+    /** Negativo: un archivo de CRL firmado por una CA ajena al switch. */
+    public Path foreignCrl() {
+        Ca otra = ca("otra CA");
+        return write("foreign-crl.pem", pem("X509 CRL", crlDer(otra, List.of(), Duration.ofDays(1))));
+    }
+
+    private void writeCrl(Duration validity) {
+        String content = pem("X509 CRL", crlDer(services, revoked, validity))
+                + pem("X509 CRL", crlDer(terminals, revoked, validity));
+        try {
+            Files.createDirectories(dir);
+            Path tmp = Files.writeString(dir.resolve("crl.pem.tmp"), content, StandardCharsets.US_ASCII);
+            Files.move(tmp, crl(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private byte[] crlDer(Ca ca, List<X509Certificate> certs, Duration validity) {
+        try {
+            Instant now = Instant.now();
+            Instant thisUpdate = validity.isNegative() ? now.minus(Duration.ofDays(1)) : now.minus(Duration.ofMinutes(5));
+            var b = new org.bouncycastle.cert.X509v2CRLBuilder(ca.name(), Date.from(thisUpdate));
+            b.setNextUpdate(Date.from(now.plus(validity)));
+            for (X509Certificate c : certs) {
+                if (c.getIssuerX500Principal().equals(ca.cert().getSubjectX500Principal())) {
+                    b.addCRLEntry(c.getSerialNumber(), Date.from(now.minus(Duration.ofMinutes(1))),
+                            org.bouncycastle.asn1.x509.CRLReason.keyCompromise);
+                }
+            }
+            return b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(ca.keys().getPrivate())).getEncoded();
+        } catch (Exception e) {
+            throw new IllegalStateException("no se pudo emitir el CRL de prueba", e);
+        }
     }
 
     public static TestPki create(Path dir) {
@@ -144,7 +205,7 @@ public final class TestPki {
             Path certPath = write(file + ".crt", pem("CERTIFICATE", cert.getEncoded()));
             Path keyPath = write(file + ".key", pem("PRIVATE KEY", keys.getPrivate().getEncoded()));
             Path bundlePath = write(file + ".bundle.pem", Files.readString(keyPath) + Files.readString(certPath));
-            return new Material(certPath, keyPath, servicesCa(), terminalsCa(), bundlePath);
+            return new Material(certPath, keyPath, servicesCa(), terminalsCa(), bundlePath, crl());
         } catch (Exception e) {
             throw new IllegalStateException("no se pudo emitir el certificado de prueba " + file, e);
         }

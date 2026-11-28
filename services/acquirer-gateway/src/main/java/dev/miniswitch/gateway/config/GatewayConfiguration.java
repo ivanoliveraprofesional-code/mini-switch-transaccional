@@ -95,24 +95,63 @@ public class GatewayConfiguration {
                 Duration.ofSeconds(30), journal);
     }
 
+    /** Estado de las terminales (ADR 0030): alimentado desde terminal.status, entero antes de aceptar terminales. */
+    @Bean
+    dev.miniswitch.terminal.TerminalStatusBoard terminalStatusBoard() {
+        return new dev.miniswitch.terminal.TerminalStatusBoard();
+    }
+
+    @Bean(destroyMethod = "close")
+    dev.miniswitch.terminal.KafkaTerminalStatusFeed terminalStatusFeed(ConsumerFactory<String, String> cf,
+            dev.miniswitch.terminal.TerminalStatusBoard board, ObjectMapper json) {
+        return new dev.miniswitch.terminal.KafkaTerminalStatusFeed(cf.getConfigurationProperties(), board, json).start();
+    }
+
+    @Bean(destroyMethod = "close")
+    org.apache.kafka.clients.producer.Producer<String, String> terminalStatusProducer(ProducerFactory<String, String> pf) {
+        return pf.createProducer();
+    }
+
+    @Bean
+    dev.miniswitch.gateway.terminal.TerminalGuard terminalGuard(dev.miniswitch.terminal.TerminalStatusBoard board,
+            org.apache.kafka.clients.producer.Producer<String, String> terminalStatusProducer, ObjectMapper json,
+            MeterRegistry meters) {
+        java.time.Clock clock = java.time.Clock.systemUTC();
+        return new dev.miniswitch.gateway.terminal.TerminalGuard(board,
+                new dev.miniswitch.gateway.terminal.TerminalRiskDetector(clock),
+                dev.miniswitch.terminal.TerminalStatusPublisher.kafka(terminalStatusProducer, json, Duration.ofSeconds(5)),
+                clock, meters);
+    }
+
     @Bean
     MessageProcessor messageProcessor(HsmMock hsm, TokenizationClient vault, RouterClient router, GatewayProperties p,
-                                      SwitchTelemetry telemetry, KafkaReversalSink reversals) {
+                                      SwitchTelemetry telemetry, KafkaReversalSink reversals,
+                                      dev.miniswitch.gateway.terminal.TerminalGuard guard) {
         return new MessageProcessor(new MessageAuthentication(hsm), hsm, vault, router,
-                new KeyAlias(p.zonePinKey()), p.routerTimeout(), telemetry, reversals);
+                new KeyAlias(p.zonePinKey()), p.routerTimeout(), telemetry, reversals, guard);
     }
 
     @Bean
     SmartLifecycle isoServer(MessageProcessor processor, GatewayProperties p,
-                             dev.miniswitch.tls.spring.SwitchTls tls) {
+                             dev.miniswitch.tls.spring.SwitchTls tls, dev.miniswitch.gateway.terminal.TerminalGuard guard) {
         return new SmartLifecycle() {
             private IsoTcpServer server;
 
             @Override
             public void start() {
+                // ADR 0030: no se aceptan terminales hasta conocer su estado (un reinicio no olvida una cuarentena).
+                try {
+                    if (!guard.board().awaitCaughtUp(p.terminalStatusTimeout())) {
+                        throw new IllegalStateException("no se pudo leer el estado de las terminales (terminal.status) en "
+                                + p.terminalStatusTimeout() + ": el gateway no acepta terminales sin conocerlo");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("interrumpido esperando el estado de las terminales", e);
+                }
                 // mTLS de terminales (ADR 0018): necesita la CA de terminales (SWITCH_TLS_TERMINAL_CA).
                 server = new IsoTcpServer(processor, new FrameCodec(p.maxFrameLength()), p.maxConnections(),
-                        (int) p.idleTimeout().toMillis(), tls.materialOrNull());
+                        (int) p.idleTimeout().toMillis(), tls.materialOrNull(), guard);
                 try {
                     server.start(p.host(), p.port());
                 } catch (IOException e) {

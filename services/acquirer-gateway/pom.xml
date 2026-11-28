@@ -28,6 +28,10 @@
     </dependency>
     <dependency>
       <groupId>dev.miniswitch</groupId>
+      <artifactId>terminal-status</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
       <artifactId>iso8583</artifactId>
     </dependency>
     <dependency>

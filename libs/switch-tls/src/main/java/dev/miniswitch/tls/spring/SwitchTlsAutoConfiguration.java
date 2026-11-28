@@ -1,5 +1,6 @@
 package dev.miniswitch.tls.spring;
 
+import dev.miniswitch.tls.RevocationList;
 import dev.miniswitch.tls.TlsMaterial;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,8 +71,69 @@ public class SwitchTlsAutoConfiguration {
             terminalCa = java.nio.file.Path.of(fromEnv);
         }
         TlsMaterial material = TlsMaterial.load(p.cert(), p.key(), p.ca(), terminalCa);
+        if (p.crl() != null) {
+            // Falla cerrada: si el CRL no se puede leer o no verifica, load() tira y el servicio no arranca.
+            RevocationList crl = RevocationList.load(p.crl(), material.authorities(), java.time.Clock.systemUTC());
+            material.withRevocation(crl);
+            crl.startReloading(p.crlReload());
+            log.info("CRL cargado: {} certificados revocados, recarga cada {}", crl.revokedCount(), p.crlReload());
+        } else {
+            log.warn("sin CRL (SWITCH_TLS_CRL): un certificado comprometido sigue valido hasta vencer (ADR 0018)");
+        }
         log.info("mTLS habilitado: identidad svc/{}, TLS {}", identity, TlsMaterial.PROTOCOL);
         return SwitchTls.enabled(material, identity);
+    }
+
+    /** Estado del CRL para alertas: vencido, revocados y recargas fallidas. */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
+    static class CrlMetrics {
+
+        @Bean
+        io.micrometer.core.instrument.binder.MeterBinder switchTlsCrlMetrics(SwitchTls tls) {
+            return registry -> {
+                if (!tls.enabled()) {
+                    return;
+                }
+                tls.material().revocation().ifPresent(crl -> {
+                    io.micrometer.core.instrument.Gauge.builder("switch_tls_crl_stale", crl, c -> c.stale() ? 1 : 0)
+                            .description("1 si el CRL vencio (nextUpdate en el pasado)").register(registry);
+                    io.micrometer.core.instrument.Gauge.builder("switch_tls_crl_revoked", crl, RevocationList::revokedCount)
+                            .description("certificados revocados en el CRL vigente").register(registry);
+                    io.micrometer.core.instrument.Gauge.builder("switch_tls_crl_reload_failures", crl,
+                            RevocationList::failedReloads).description("recargas del CRL fallidas seguidas")
+                            .register(registry);
+                });
+            };
+        }
+    }
+
+    /**
+     * CRL tambien en el handshake HTTPS: Tomcat arma sus trust managers desde el keystore del bundle, no con los de
+     * {@link TlsMaterial}, asi que se le da el archivo de CRL y se recargan sus contextos TLS cuando cambia. El chequeo
+     * por request ({@link HttpCallers}) queda como segunda barrera.
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.boot.tomcat.TomcatConnectorCustomizer")
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    static class TomcatCrl {
+
+        @Bean
+        org.springframework.boot.tomcat.TomcatConnectorCustomizer switchTlsTomcatCrl(SwitchTls tls, SwitchTlsProperties p) {
+            return connector -> {
+                if (!tls.enabled() || !p.http().serverEnabled() || p.crl() == null) {
+                    return;
+                }
+                for (org.apache.tomcat.util.net.SSLHostConfig host : connector.findSslHostConfigs()) {
+                    host.setCertificateRevocationListFile(p.crl().toAbsolutePath().toString());
+                }
+                tls.material().revocation().ifPresent(crl -> crl.onChange(c -> {
+                    if (connector.getProtocolHandler() instanceof org.apache.coyote.http11.AbstractHttp11Protocol<?> h) {
+                        h.reloadSslHostConfigs();
+                    }
+                }));
+            };
+        }
     }
 
     /** Solo si el servicio usa RestClient (modulo spring-boot-restclient en Boot 4). */

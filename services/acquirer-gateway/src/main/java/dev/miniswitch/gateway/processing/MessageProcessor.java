@@ -57,6 +57,7 @@ public final class MessageProcessor {
     private final Duration routerTimeout;
     private final SwitchTelemetry telemetry;
     private final ReversalSink reversals;
+    private final TerminalPolicy terminals;
 
     public MessageProcessor(MessageAuthentication macs, PinTranslator pins, TokenizationClient vault,
                             RouterClient router, KeyAlias zonePinKey, Duration routerTimeout) {
@@ -72,6 +73,14 @@ public final class MessageProcessor {
     public MessageProcessor(MessageAuthentication macs, PinTranslator pins, TokenizationClient vault,
                             RouterClient router, KeyAlias zonePinKey, Duration routerTimeout,
                             SwitchTelemetry telemetry, ReversalSink reversals) {
+        this(macs, pins, vault, router, zonePinKey, routerTimeout, telemetry, reversals, TerminalPolicy.allowAll());
+    }
+
+    /** {@code terminals}: estado y senales de cada terminal (ADR 0030). */
+    public MessageProcessor(MessageAuthentication macs, PinTranslator pins, TokenizationClient vault,
+                            RouterClient router, KeyAlias zonePinKey, Duration routerTimeout,
+                            SwitchTelemetry telemetry, ReversalSink reversals, TerminalPolicy terminals) {
+        this.terminals = terminals;
         this.macs = macs;
         this.pins = pins;
         this.vault = vault;
@@ -132,6 +141,13 @@ public final class MessageProcessor {
                 log.warn("campo 41 {} por la conexion de {}: mensaje descartado", terminal == null ? "-" : terminal.trim(),
                         connection);
                 u.low("outcome", "identity_mismatch");
+                terminals.identityMismatch(connection.name());
+                return Optional.empty();
+            }
+            if (terminal != null && !terminals.admits(terminal.trim())) {
+                // En cuarentena o revocada (ADR 0030): nada llega al router ni al vault (teorema 9b). Sin respuesta.
+                log.warn("terminal {} sin permiso para operar (cuarentena): mensaje descartado", terminal.trim());
+                u.low("outcome", "quarantined");
                 return Optional.empty();
             }
             try {
@@ -182,6 +198,7 @@ public final class MessageProcessor {
         }
         if (!macs.verify(raw, msg, tak)) {
             log.warn("MAC invalido de la terminal {}: rechazo sin efecto", terminalId);
+            terminals.macFailure(terminalId);
             return unsigned(msg, ResponseCode.SECURITY_VIOLATION);
         }
 
@@ -235,6 +252,7 @@ public final class MessageProcessor {
             resp = AuthorizationResponse.declined(ResponseCode.ISSUER_UNAVAILABLE, req);
             autoReverse(req, ReversalSink.Origin.ROUTER_TIMEOUT);
         }
+        terminals.authorized(terminalId, token.value(), resp.responseCode());
         return signed(Responses.financialResponse(msg, resp), resp.responseCode(), tak);
     }
 

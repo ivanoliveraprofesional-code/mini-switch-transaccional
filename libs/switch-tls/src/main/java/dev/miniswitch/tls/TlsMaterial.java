@@ -49,6 +49,8 @@ public final class TlsMaterial {
     private final X509Certificate terminalCa;
     /** Clave del keystore efimero en memoria: aleatoria por instancia, nunca sale del proceso ni se persiste. */
     private final char[] storePassword = randomPassword();
+    /** CRL de las CA del switch (ADR 0018, etapa 3); {@code null} = sin revocacion (solo tests y desarrollo). */
+    private volatile RevocationList revocation;
 
     private TlsMaterial(PrivateKey key, X509Certificate[] chain, X509Certificate serviceCa, X509Certificate terminalCa) {
         this.key = key;
@@ -70,8 +72,27 @@ public final class TlsMaterial {
         return chain[0];
     }
 
+    /**
+     * Aplica el CRL a todo lo que se arme despues con este material: los trust managers rechazan el handshake de un
+     * certificado revocado y el {@link #verifier()} deja sin identidad al par revocado (chequeo por mensaje o request,
+     * asi una conexion ya abierta no sobrevive a la revocacion).
+     */
+    public TlsMaterial withRevocation(RevocationList crl) {
+        this.revocation = crl;
+        return this;
+    }
+
+    public java.util.Optional<RevocationList> revocation() {
+        return java.util.Optional.ofNullable(revocation);
+    }
+
+    /** Las CA del switch (las que pueden firmar un CRL). */
+    public List<X509Certificate> authorities() {
+        return terminalCa == null ? List.of(serviceCa) : List.of(serviceCa, terminalCa);
+    }
+
     public IdentityVerifier verifier() {
-        return new IdentityVerifier(serviceCa, terminalCa);
+        return new IdentityVerifier(serviceCa, terminalCa, revocation);
     }
 
     public KeyManagerFactory keyManagerFactory() {
@@ -99,7 +120,17 @@ public final class TlsMaterial {
     }
 
     public TrustManager[] trustManagers(Trust trust) {
-        return trustManagerFactory(trust).getTrustManagers();
+        TrustManager[] tms = trustManagerFactory(trust).getTrustManagers();
+        RevocationList crl = revocation;
+        if (crl == null) {
+            return tms;
+        }
+        for (int i = 0; i < tms.length; i++) {
+            if (tms[i] instanceof javax.net.ssl.X509ExtendedTrustManager x) {
+                tms[i] = new RevocationTrustManager(x, crl);
+            }
+        }
+        return tms;
     }
 
     public SSLContext sslContext(Trust trust) {

@@ -105,6 +105,31 @@ class HttpsMtlsTest {
         assertThat(h.getFirst("Server")).as("sin version del servidor").isNull();
     }
 
+    /** T9 (spec terminal comprometida): revocar sin reiniciar cierra el handshake HTTPS, tambien a quien ya entraba. */
+    @Test
+    void unCertificadoRevocadoDejaDeEntrarSinReiniciarElServidor() throws Exception {
+        TestPki.Material qr = pki.service("qr-service");
+        RestClient client = clientOf(qr);
+        assertThat(client.get().uri("/whoami").retrieve().body(String.class)).isEqualTo("svc/qr-service");
+
+        pki.revoke(qr);
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        boolean rechazado = false;
+        while (!rechazado && System.nanoTime() < deadline) {
+            try {
+                // cliente nuevo: conexion nueva, handshake nuevo contra el CRL recargado
+                clientOf(qr).get().uri("/whoami").retrieve().body(String.class);
+                Thread.sleep(200);
+            } catch (ResourceAccessException e) {
+                rechazado = true;
+            }
+        }
+        assertThat(rechazado).as("el handshake con un certificado revocado tiene que fallar").isTrue();
+        // y otro servicio sigue entrando
+        assertThat(clientOf(pki.service("acquirer-gateway")).get().uri("/whoami").retrieve().body(String.class))
+                .isEqualTo("svc/acquirer-gateway");
+    }
+
     @Test
     void sinCertificadoDeClienteNoHayHandshake() {
         RestClient anonymous = RestClient.builder().baseUrl("https://localhost:" + port)
