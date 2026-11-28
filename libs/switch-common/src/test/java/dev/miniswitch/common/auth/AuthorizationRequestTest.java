@@ -6,6 +6,7 @@ import dev.miniswitch.common.pan.PanToken;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AuthorizationRequestTest {
 
@@ -37,5 +38,15 @@ class AuthorizationRequestTest {
         assertThat(new Mti("0421").response().value()).isEqualTo("0430");
         assertThat(new Mti("0800").response().value()).isEqualTo("0810");
         assertThat(new Mti("0201").base()).isEqualTo("0200");
+    }
+
+    /** Regresion (jqwik, IssuerGrpcRobustezProperties): un campo 41 con NUL llegaba al ledger y daba INTERNAL. */
+    @Test
+    void laTerminalDeLaClaveEsAsciiImprimibleDeHasta8() {
+        assertThat(new IdempotencyKey("ATM 0001", "000001", "1125", "0200").terminalId()).isEqualTo("ATM 0001");
+        for (String mala : new String[]{"\u0000", "", "        ", "ATM000012", "ATMé0001", "AT\nM"}) {
+            assertThatThrownBy(() -> new IdempotencyKey(mala, "000001", "1125", "0200"))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessage("terminal invalida");
+        }
     }
 }

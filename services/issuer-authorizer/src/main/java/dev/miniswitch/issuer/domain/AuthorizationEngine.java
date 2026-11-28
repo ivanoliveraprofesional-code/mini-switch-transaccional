@@ -141,7 +141,9 @@ public final class AuthorizationEngine {
 
         LocalDate businessDate = LocalDate.now(clock);
         long used = store.usedToday(ca.accountId(), businessDate);
-        if (Math.addExact(used, amount) > ca.dailyLimit()) {
+        // used + amount > limite, sin desbordar (Lean usa Int: un importe enorme es 61, no una excepcion).
+        // used y el limite son >= 0 y chicos; amount viene del mensaje y puede ser Long.MAX_VALUE.
+        if (amount > Math.subtractExact(ca.dailyLimit(), used)) {
             return Decision.of(AuthorizationResponse.declined(ResponseCode.EXCEEDS_WITHDRAWAL_LIMIT, req));
         }
         if (Math.addExact(available, ca.overdraftLimit()) < amount) {

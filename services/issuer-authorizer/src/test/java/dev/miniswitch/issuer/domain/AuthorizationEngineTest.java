@@ -99,6 +99,15 @@ class AuthorizationEngineTest {
         assertThat(engine.authorize(withdrawal("000003", 10_000)).responseCode()).isEqualTo(ResponseCode.APPROVED);
     }
 
+    /** Regresion (jqwik, IssuerGrpcRobustezProperties): Long.MAX_VALUE desbordaba used + amount y daba INTERNAL. */
+    @Test
+    void a5b_importeMaximoEsLimiteExcedidoSinEfecto() {
+        int antes = store.journals().size();
+        assertThat(engine.authorize(withdrawal("000001", Long.MAX_VALUE)).responseCode())
+                .isEqualTo(ResponseCode.EXCEEDS_WITHDRAWAL_LIMIT);
+        assertThat(store.journals()).hasSize(antes);
+    }
+
     @Test
     void a6_tarjetaInexistente14() {
         assertThat(engine.authorize(withdrawal("4999990000009998", "000001", 100)).responseCode())

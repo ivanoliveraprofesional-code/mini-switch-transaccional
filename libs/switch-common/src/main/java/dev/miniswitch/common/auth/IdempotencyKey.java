@@ -13,6 +13,10 @@ public record IdempotencyKey(String terminalId, String stan, String localDate, S
         Objects.requireNonNull(stan, "stan");
         Objects.requireNonNull(localDate, "localDate");
         Objects.requireNonNull(mtiBase, "mtiBase");
+        // Campo 41 (ans 8): ASCII imprimible. Un byte de control (p. ej. NUL) no llega al ledger ni a la cadena de hash.
+        if (terminalId.isBlank() || !terminalId.matches("[\\x20-\\x7E]{1,8}")) {
+            throw new IllegalArgumentException("terminal invalida");
+        }
         if (!stan.matches("\\d{6}")) {
             throw new IllegalArgumentException("STAN invalido");
         }
