@@ -43,7 +43,16 @@ public final class AuthorizationEngine {
     /** Que hizo un reverso: para metricas y conciliacion. */
     public enum ReversalEffect { RELEASED, PARTIAL, TOMBSTONE, NO_EFFECT, DUPLICATE, COLLISION }
 
-    public record ReversalResult(AuthorizationResponse response, ReversalEffect effect) {
+    /**
+     * Por que un reverso no tuvo efecto (spec preparacion-m4). Solo observabilidad: el efecto (y el modelo Lean) es el
+     * mismo {@code NO_EFFECT}; {@code FINGERPRINT_MISMATCH} es la senal de fraude o de terminal defectuosa.
+     */
+    public enum NoEffectCause { NONE, FINGERPRINT_MISMATCH, ORIGINAL_DECLINED, HOLD_NOT_ACTIVE, INVALID_REPLACEMENT }
+
+    public record ReversalResult(AuthorizationResponse response, ReversalEffect effect, NoEffectCause cause) {
+        public ReversalResult(AuthorizationResponse response, ReversalEffect effect) {
+            this(response, effect, NoEffectCause.NONE);
+        }
     }
 
     /** Que hizo un advice de STIP. */
@@ -231,28 +240,39 @@ public final class AuthorizationEngine {
         long keep = rev.replacementAmountMinor() == null ? 0 : rev.replacementAmountMinor();
         IssuerStore.OriginalLookup lookup = store.insertOriginalOrFind(original.idempotencyKey(), fingerprint,
                 rev.rrn(), AuthorizationResponse.declined(ResponseCode.INVALID_TRANSACTION, original));
-        ReversalEffect effect = switch (lookup) {
+        NoEffectCause cause = NoEffectCause.NONE;
+        ReversalEffect effect;
+        switch (lookup) {
             case IssuerStore.Inserted t -> {
                 log.warn("reverso {} antes que su original: lapida, la original tardia se rechaza con 12", key);
-                yield ReversalEffect.TOMBSTONE;
+                effect = ReversalEffect.TOMBSTONE;
             }
             case IssuerStore.OriginalFound o -> {
-                Optional<Hold> hold = o.fingerprint().equals(fingerprint)
-                        ? o.holdId().flatMap(store::lockActiveHold) : Optional.empty();
+                boolean sameData = o.fingerprint().equals(fingerprint);
+                Optional<Hold> hold = sameData ? o.holdId().flatMap(store::lockActiveHold) : Optional.empty();
                 if (hold.isPresent() && keep >= 0 && keep < hold.get().amount()) {
                     release(hold.get(), keep, rev);
-                    yield keep == 0 ? ReversalEffect.RELEASED : ReversalEffect.PARTIAL;
+                    effect = keep == 0 ? ReversalEffect.RELEASED : ReversalEffect.PARTIAL;
+                } else {
+                    effect = ReversalEffect.NO_EFFECT;
+                    if (!sameData) {
+                        cause = NoEffectCause.FINGERPRINT_MISMATCH;
+                        log.warn("reverso {} con datos distintos a la original: sin efecto (conciliacion)", key);
+                    } else if (o.holdId().isEmpty()) {
+                        cause = NoEffectCause.ORIGINAL_DECLINED;
+                    } else if (hold.isEmpty()) {
+                        cause = NoEffectCause.HOLD_NOT_ACTIVE;
+                    } else {
+                        cause = NoEffectCause.INVALID_REPLACEMENT;
+                    }
                 }
-                if (!o.fingerprint().equals(fingerprint)) {
-                    log.warn("reverso {} con datos distintos a la original: sin efecto (conciliacion)", key);
-                }
-                yield ReversalEffect.NO_EFFECT;
             }
-        };
+        }
         AuthorizationResponse ack = ack(rev);
         store.complete(key, ack);
-        log.info("reverso {} rrn={} -> {}", key, rev.rrn(), effect);
-        return new ReversalResult(ack, effect);
+        log.info("reverso {} rrn={} -> {}{}", key, rev.rrn(), effect,
+                cause == NoEffectCause.NONE ? "" : " (" + cause + ")");
+        return new ReversalResult(ack, effect, cause);
     }
 
     /** Libera {@code hold.amount - keep}: total si keep = 0, parcial si se dispenso una parte. */

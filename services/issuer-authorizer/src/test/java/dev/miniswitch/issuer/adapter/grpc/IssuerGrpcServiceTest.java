@@ -105,6 +105,29 @@ class IssuerGrpcServiceTest {
                 .as("solo los aprobados suman volumen").isEqualTo(1);
     }
 
+    /** R1 (spec preparacion-m4): un reverso con otra huella que la original queda distinguido en la metrica. */
+    @Test
+    void elReversoConOtraHuellaQuedaEnLaMetricaConSuCausa() {
+        ObservationRegistry obs = ObservationRegistry.create();
+        obs.observationConfig().observationHandler(
+                new io.micrometer.core.instrument.observation.DefaultMeterObservationHandler(meters));
+        var svc = new IssuerGrpcService(engine, new SwitchTelemetry(obs, io.micrometer.tracing.Tracer.NOOP), meters);
+        svc.authorize(AuthorizationMessages.toProto(withdrawal("000031", 4_000)), new Capture());
+        Capture rev = new Capture();
+        svc.reverse(AuthorizationMessages.toProto(withdrawal("000031", 4_500).asReversal()), rev);
+        assertThat(rev.values.get(0).getResponseCode()).as("el reverso siempre se acusa").isEqualTo("00");
+        assertThat(meters.find("switch.issuer.reversal").tag("effect", "no_effect")
+                .tag("cause", "fingerprint_mismatch").timer()).isNotNull().extracting(t -> t.count()).isEqualTo(1L);
+
+        AuthorizationRequest r = withdrawal("000031", 4_000).asReversal();
+        AuthorizationRequest r0400 = new AuthorizationRequest("0400", r.processingCode(), r.panToken(), r.amount(),
+                r.transmissionDateTime(), r.stan(), r.localTime(), r.localDate(), r.rrn(), r.terminalId(),
+                r.cardAcceptorId(), null); // otra clave de idempotencia (0400), los datos de la original
+        svc.reverse(AuthorizationMessages.toProto(r0400), new Capture());
+        assertThat(meters.find("switch.issuer.reversal").tag("effect", "released").tag("cause", "none").timer())
+                .isNotNull();
+    }
+
     /** Observador generico para los RPC que no devuelven AuthorizeResponse. */
     static final class Recorder<T> implements StreamObserver<T> {
         final List<T> values = new ArrayList<>();

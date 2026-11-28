@@ -128,6 +128,14 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Muchos reversos llegan antes que su original: latencia anormal entre gateway y emisor"
+      - alert: ReversalFingerprintMismatch
+        # spec preparacion-m4: un 0420 que referencia una original aprobada con otros datos (importe, tarjeta) no tiene
+        # efecto; posible fraude o terminal defectuosa. El terminal_id esta en el log WARN y en la traza del reverso.
+        expr: sum(increase(switch_issuer_reversal_seconds_count{effect="no_effect",cause="fingerprint_mismatch"}[10m])) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Reverso con datos distintos a su original aprobada: revisar la terminal (fraude o defecto)"
       # ------------------------------------------------------------------ clearing y conciliacion (M5)
       - alert: LedgerChainInvalid
         expr: min(switch_recon_chain_valid) == 0

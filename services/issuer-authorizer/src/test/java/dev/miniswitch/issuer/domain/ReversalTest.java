@@ -101,6 +101,7 @@ class ReversalTest {
         var result = engine.reverse(original.asReversal());
         assertThat(result.response().responseCode()).isEqualTo(ResponseCode.APPROVED);
         assertThat(result.effect()).isEqualTo(ReversalEffect.NO_EFFECT);
+        assertThat(result.cause()).isEqualTo(AuthorizationEngine.NoEffectCause.ORIGINAL_DECLINED);
         assertThat(store.journals()).hasSize(1);
     }
 
@@ -110,8 +111,25 @@ class ReversalTest {
         engine.authorize(original);
         var result = engine.reverse(withdrawal("000005", 9_999).asReversal());
         assertThat(result.effect()).isEqualTo(ReversalEffect.NO_EFFECT);
+        // R1 (spec preparacion-m4): otra huella que la original aprobada = posible fraude o terminal defectuosa
+        assertThat(result.cause()).isEqualTo(AuthorizationEngine.NoEffectCause.FINGERPRINT_MISMATCH);
         assertThat(store.heldFor(ACC)).isEqualTo(6_000);
         assertThat(store.balanceOf(ACC)).isEqualTo(24_000);
+    }
+
+    @Test
+    void r5b_unSegundoReversoConOtraClaveSobreUnHoldYaLiberadoNoTieneEfecto() {
+        AuthorizationRequest original = withdrawal("000015", 2_000);
+        engine.authorize(original);
+        assertThat(engine.reverse(original.asReversal()).effect()).isEqualTo(ReversalEffect.RELEASED);
+        var r = original.asReversal();
+        var otro = engine.reverse(new AuthorizationRequest("0400", r.processingCode(), r.panToken(), r.amount(),
+                r.transmissionDateTime(), r.stan(), r.localTime(), r.localDate(), r.rrn(), r.terminalId(),
+                r.cardAcceptorId(), null)); // 0400: otra clave de idempotencia, misma original
+        assertThat(otro.effect()).isEqualTo(ReversalEffect.NO_EFFECT);
+        assertThat(otro.cause()).isEqualTo(AuthorizationEngine.NoEffectCause.HOLD_NOT_ACTIVE);
+        assertThat(engine.reverse(original.asReversal()).cause())
+                .as("un duplicado no es un sin efecto").isEqualTo(AuthorizationEngine.NoEffectCause.NONE);
     }
 
     @Test

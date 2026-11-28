@@ -126,9 +126,9 @@ public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizati
     }
 
     /**
-     * Reverso 0420 (spec M2). Span/timer {@code switch.issuer.reversal} con tag {@code effect}
-     * (released / tombstone / no_effect / duplicate / collision): el dashboard muestra cuantos reversos llegan antes
-     * que su original y cuantos no encuentran que liberar.
+     * Reverso 0420 (spec M2). Span/timer {@code switch.issuer.reversal} con tags {@code effect}
+     * (released / partial / tombstone / no_effect / duplicate / collision) y {@code cause} (por que no tuvo efecto:
+     * fingerprint_mismatch / original_declined / hold_not_active / invalid_replacement, o none; spec preparacion-m4).
      */
     @Override
     public void reverse(AuthorizeRequest request, StreamObserver<AuthorizeResponse> out) {
@@ -149,7 +149,8 @@ public class IssuerGrpcService extends IssuerAuthorizationGrpc.IssuerAuthorizati
                 }
                 AuthorizationEngine.ReversalResult result = engine.reverse(req);
                 u.outcome(result.response().responseCode().code())
-                        .low("effect", result.effect().name().toLowerCase());
+                        .low("effect", result.effect().name().toLowerCase())
+                        .low("cause", result.cause().name().toLowerCase());
                 out.onNext(AuthorizationMessages.toProto(result.response()));
                 out.onCompleted();
             } catch (RuntimeException e) {
