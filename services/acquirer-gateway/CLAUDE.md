@@ -2,8 +2,8 @@
 
 Entrada ISO 8583 de terminales. Es uno de los tres componentes que ven el PAN.
 
-- Orden de `MessageProcessor` (no reordenar): unpack → campo 41 == terminal de la conexión mTLS → 0800 → MAC → parse →
-  tokenizar → traducir PIN → router.
+- Orden de `MessageProcessor` (no reordenar): unpack → campo 41 == terminal de la conexión mTLS → terminal ACTIVE
+  (ADR 0030) → 0800 → MAC → parse → tokenizar → traducir PIN → router.
   Nada que tenga efecto (tokenizar, rutear) puede ocurrir antes de verificar el MAC (teorema 7).
 - Nunca loguear `ISOMsg`, `FinancialRequest.pan().reveal()` ni el frame crudo. `MessageProcessorTest` falla si algún
   log contiene el PAN de prueba.
@@ -17,4 +17,12 @@ Entrada ISO 8583 de terminales. Es uno de los tres componentes que ven el PAN.
 - mTLS (ADR 0018): el puerto 8583 es TLS 1.3 con certificado de la CA de **terminales**; la identidad
   `terminal/<id>` de la conexion viaja con cada frame y un mensaje cuyo campo 41 no es esa terminal se descarta sin
   responder (`outcome=identity_mismatch`), antes del MAC. Al vault va con `svc/acquirer-gateway`.
+- Terminal comprometida (ADR 0030): `TerminalRiskDetector` (D1–D5, funcion pura con reloj) + `TerminalGuard` (cuarentena
+  local en el acto y publicacion en `terminal.status`, con reintento). `IsoTcpServer` registra las conexiones por
+  terminal (D1 = misma identidad desde otra IP; la misma IP reemplaza), las corta al entrar en cuarentena o al
+  revocarse el certificado, y chequea estado y CRL en cada frame. El gateway NO acepta terminales hasta leer
+  `terminal.status` entero (`gateway.terminal-status-timeout`, si no, no arranca). Tests: `TerminalRiskDetectorTest`,
+  `IsoTcpServerCuarentenaTest`, `e2e-tests/TerminalAislamientoEndToEndIT`.
+- Fuzzing: `MessageProcessorFuzzTest` (Jazzer). Invariante: nada se tokeniza ni se rutea sin MAC valido de la terminal
+  del campo 41 == conexion.
 - Pendiente: limite de conexiones por terminal.

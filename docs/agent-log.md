@@ -270,3 +270,45 @@ regresión y lo formal comprobado en Lean. Rama `feat/tls-datos-y-pipeline`.
   PASS, 0 FAIL, 0 WARN; Faraday con los 11 reportes.
 - Pendiente: el humano acepta o corrige ADR 0018 (etapa 2) y ADR 0028 (siguen "Propuesto"); recarga de certificados
   sin reinicio; warm-up antes de marcar ready (M4).
+
+---
+
+## 2026-11-28 — Sesión 8: dos factores en los datos, revocación, terminal comprometida y pipeline ampliado
+
+**Pedido humano:** mergear `feat/tls-datos-y-pipeline` (hecho, 68e1858) y en una rama nueva: Kafka seguro por
+certificado y con su propia autenticación, Postgres con certificado, una terminal comprometida completamente aislada y
+revocada (y cómo se detecta: el humano eligió cuarentena automática + revocación humana), Sonar optimizado y apagado al
+terminar, ZAP activo con las APIs internas y OpenAPI, fuzzing del 8583 y lo que haga falta para gRPC. ADR 0018 y 0028
+aceptados con estas ampliaciones; ADR 0030 y spec `terminal-comprometida.md` nuevos. Rama `feat/aislamiento-y-pipeline-dast`.
+
+- **Formal (teorema 9)**: `formal/Switch/Terminal.lean`. ACTIVE/QUARANTINED/REVOKED, sistema combinado con las
+  operaciones de dinero del emisor: 9a REVOKED absorbente, 9b una terminal revocada no mueve dinero nunca más (para
+  cualquier secuencia intercalada), 9c en cuarentena no mueve dinero hasta el release, 9d solo `release` reactiva y solo
+  desde cuarentena. `TerminalStatus` (Java) atado al modelo con `TerminalLeanModelProperties` (comando `TERM`).
+- **Kafka**: listener SASL_SSL con certificado obligatorio + SCRAM-SHA-512 y un principal builder propio
+  (`libs/kafka-spiffe-principal`, en la imagen `mini-switch/kafka`) que toma el SAN SPIFFE y exige que el usuario SCRAM
+  sea el mismo servicio; si no, ANONYMOUS. Listeners solo TLS reservados al broker.
+  **Hallazgo:** en un listener SASL_SSL Kafka ignora `ssl.client.auth` global (KIP-684): sin el prefijo del listener el
+  broker no pedía certificado y el servicio quedaba solo con contraseña. Lo atrapó el principal builder (falló cerrado).
+- **Postgres**: `scram-sha-256 clientcert=verify-full`. `map=` no se puede combinar con scram (Postgres no arranca), así
+  que cada servicio tiene un **certificado de base por rol** (CN == rol, SAN = su SPIFFE ID): el de la app no sirve
+  para entrar como owner. `PemSslSocketFactory` (JDBC con los PEM del servicio) y CRL en las bases.
+- **Revocación**: `RevocationList` (CRL firmado por las CA del switch, falla cerrada al arrancar, recarga sin reiniciar,
+  una recarga rota no borra revocaciones, vencido se sigue aplicando y alerta) en trust managers, `IdentityVerifier`
+  (chequeo por request/frame/RPC) y Tomcat (`certificateRevocationListFile` + recarga de contextos).
+  `scripts/revoke-terminal.sh` (humano, con la clave de la CA).
+- **Terminal comprometida (ADR 0030)**: detector por reglas (D1 certificado clonado, D2 suplantación, D3 MAC, D4 94,
+  D5 cash-out en el gateway; D6 diferencias de dinero en la conciliación), cuarentena local en el acto + topic
+  compactado `terminal.status` (`libs/terminal-status`), el gateway no acepta terminales hasta leerlo entero, corta las
+  conexiones abiertas, qr-service responde 403, operaciones libera por la API interna de la conciliación.
+- **Pipeline**: etapa `fuzz` (Jazzer), ZAP activo de 7 combinaciones API/identidad con OpenAPI (springdoc solo en el
+  puerto de management) y certificado de cliente en PKCS#12, Trivy sobre la imagen de Kafka, Sonar con heaps fijos (2 GB
+  de tope) y Sonar/Faraday apagados al terminar.
+- **Hallazgos del fuzzing y de las propiedades** (con su test de regresión):
+  (1) el MAC en hex **minúsculas** verificaba igual (jPOS acepta ambas): maleabilidad; ahora solo la codificación
+  canónica (`IsoMessagesTest`, corpus de `Iso8583FuzzTest`). (2) un STAN vacío pasaba `fromProto` y explotaba dentro
+  del motor (INTERNAL con stack trace); ahora INVALID_ARGUMENT en la frontera (`IssuerGrpcRobustezProperties`).
+- **Defectos de los tests atrapados**: `TestPki` reescribía el archivo de un certificado al re-emitirlo y un test
+  "revocado" usaba en realidad uno nuevo; ahora un archivo por emisión. `@DynamicPropertySource` llega después de los
+  `EnvironmentPostProcessor`: el JAAS de Kafka va con placeholders y la falla cerrada en un bean.
+- Resultado: RESULTADO_PENDIENTE

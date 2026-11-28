@@ -32,6 +32,30 @@ groups:
         labels: { severity: critical, team: security }
         annotations:
           summary: "Intentos de destokenizar: el endpoint esta cerrado (ADR 0018), cualquier intento es sospechoso (PCI DSS 10)"
+      - alert: TerminalQuarantined
+        expr: sum by (reason) (increase(switch_terminal_quarantine_total[5m])) > 0
+        for: 0m
+        labels: { severity: critical, team: security }
+        annotations:
+          summary: "Terminal en cuarentena por el detector (motivo {{ $labels.reason }}): no mueve dinero; operaciones decide release o revocacion (ADR 0030, scripts/revoke-terminal.sh)"
+      - alert: QuarantinedTerminalKeepsTrying
+        expr: sum(increase(switch_qr_terminal_blocked_total[10m])) > 5 or sum(increase(switch_gateway_message_seconds_count{outcome="quarantined"}[10m])) > 5
+        for: 0m
+        labels: { severity: warning, team: security }
+        annotations:
+          summary: "Una terminal en cuarentena sigue intentando operar: evaluar la revocacion del certificado"
+      - alert: TlsCrlStale
+        expr: max(switch_tls_crl_stale) > 0
+        for: 5m
+        labels: { severity: critical, team: security }
+        annotations:
+          summary: "CRL vencido (nextUpdate en el pasado): se sigue aplicando el ultimo, re-firmar (scripts/dev-pki.sh --crl-only) (ADR 0018)"
+      - alert: TlsCrlReloadFailing
+        expr: max(switch_tls_crl_reload_failures) > 3
+        for: 5m
+        labels: { severity: warning, team: security }
+        annotations:
+          summary: "El CRL publicado no se puede cargar: rige el anterior; una revocacion nueva no se esta aplicando"
       - alert: UnauthorizedServiceCall
         expr: sum by (method) (rate(switch_issuer_grpc_access_total{outcome="denied"}[5m])) > 0
         for: 1m

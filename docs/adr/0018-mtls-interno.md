@@ -106,6 +106,11 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
 | V9 | Kafka: cada servicio puede exactamente lo de su ACL; emisor no inyecta en `auth.requests`; gateway no lee `ledger.events`; terminal o texto plano ⇒ rechazo | `TlsDatosIT`, `KafkaTlsDefaultsTest` |
 | V10 | Postgres: solo TLS 1.3; sin TLS, con otra CA o con otro nombre de servidor ⇒ rechazo | `TlsDatosIT` |
 | V11 | Todo el switch funciona de punta a punta con mTLS, Kafka con ACL y Postgres `verify-full` | `SwitchEndToEndIT`, `QrEndToEndIT`, `ClearingEndToEndIT`; en contenedores, `scripts/pipeline.sh dast` |
+| V12 | Kafka: el principal sale del SAN y exige el usuario SCRAM del mismo servicio; certificado de uno + contrasena de otro, contrasena mala o certificado sin SAN ⇒ sin permisos; los listeners solo TLS son del broker | `SpiffePrincipalBuilderTest`, `TlsDatosIT` |
+| V13 | Servicios: Kafka por SASL_SSL + SCRAM sin configurar nada; sin contrasena no arrancan | `KafkaTlsDefaultsTest` |
+| V14 | Postgres: certificado de cliente del rol (CN == rol) + contrasena; sin certificado, de otro rol, de servicio comun, de terminal, revocado o con contrasena mala ⇒ rechazo; aplica el CRL | `TlsDatosIT` |
+| V15 | CRL: solo de las CA del switch, falla cerrada al arrancar, recarga sin reiniciar, una recarga rota no borra revocaciones, vencido se sigue aplicando y se marca | `RevocacionTlsTest` |
+| V16 | Un certificado revocado pierde el handshake (TLS crudo y Tomcat) y el gateway corta sus conexiones abiertas sin reiniciar | `RevocacionTlsTest`, `HttpsMtlsTest`, `IsoTcpServerCuarentenaTest` |
 
 ## Alternativas descartadas
 - *Identidad por CN*: es texto libre y no distingue tipos. El SAN URI es el estándar (RFC 5280, SPIFFE X.509-SVID).

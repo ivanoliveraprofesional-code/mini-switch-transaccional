@@ -23,8 +23,14 @@ Nada de código, configuraciones, nombres internos ni especificaciones de ningú
 9. **Identidad por mTLS, nunca por un header** (ADR 0018): la identidad sale del SAN URI SPIFFE del certificado y solo
    vale si la firmó la CA de su tipo (servicios o terminales). Cada servidor aplica su allowlist (denegar por
    defecto). TLS falla cerrado: sin material el servicio no arranca. `X-Caller` solo existe en el modo inseguro de
-   desarrollo (`switch.tls.enabled=false`). Kafka (ACL por servicio, CN = nombre) y Postgres (`sslmode=verify-full`, solo TLS 1.3) tambien van con TLS. Si se reemplaza la request factory de un `RestClient`, usar
-   `SwitchTls.httpRequestFactory` o se pierde el mTLS.
+   desarrollo (`switch.tls.enabled=false`). Kafka: certificado + SCRAM del MISMO servicio (principal SPIFFE,
+   `libs/kafka-spiffe-principal`), ACL por servicio. Postgres: certificado de base por rol (CN == rol) + contrasena,
+   `verify-full`, solo TLS 1.3 (JDBC con `PemSslSocketFactory`). CRL de las CA en todo servidor que verifica clientes,
+   recargado sin reiniciar. Si se reemplaza la request factory de un `RestClient`, usar `SwitchTls.httpRequestFactory`
+   o se pierde el mTLS.
+10. **Una terminal no ACTIVE no mueve dinero** (ADR 0030, teorema 9): en cuarentena (automatica, la levanta solo
+   `svc/ops`) o revocada (humano, CRL, absorbente) el gateway corta y no rutea, y qr-service responde 403. El estado
+   viaja por `terminal.status` (compactado) y se lee entero antes de aceptar terminales.
 
 ## Estructura
 ```
@@ -34,7 +40,9 @@ libs/payment-crypto    interfaces MacService / PinTranslator / KeyManager
 libs/auth-api          contrato gRPC router→issuer (Authorize, Reverse) y topics Kafka
 libs/switch-observability  auto-config de telemetría: OTLP, Prometheus :8081, baggage rrn, defaults
 libs/switch-tls        mTLS (ADR 0018): material PEM, identidad SPIFFE por CA, allowlist gRPC, auto-config Spring
-libs/switch-tls-testing  solo tests: PKI efímera (TestPki); nunca en scope compile
+libs/switch-tls-testing  solo tests: PKI efímera (TestPki, CRL, certificados por rol) y Kafka/Postgres con TLS; nunca en scope compile
+libs/kafka-spiffe-principal  principal builder del broker Kafka (corre DENTRO del broker; kafka-clients 3.9.1 provided)
+libs/terminal-status   estado de terminales (ADR 0030): tablero + feed del topic compactado terminal.status
 services/hsm-mock      HSM simulado (AES-CMAC, ISO 9564 formato 0 con TDES) — didáctico
 services/token-vault   única bóveda del PAN (envelope encryption, índice HMAC)
 services/acquirer-gateway  TCP ISO 8583 → MAC → tokenizar → PIN → Kafka request/reply; origina 0420 (SAF)
@@ -57,10 +65,13 @@ docs/                  specs, ADRs, diagramas, observabilidad, agent-log
 ./mvnw -pl services/issuer-authorizer -am verify  # un módulo y sus dependencias
 ./mvnw verify -Dlean.model.required=true        # exige el modelo Lean (CI)
 cd formal && lake build                         # teoremas + ejecutable switch-model; #print axioms sin sorryAx
-scripts/pipeline.sh                              # todo el pipeline (ADR 0028): secretos, lean, tests, sast, sonar,
-                                                #   dependencias, config, imagenes, dast, faraday; o solo algunas etapas
+scripts/pipeline.sh tests sonar                  # etapas sueltas: el modo normal de trabajo (ADR 0028)
+scripts/pipeline.sh                              # todo (chequeo final antes de un merge): secretos, lean, tests, sast,
+                                                #   sonar, dependencias, config, imagenes, fuzz, dast (ZAP activo), faraday
+scripts/revoke-terminal.sh <id>                  # revocacion humana de una terminal (o --service <nombre>)
 ```
-Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainers).
+Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainers). `*FuzzTest` (Jazzer) corre su
+corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo queda en `src/test/resources/.../*Inputs`.
 
 ## Convenciones
 - Java 21, Spring Boot 4.1 (ADR 0029: starters modulares, Jackson 3 `tools.jackson`), virtual threads. Dominio sin Spring (puertos/adaptadores), p. ej. `AuthorizationEngine`.

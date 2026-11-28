@@ -20,5 +20,9 @@ Clearing diario y conciliación tripartita. Fuera del CDE: solo tokens. Spec: `d
   el propio), `e2e-tests/ClearingEndToEndIT` (todo real con Kafka).
 - mTLS (ADR 0018): HTTPS con certificado obligatorio; el journal lo sube solo `terminal/<id>` == id de la ruta y
   `/internal/**` es de `svc/ops`. Al emisor (gRPC) y a qr-service (HTTPS) va como `svc/clearing-recon`.
+- ADR 0030: D6 (`TerminalMoneyRule`, funcion pura: 2+ diferencias de dinero de una terminal en el dia) despues de
+  cada corrida; `ReconTerminalGuard` publica en `terminal.status` validando con `TerminalStatus.next`. API de
+  operaciones (solo `svc/ops`): `GET/POST /internal/v1/terminals/{id}[/quarantine|/release]` (409 si la transicion no
+  existe, 503 si Kafka no acepto: la accion no se da por hecha).
 - Pendiente: archivo a S3
   con object lock; contracargos de `DEBITO_SIN_DISPENSADO` fuera del switch.

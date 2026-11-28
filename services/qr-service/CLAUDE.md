@@ -20,4 +20,8 @@ Spec: `docs/specs/M3-qr.md`; ADR 0026.
   `QrServiceIT` (Postgres con rol `qr_app`, gRPC falso), `e2e-tests/QrEndToEndIT` (emisor real).
 - mTLS (ADR 0018): HTTPS con `client-auth: want`; `/v1/terminals/{id}/**` exige el certificado de esa terminal,
   `/internal/**` exige `svc/clearing-recon`, la wallet todavia va sin certificado. Al emisor va como `svc/qr-service`.
+- ADR 0030: `/v1/terminals/{id}/**` tambien exige que la terminal este ACTIVE (`TerminalStatusBoard`, feed de
+  `terminal.status`): en cuarentena 403 sin efecto, estado todavia desconocido 503. `qr.terminal-status-enabled=false`
+  solo en tests sin Kafka (deja un WARN).
+- OpenAPI solo en el puerto de management (`/actuator/openapi`, ADR 0028); en el de negocio, 404.
 - Pendiente: OAuth 2.1/FAPI de la wallet, rate limiting por usuario, reverso parcial de una extracción.
