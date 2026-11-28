@@ -304,8 +304,9 @@ public final class ChaosRunner {
         }
         HttpResponse<String> day = ops.send(HttpRequest.newBuilder(URI.create(recon("/internal/v1/clearing/" + today)))
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
-        JsonNode view = new ObjectMapper().readTree(day.body());
-        if (!view.path("run").path("chainValid").asBoolean(false)) {
+        if (day.statusCode() == 404) {
+            v.add("I6: no quedo ninguna corrida de conciliacion del dia");
+        } else if (!new ObjectMapper().readTree(day.body()).path("run").path("chainValid").asBoolean(false)) {
             v.add("I6: la conciliacion encontro la cadena invalida");
         }
         if (count("SELECT count(*) FROM hold WHERE terminal_id = 'CAOS0004' AND status = 'CAPTURED'") != 3) {

@@ -48,7 +48,11 @@ public final class Clients {
                 req.addExclude(HoldRef.newBuilder().setTerminalId(ref.substring(0, slash))
                         .setStan(ref.substring(slash + 1)));
             }
-            var s = IssuerAuthorizationGrpc.newBlockingStub(channel)
+            // waitForReady: la captura es batch (deadline largo). Si el emisor se acaba de reiniciar, el canal esta en
+            // backoff de reconexion y sin esto el RPC falla al instante con el ultimo error, aunque el emisor ya este
+            // arriba (lo atrapo el escenario de caos C4). El router no lo usa: con 8 s de deadline y STIP, fallar
+            // rapido es lo correcto ahi.
+            var s = IssuerAuthorizationGrpc.newBlockingStub(channel).withWaitForReady()
                     .withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS).capture(req.build());
             return new CaptureSummary(s.getCaptured(), s.getCapturedAmountMinor(), s.getUncovered(),
                     s.getUncoveredAmountMinor(), s.getAlreadyCaptured());
