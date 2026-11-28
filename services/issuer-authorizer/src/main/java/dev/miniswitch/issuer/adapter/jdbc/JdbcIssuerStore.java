@@ -25,10 +25,18 @@ public class JdbcIssuerStore implements IssuerStore {
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
+    private final java.util.function.Supplier<java.util.Map<String, String>> traceContext;
 
     public JdbcIssuerStore(JdbcClient jdbc, ObjectMapper json) {
+        this(jdbc, json, java.util.Map::of);
+    }
+
+    /** {@code traceContext}: la traza en curso al encolar un evento (spec preparacion-m4, TraceContextCapture). */
+    public JdbcIssuerStore(JdbcClient jdbc, ObjectMapper json,
+                           java.util.function.Supplier<java.util.Map<String, String>> traceContext) {
         this.jdbc = jdbc;
         this.json = json;
+        this.traceContext = traceContext;
     }
 
     @Override
@@ -329,10 +337,12 @@ public class JdbcIssuerStore implements IssuerStore {
     public void enqueue(OutboxEvent e) {
         try {
             jdbc.sql("""
-                            INSERT INTO outbox_event (event_id, aggregate_id, event_type, payload, created_at)
-                            VALUES (:id, :agg, :type, CAST(:payload AS jsonb), :at)""")
+                            INSERT INTO outbox_event (event_id, aggregate_id, event_type, payload, created_at,
+                                                      trace_context)
+                            VALUES (:id, :agg, :type, CAST(:payload AS jsonb), :at, CAST(:trace AS jsonb))""")
                     .param("id", e.eventId()).param("agg", e.aggregateId()).param("type", e.type())
                     .param("payload", json.writeValueAsString(e.payload()))
+                    .param("trace", json.writeValueAsString(traceContext.get()))
                     .param("at", java.time.OffsetDateTime.ofInstant(e.createdAt(), java.time.ZoneOffset.UTC))
                     .update();
         } catch (JacksonException ex) {

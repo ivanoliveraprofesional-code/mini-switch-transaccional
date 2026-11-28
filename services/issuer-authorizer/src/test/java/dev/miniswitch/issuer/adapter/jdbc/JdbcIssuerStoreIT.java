@@ -94,6 +94,31 @@ class JdbcIssuerStoreIT {
         assertThat(chain.headHash()).isEqualTo(reader.storedHead());
     }
 
+    /** P2/P3 (spec preparacion-m4): el contexto de la traza se guarda con el evento; sin traza, vacio. */
+    @Test
+    void c1b_elEventoDelOutboxGuardaElContextoDeLaTrazaEnCurso() {
+        String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        var conTraza = new JdbcIssuerStore(JdbcClient.create(db.appDs), new tools.jackson.databind.ObjectMapper(),
+                () -> java.util.Map.of("traceparent", traceparent, "baggage", "rrn=533010000777"));
+        UUID id = UUID.randomUUID();
+        PostgresFixture.tx(db.appDs).inTransaction(() -> {
+            conTraza.enqueue(new dev.miniswitch.issuer.domain.OutboxEvent(id, "ACC-C1B", "HoldPlaced",
+                    java.util.Map.of("rrn", "533010000777"), java.time.Instant.now()));
+            return null;
+        });
+        assertThat(db.app().sql("SELECT trace_context->>'traceparent' FROM outbox_event WHERE event_id = :id")
+                .param("id", id).query(String.class).single()).isEqualTo(traceparent);
+
+        UUID sinTraza = UUID.randomUUID();
+        PostgresFixture.tx(db.appDs).inTransaction(() -> {
+            db.appStore().enqueue(new dev.miniswitch.issuer.domain.OutboxEvent(sinTraza, "ACC-C1B", "Funded",
+                    java.util.Map.of(), java.time.Instant.now()));
+            return null;
+        });
+        assertThat(db.app().sql("SELECT trace_context::text FROM outbox_event WHERE event_id = :id")
+                .param("id", sinTraza).query(String.class).single()).isEqualTo("{}");
+    }
+
     @Test
     void c2_duplicadosConcurrentesGeneranUnSoloEfecto() throws Exception {
         String[] c = newCustomer(100_000, 1_000_000);

@@ -425,6 +425,50 @@ class SwitchEndToEndIT {
         });
     }
 
+    /**
+     * P1 (spec preparacion-m4): el HoldPlaced de un retiro llega a ledger.events con el traceparent de la misma traza
+     * que la autorizacion (antes el relay abria una traza nueva y no se podia seguir hasta la conciliacion).
+     */
+    @Test
+    @Order(8)
+    void elEventoDelOutboxSigueLaTrazaDeLaAutorizacion() throws Exception {
+        logs.list.clear();
+        Terminal.Result r;
+        try (Terminal t = terminal("ATME2E08", stans.getAndAdd(10))) {
+            r = t.withdraw(PAN, PIN, 1_000, ARS);
+        }
+        assertThat(r.responseCode()).isEqualTo("00");
+        String traceId = await().atMost(Duration.ofSeconds(5)).until(() -> List.copyOf(logs.list).stream()
+                .filter(e -> r.rrn().equals(e.getMDCPropertyMap().get("rrn"))
+                        && e.getLoggerName().startsWith("dev.miniswitch.issuer"))
+                .map(e -> e.getMDCPropertyMap().get("traceId")).filter(java.util.Objects::nonNull)
+                .findFirst().orElse(null), java.util.Objects::nonNull);
+
+        Properties p = new Properties();
+        p.putAll(kafka.clientProperties(E2eTls.PKI.service("kafka-admin"), "kafka-admin"));
+        p.put(ConsumerConfig.GROUP_ID_CONFIG, "e2e-traza-" + System.nanoTime());
+        p.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        p.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        p.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        java.util.concurrent.atomic.AtomicReference<ConsumerRecord<String, String>> hold = new java.util.concurrent.atomic.AtomicReference<>();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(p)) {
+            consumer.subscribe(List.of(Topics.LEDGER_EVENTS));
+            await().atMost(Duration.ofSeconds(30)).until(() -> {
+                consumer.poll(Duration.ofMillis(500)).forEach(rec -> {
+                    // jsonb::text escribe {"rrn": "..."} (con espacio): se busca el RRN, que es unico
+                    if (rec.value().contains(r.rrn())
+                            && "HoldPlaced".equals(new String(rec.headers().lastHeader("event-type").value()))) {
+                        hold.set(rec);
+                    }
+                });
+                return hold.get() != null;
+            });
+        }
+        var header = hold.get().headers().lastHeader("traceparent");
+        assertThat(header).as("el evento lleva traceparent").isNotNull();
+        assertThat(new String(header.value()).split("-")[1]).as("misma traza que la autorizacion").isEqualTo(traceId);
+    }
+
     private static String serviceOf(String logger) {
         if (logger.startsWith("dev.miniswitch.gateway")) {
             return "gateway";

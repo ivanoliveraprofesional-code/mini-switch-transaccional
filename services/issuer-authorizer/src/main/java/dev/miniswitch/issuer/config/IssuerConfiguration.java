@@ -39,8 +39,12 @@ public class IssuerConfiguration {
     }
 
     @Bean
-    IssuerStore issuerStore(JdbcClient jdbc, ObjectMapper json) {
-        return new JdbcIssuerStore(jdbc, json);
+    IssuerStore issuerStore(JdbcClient jdbc, ObjectMapper json,
+                            org.springframework.beans.factory.ObjectProvider<io.micrometer.tracing.Tracer> tracer,
+                            org.springframework.beans.factory.ObjectProvider<io.micrometer.tracing.propagation.Propagator> propagator) {
+        // El evento del outbox sigue la traza de la autorizacion (spec preparacion-m4).
+        return new JdbcIssuerStore(jdbc, json, dev.miniswitch.issuer.outbox.TraceContextCapture.of(
+                tracer.getIfAvailable(), propagator.getIfAvailable()));
     }
 
     @Bean
