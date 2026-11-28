@@ -245,6 +245,20 @@ class QrServiceIT {
     @Autowired
     dev.miniswitch.terminal.TerminalStatusBoard terminals;
 
+    @org.springframework.boot.test.web.server.LocalManagementPort
+    int managementPort;
+
+    /** ADR 0028: el OpenAPI (para ZAP) esta en el puerto de management y nunca en el de negocio. */
+    @Test
+    void elOpenApiSePublicaSoloEnElPuertoDeManagement() {
+        String spec = RestClient.create("http://localhost:" + managementPort).get()
+                .uri("/actuator/openapi").retrieve().body(String.class);
+        assertThat(spec).contains("\"openapi\"", "/v1/terminals/{terminalId}/qr/scan", "/v1/wallets/{walletId}/qr/withdrawals",
+                "/internal/v1/qr/relay");
+        assertThatThrownBy(() -> wallet.get().uri("/v3/api-docs").retrieve().body(String.class))
+                .isEqualTo(new HttpError(404));
+    }
+
     /** T7 (spec terminal comprometida): una terminal en cuarentena no opera por QR (403 sin efecto) hasta el release. */
     @Test
     void unaTerminalEnCuarentenaNoOperaPorQrHastaQueOperacionesLaLibera() {

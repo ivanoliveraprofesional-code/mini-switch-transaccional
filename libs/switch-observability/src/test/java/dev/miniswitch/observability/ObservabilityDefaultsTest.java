@@ -21,7 +21,7 @@ class ObservabilityDefaultsTest {
         assertThat(env.getPropertySources().stream().reduce((a, b) -> b).orElseThrow().getName())
                 .isEqualTo(ObservabilityDefaults.SOURCE_NAME);
         assertThat(env.getProperty("management.server.port")).isEqualTo("9999");
-        assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,prometheus");
+        assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,prometheus,openapi");
         assertThat(env.getProperty("management.endpoint.health.show-details")).isEqualTo("never");
         assertThat(env.getProperty("management.tracing.baggage.remote-fields")).isEqualTo("rrn");
         assertThat(env.getProperty("management.metrics.tags.application")).isEqualTo("gw");

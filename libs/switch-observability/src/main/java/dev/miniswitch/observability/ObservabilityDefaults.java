@@ -34,7 +34,7 @@ public class ObservabilityDefaults implements EnvironmentPostProcessor, Ordered 
     public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication application) {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("management.server.port", "${MANAGEMENT_PORT:8081}");
-        d.put("management.endpoints.web.exposure.include", "health,info,prometheus");
+        d.put("management.endpoints.web.exposure.include", "health,info,prometheus,openapi");
         d.put("management.endpoint.health.probes.enabled", "true");
         d.put("management.endpoint.health.show-details", "never");
         d.put("management.endpoint.health.show-components", "never");

@@ -34,3 +34,9 @@ switch:
       server-enabled: true
       client-auth: need
       trust: services
+
+# OpenAPI (ADR 0028): solo en el puerto de management (8081, red interna; /actuator/openapi), nunca en el de negocio.
+springdoc:
+  use-management-port: true
+  api-docs:
+    enabled: true
