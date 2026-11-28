@@ -65,6 +65,21 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
    - Los tests de punta a punta corren con Kafka y Postgres con TLS, montando los mismos archivos que el Compose
      (`TlsContainers`); `TlsDatosIT` prueba permitidos y rechazados.
 
+## Verificación (criterio → test)
+| # | Criterio | Test |
+|---|---|---|
+| V1 | La identidad sale del SAN URI y solo vale si la firmó la CA de su tipo; vencido, sin SAN, otro dominio o cert de terminal que dice ser servicio ⇒ sin identidad | `IdentidadTlsTest` |
+| V2 | Falla cerrada: sin material no arranca; el modo inseguro es explícito; con TLS el header `X-Caller` se ignora | `HttpCallersYAutoConfigTest` |
+| V3 | gRPC: allowlist por RPC, método no listado ⇒ denegado a todos, terminal o sin certificado ⇒ sin handshake, texto plano no atendido | `GrpcMtlsTest`, `IssuerGrpcMtlsTest` (el gateway no llega al emisor aunque tenga cert válido) |
+| V4 | HTTPS de negocio: identidad del cliente, sin cert ⇒ sin handshake, terminal contra servidor de servicios ⇒ rechazo, texto plano no atendido, management en 8081 | `HttpsMtlsTest` |
+| V5 | Vault: solo gateway y provisionador tokenizan; nadie destokeniza (cada intento se cuenta); solo el emisor verifica PIN | `TokenControllerTest`, `PinControllerTest` |
+| V6 | qr-service: una terminal solo opera en su nombre; `/internal/**` solo `svc/clearing-recon` | `QrServiceIT` |
+| V7 | clearing-recon: el journal lo sube solo la terminal de la ruta; `/internal/**` solo `svc/ops` | `ClearingReconIT` |
+| V8 | Gateway: campo 41 ≠ identidad ⇒ descartado sin respuesta ni efecto (`identity_mismatch`); cert de servicio u otra CA ⇒ rechazo; sin TLS ⇒ sin respuesta | `IsoTcpServerMtlsTest` |
+| V9 | Kafka: cada servicio puede exactamente lo de su ACL; emisor no inyecta en `auth.requests`; gateway no lee `ledger.events`; terminal o texto plano ⇒ rechazo | `TlsDatosIT`, `KafkaTlsDefaultsTest` |
+| V10 | Postgres: solo TLS 1.3; sin TLS, con otra CA o con otro nombre de servidor ⇒ rechazo | `TlsDatosIT` |
+| V11 | Todo el switch funciona de punta a punta con mTLS, Kafka con ACL y Postgres `verify-full` | `SwitchEndToEndIT`, `QrEndToEndIT`, `ClearingEndToEndIT`; en contenedores, `scripts/pipeline.sh dast` |
+
 ## Alternativas descartadas
 - *Identidad por CN*: es texto libre y no distingue tipos. El SAN URI es el estándar (RFC 5280, SPIFFE X.509-SVID).
 - *Una sola CA*: una terminal comprometida podría presentar un certificado válido ante los servicios internos.
