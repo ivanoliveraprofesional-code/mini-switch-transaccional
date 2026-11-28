@@ -48,6 +48,10 @@ public record AuthorizationRequest(
         Objects.requireNonNull(panToken, "panToken");
         Objects.requireNonNull(amount, "amount");
         Objects.requireNonNull(rrn, "rrn");
+        // Campo 37 (an 12): termina en logs y en el ledger. Lo encontro IssuerGrpcRobustezProperties (U+FFFF por gRPC).
+        if (!dev.miniswitch.common.iso.IsoText.printable(rrn, 12)) {
+            throw new IllegalArgumentException("RRN invalido");
+        }
         Objects.requireNonNull(terminalId, "terminalId");
         TransactionType.fromProcessingCode(processingCode);
         if (replacementAmountMinor != null && replacementAmountMinor < 0) {

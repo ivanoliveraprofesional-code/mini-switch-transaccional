@@ -126,6 +126,16 @@ class IsoMessagesTest {
                 .hasMessageNotContaining("4111111111111112");
     }
 
+    /** Regresion: el RRN (campo 37) llega a logs y al ledger; con un byte de control es un 30, antes de tokenizar. */
+    @Test
+    void parseRechazaUnRrnConBytesDeControl() throws Exception {
+        ISOMsg m = sample0200();
+        m.set(Fields.RRN, "53301\u000100012");
+        ISOMsg recibido = IsoCodec.unpack(IsoCodec.pack(m));
+        assertThatThrownBy(() -> FinancialRequest.parse(recibido))
+                .isInstanceOf(IsoFormatException.class).hasMessageContaining("RRN invalido");
+    }
+
     @Test
     void parseRechazaCampoObligatorioFaltante() throws Exception {
         ISOMsg m = sample0200();

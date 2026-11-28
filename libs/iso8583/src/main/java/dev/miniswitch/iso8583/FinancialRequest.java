@@ -28,6 +28,13 @@ public record FinancialRequest(
         Optional<EncryptedPinBlock> pinBlock,
         Optional<Long> replacementAmount) {
 
+    public FinancialRequest {
+        // Antes de tokenizar: un RRN con bytes de control es un 30 (formato), no un error despues del vault.
+        if (!dev.miniswitch.common.iso.IsoText.printable(rrn, 12)) {
+            throw new IllegalArgumentException("RRN invalido");
+        }
+    }
+
     public static FinancialRequest parse(ISOMsg msg) throws IsoFormatException {
         try {
             Mti mti = new Mti(msg.getMTI());

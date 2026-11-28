@@ -49,4 +49,16 @@ class AuthorizationRequestTest {
                     .isInstanceOf(IllegalArgumentException.class).hasMessage("terminal invalida");
         }
     }
+
+    /** Regresion (jqwik): un RRN con U+FFFF llegaba al log del emisor y rompia el reporte XML de surefire (Sonar). */
+    @Test
+    void elRrnEsAsciiImprimibleDeHasta12() {
+        for (String malo : new String[]{"5330\uffff0001", "", "            ", "5330100001234", "AB\tCD"}) {
+            assertThatThrownBy(() -> new AuthorizationRequest("0200", "011000", new PanToken("4111110000001112"),
+                    Money.of(100, "032"), "1125134900", "000123", "104900", "1125", malo, "ATM00001", "CAJERO", null))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessage("RRN invalido");
+        }
+        assertThat(dev.miniswitch.common.iso.IsoText.printable("RRN 00000139", 12)).isTrue();
+        assertThat(dev.miniswitch.common.iso.IsoText.printable(null, 12)).isFalse();
+    }
 }
