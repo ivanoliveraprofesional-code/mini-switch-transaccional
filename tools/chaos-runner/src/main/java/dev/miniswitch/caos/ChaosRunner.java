@@ -144,18 +144,36 @@ public final class ChaosRunner {
 
     // ------------------------------------------------------------------------------------------------ escenarios
 
-    /** C1: 10 s de latencia emisor → router. Con PIN: 91 y reverso; sin PIN y chico: STIP con advice. */
+    /**
+     * C1: emisor lento (10 s) y despues caido. Lento: con PIN 91 + reverso; sin PIN, STIP, y como el emisor igual
+     * proceso la original, el advice se ata a ella (un solo hold, ADR 0025). Caido: STIP y el advice crea el hold
+     * forzado al volver. En ningun caso dos holds por operacion.
+     */
     List<String> c1(Seen seen) throws Exception {
-        issuerGrpc.toxics().latency("lento", ToxicDirection.DOWNSTREAM, 10_000);
+        String stipLento;
+        String stipCaido;
         try (Terminal t = terminal("CAOS0001")) {
+            issuerGrpc.toxics().latency("lento", ToxicDirection.DOWNSTREAM, 10_000);
             expect(seen.add(t.withdraw(PAN, PIN, 5_000, ARS)), "91");
-            expect(seen.add(t.purchaseWithoutPin(PAN_SIN_PIN, 10_000, ARS)), "00");
+            stipLento = expect(seen.add(t.purchaseWithoutPin(PAN_SIN_PIN, 10_000, ARS)), "00");
+            heal();
+            issuerGrpc.disable();
+            stipCaido = expect(seen.add(t.purchaseWithoutPin(PAN_SIN_PIN, 5_000, ARS)), "00");
         }
         heal();
         List<String> v = holdsMatch("CAOS0001", seen);
-        await(Duration.ofSeconds(90), () -> count("SELECT count(*) FROM hold WHERE terminal_id = 'CAOS0001' AND stand_in") == 1);
-        if (count("SELECT count(*) FROM hold WHERE terminal_id = 'CAOS0001' AND stand_in") != 1) {
-            v.add("C1: el advice de STIP no llego al emisor como hold forzado");
+        await(Duration.ofSeconds(90), () -> count("SELECT count(*) FROM processed_message WHERE terminal_id = 'CAOS0001'"
+                + " AND mti_base = '0120'") == 2);
+        for (String rrn : List.of(stipLento, stipCaido)) {
+            if (count("SELECT count(*) FROM hold WHERE rrn = '" + rrn + "'") != 1) {
+                v.add("C1: el STIP del rrn " + rrn + " no tiene exactamente un hold");
+            }
+        }
+        if (count("SELECT count(*) FROM processed_message WHERE terminal_id = 'CAOS0001' AND mti_base = '0120'") != 2) {
+            v.add("C1: los dos advices no llegaron al emisor");
+        }
+        if (count("SELECT count(*) FROM hold WHERE rrn = '" + stipCaido + "' AND stand_in") != 1) {
+            v.add("C1: con el emisor caido el advice no creo el hold forzado");
         }
         return v;
     }
@@ -355,10 +373,12 @@ public final class ChaosRunner {
         return db.sql(sql).query(Long.class).single();
     }
 
-    static void expect(Terminal.Result r, String code) {
+    /** Exige el codigo y devuelve el RRN. */
+    static String expect(Terminal.Result r, String code) {
         if (!code.equals(r.responseCode())) {
             throw new AssertionError("se esperaba " + code + " y llego " + r.responseCode() + " (rrn " + r.rrn() + ")");
         }
+        return r.rrn();
     }
 
     static void await(Duration max, BooleanSupplier cond) {
