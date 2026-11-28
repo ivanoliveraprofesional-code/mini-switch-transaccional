@@ -1,6 +1,7 @@
 package dev.miniswitch.terminal;
 
 import dev.miniswitch.api.Topics;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -27,7 +28,7 @@ public final class KafkaTerminalStatusFeed implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaTerminalStatusFeed.class);
 
-    private final KafkaConsumer<String, String> consumer;
+    private final Consumer<String, String> consumer;
     private final TerminalStatusBoard board;
     private final ObjectMapper json;
     private final Thread thread;
@@ -35,6 +36,10 @@ public final class KafkaTerminalStatusFeed implements AutoCloseable {
 
     /** {@code consumerConfig}: la configuracion de Kafka del servicio (bootstrap, TLS, SCRAM); se le quita el grupo. */
     public KafkaTerminalStatusFeed(Map<String, Object> consumerConfig, TerminalStatusBoard board, ObjectMapper json) {
+        this(new KafkaConsumer<>(feedConfig(consumerConfig)), board, json);
+    }
+
+    private static Map<String, Object> feedConfig(Map<String, Object> consumerConfig) {
         Map<String, Object> cfg = new HashMap<>(consumerConfig);
         cfg.remove(ConsumerConfig.GROUP_ID_CONFIG);
         cfg.remove(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG);
@@ -43,10 +48,23 @@ public final class KafkaTerminalStatusFeed implements AutoCloseable {
         cfg.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         cfg.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         cfg.putIfAbsent(ConsumerConfig.CLIENT_ID_CONFIG, "terminal-status-feed");
-        this.consumer = new KafkaConsumer<>(cfg);
+        return cfg;
+    }
+
+    /** Con un consumer ya armado (tests: {@code MockConsumer}). El feed lo cierra. */
+    KafkaTerminalStatusFeed(Consumer<String, String> consumer, TerminalStatusBoard board, ObjectMapper json) {
+        this.consumer = consumer;
         this.board = board;
         this.json = json;
         this.thread = Thread.ofPlatform().daemon().name("terminal-status-feed").unstarted(this::run);
+    }
+
+    /** Crea el feed y lo arranca; se cierra con {@link #close()} (en Spring: {@code destroyMethod}). */
+    public static KafkaTerminalStatusFeed started(Map<String, Object> consumerConfig, TerminalStatusBoard board,
+                                                  ObjectMapper json) {
+        KafkaTerminalStatusFeed feed = new KafkaTerminalStatusFeed(consumerConfig, board, json);
+        feed.start();
+        return feed;
     }
 
     public KafkaTerminalStatusFeed start() {

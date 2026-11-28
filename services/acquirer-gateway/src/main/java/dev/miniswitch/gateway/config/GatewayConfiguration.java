@@ -104,7 +104,7 @@ public class GatewayConfiguration {
     @Bean(destroyMethod = "close")
     dev.miniswitch.terminal.KafkaTerminalStatusFeed terminalStatusFeed(ConsumerFactory<String, String> cf,
             dev.miniswitch.terminal.TerminalStatusBoard board, ObjectMapper json) {
-        return new dev.miniswitch.terminal.KafkaTerminalStatusFeed(cf.getConfigurationProperties(), board, json).start();
+        return dev.miniswitch.terminal.KafkaTerminalStatusFeed.started(cf.getConfigurationProperties(), board, json);
     }
 
     @Bean(destroyMethod = "close")

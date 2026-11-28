@@ -82,7 +82,7 @@ public class QrConfiguration {
     dev.miniswitch.terminal.KafkaTerminalStatusFeed terminalStatusFeed(
             org.springframework.kafka.core.ConsumerFactory<String, String> cf,
             dev.miniswitch.terminal.TerminalStatusBoard board, tools.jackson.databind.ObjectMapper json) {
-        return new dev.miniswitch.terminal.KafkaTerminalStatusFeed(cf.getConfigurationProperties(), board, json).start();
+        return dev.miniswitch.terminal.KafkaTerminalStatusFeed.started(cf.getConfigurationProperties(), board, json);
     }
 
     @Bean

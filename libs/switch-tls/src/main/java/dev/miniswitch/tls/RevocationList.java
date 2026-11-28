@@ -18,7 +18,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -43,7 +42,7 @@ public final class RevocationList implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(RevocationList.class);
 
-    private record Snapshot(List<X509CRL> crls, byte[] digest) {
+    private record Snapshot(List<X509CRL> crls, String digest) {
     }
 
     private final Path path;
@@ -51,7 +50,7 @@ public final class RevocationList implements AutoCloseable {
     private final Clock clock;
     private final List<Consumer<RevocationList>> listeners = new CopyOnWriteArrayList<>();
     private volatile Snapshot current;
-    private volatile int failedReloads;
+    private final java.util.concurrent.atomic.AtomicInteger failedReloads = new java.util.concurrent.atomic.AtomicInteger();
     private ScheduledExecutorService reloader;
 
     private RevocationList(Path path, List<X509Certificate> issuers, Clock clock) {
@@ -91,7 +90,7 @@ public final class RevocationList implements AutoCloseable {
 
     /** Recargas fallidas desde la ultima exitosa (para metricas y alertas). */
     public int failedReloads() {
-        return failedReloads;
+        return failedReloads.get();
     }
 
     /** Se llama despues de cada recarga que cambio el CRL. */
@@ -105,12 +104,12 @@ public final class RevocationList implements AutoCloseable {
         try {
             next = read();
         } catch (RuntimeException e) {
-            failedReloads++;
+            failedReloads.incrementAndGet();
             log.error("CRL: el archivo nuevo no se pudo cargar ({}); se sigue aplicando el anterior", e.getMessage());
             return false;
         }
-        failedReloads = 0;
-        if (Arrays.equals(next.digest(), current.digest())) {
+        failedReloads.set(0);
+        if (next.digest().equals(current.digest())) {
             return false;
         }
         current = next;
@@ -165,7 +164,7 @@ public final class RevocationList implements AutoCloseable {
                 verify(crl);
                 crls.add(crl);
             }
-            return new Snapshot(List.copyOf(crls), MessageDigest.getInstance("SHA-256").digest(bytes));
+            return new Snapshot(List.copyOf(crls), java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("el archivo de CRL no es un PEM X.509 valido", e);
         }
