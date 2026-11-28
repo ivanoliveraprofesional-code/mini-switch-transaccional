@@ -20,6 +20,8 @@ services=(token-vault issuer-authorizer switch-router acquirer-gateway qr-servic
 terminals=(ATM00001 ATM00002)
 # Terminales de la carga (spec M4): CARGA_TERMINALES=n agrega CARGA001..CARGAnnn (tools/load-generator, LoadCards).
 for ((n = 1; n <= ${CARGA_TERMINALES:-0}; n++)); do terminals+=("$(printf 'CARGA%03d' "$n")"); done
+# Una terminal por escenario de caos (spec M4): CAOS0001..CAOS0007 (tools/chaos-runner).
+for n in 1 2 3 4 5 6 7; do terminals+=("CAOS000$n"); done
 # Roles de base de cada servicio (los mismos nombres que crean los scripts de deploy/compose/postgres y el Compose).
 declare -A db_roles=(
   [issuer-authorizer]="issuer_app issuer_owner"
@@ -49,7 +51,11 @@ leaf() {
   local dir=$out/$1 ca=$2 spiffe=$3 days=$4 cn=$5; shift 5
   mkdir -p "$dir"
   if [[ -f "$dir/cert.pem" ]] && openssl x509 -checkend $((7 * 86400)) -noout -in "$dir/cert.pem" >/dev/null; then
-    return
+    # Vigente y con todos los nombres pedidos: se conserva. Si falta un nombre (p. ej. el alias -caos), se reemite.
+    local sans d falta=0
+    sans=$(openssl x509 -noout -ext subjectAltName -in "$dir/cert.pem" 2>/dev/null)
+    for d in "$@"; do [[ "$sans" == *"DNS:$d"* ]] || falta=1; done
+    [[ $falta -eq 1 ]] || return
   fi
   local san="URI:spiffe://$domain/$spiffe,IP:127.0.0.1"
   for d in "$@"; do san="$san,DNS:$d"; done
@@ -107,7 +113,8 @@ fi
 
 ca services-ca "mini-switch services CA (dev)"
 ca terminals-ca "mini-switch terminals CA (dev)"
-for s in "${services[@]}"; do leaf "$s" services-ca "svc/$s" 30 "$s" "$s" localhost; done
+# <servicio>-caos: el alias del Toxiproxy en el Compose de caos (deploy/compose/caos.yaml, spec M4). Solo desarrollo.
+for s in "${services[@]}"; do leaf "$s" services-ca "svc/$s" 30 "$s" "$s" "$s-caos" localhost; done
 for t in "${terminals[@]}"; do leaf "$t" terminals-ca "terminal/$t" 90 "$t" localhost; done
 for s in "${!db_roles[@]}"; do
   for role in ${db_roles[$s]}; do leaf "$s/db/$role" services-ca "svc/$s" 30 "$role" localhost; done

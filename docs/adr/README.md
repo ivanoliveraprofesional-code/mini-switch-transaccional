@@ -22,8 +22,8 @@ el humano) → `Reemplazado por NNNN`. Índice completo en `arquitectura-punta-a
 | [0028](0028-pipeline-de-verificacion.md) | Pipeline de verificación con un solo comando (tests, Lean, Sonar, Trivy, fuzzing, ZAP activo, Faraday) | **Aceptado** |
 | [0029](0029-spring-boot-4.md) | Migración a Spring Boot 4.1 (Framework 7, Jackson 3) | **Aceptado** |
 | [0030](0030-terminal-comprometida.md) | Detección y aislamiento de una terminal comprometida (cuarentena automática, revocación humana) | Aceptado |
-| [0031](0031-caos-y-carga.md) | Caos con Testcontainers + Toxiproxy, carga contra el Compose, un verificador de invariantes | Propuesto (nuevo) |
-| [0032](0032-cache-de-tokens-del-gateway.md) | Caché de tokens del gateway (HMAC del PAN, solo con el vault caído, TTL corto) | Propuesto (nuevo) |
+| [0031](0031-caos-y-carga.md) | Caos y carga sobre el Compose (Toxiproxy en un overlay), un verificador de invariantes | **Aceptado** |
+| [0032](0032-cache-de-tokens-del-gateway.md) | Caché de tokens del gateway (HMAC del PAN, solo con el vault caído, TTL corto) | **Aceptado** |
 
 Los ADR 0001, 0005, 0008–0010, 0012–0017, 0019 y 0020 quedan para cuando se implemente su parte (la infraestructura y la
 seguridad de red los define el humano).

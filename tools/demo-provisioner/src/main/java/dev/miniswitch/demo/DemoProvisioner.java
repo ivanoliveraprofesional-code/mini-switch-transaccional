@@ -36,13 +36,15 @@ import java.util.function.Supplier;
  */
 public final class DemoProvisioner {
 
-    /** PAN de prueba (rangos publicos de test), PIN, saldo y limite diario en centavos. */
+    /** PAN de prueba (rangos publicos de test), PIN ({@code null}: sin PVV), saldo y limite diario en centavos. */
     record DemoCard(String pan, String pin, String account, long balance, long dailyLimit) {
     }
 
     static final List<DemoCard> CARDS = List.of(
             new DemoCard("4111111111111111", "1234", "ACC-DEMO-1", 500_000, 2_000_000),
-            new DemoCard("5500000000000004", "1234", "ACC-DEMO-2", 2_000, 1_000_000));
+            new DemoCard("5500000000000004", "1234", "ACC-DEMO-2", 2_000, 1_000_000),
+            // Sin PIN (compras sin PIN: STIP y la cache de tokens con el vault caido, escenarios de caos de M4)
+            new DemoCard("4111110000000005", null, "ACC-DEMO-SINPIN", 500_000, 2_000_000));
 
     private DemoProvisioner() {
     }
@@ -68,21 +70,22 @@ public final class DemoProvisioner {
         Map<String, String> r = vault.post().uri("/v1/tokens").contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("pan", c.pan())).retrieve().body(Map.class);
         String token = token(r);
-        KeyAlias tpk = KeyAlias.terminalPinKey("EMISION1");
-        KeyAlias zpk = KeyAlias.zonePinKey("switch-issuer");
-        String pvv = hsm.generatePvv(hsm.translate(hsm.encryptPinAtTerminal(c.pin().toCharArray(), pan, tpk),
-                pan, tpk, zpk), pan, zpk, new KeyAlias("pvk/issuer-a"), 1);
-
         int created = db.sql("""
                         INSERT INTO account (account_id, kind, currency, daily_limit_minor)
                         VALUES (:a, 'CUSTOMER', '032', :l) ON CONFLICT DO NOTHING""")
                 .param("a", c.account()).param("l", c.dailyLimit()).update();
         db.sql("INSERT INTO card (pan_token, account_id) VALUES (:t, :a) ON CONFLICT DO NOTHING")
                 .param("t", token).param("a", c.account()).update();
-        db.sql("""
-                        INSERT INTO card_pin (pan_token, pvv, pvki) VALUES (:t, :p, 1)
-                        ON CONFLICT (pan_token) DO UPDATE SET pvv = EXCLUDED.pvv, failed_tries = 0""")
-                .param("t", token).param("p", pvv).update();
+        if (c.pin() != null) {
+            KeyAlias tpk = KeyAlias.terminalPinKey("EMISION1");
+            KeyAlias zpk = KeyAlias.zonePinKey("switch-issuer");
+            String pvv = hsm.generatePvv(hsm.translate(hsm.encryptPinAtTerminal(c.pin().toCharArray(), pan, tpk),
+                    pan, tpk, zpk), pan, zpk, new KeyAlias("pvk/issuer-a"), 1);
+            db.sql("""
+                            INSERT INTO card_pin (pan_token, pvv, pvki) VALUES (:t, :p, 1)
+                            ON CONFLICT (pan_token) DO UPDATE SET pvv = EXCLUDED.pvv, failed_tries = 0""")
+                    .param("t", token).param("p", pvv).update();
+        }
         if (created == 1) {
             funding.fund(c.account(), c.balance(), "alta-demo");
         }

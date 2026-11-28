@@ -112,18 +112,6 @@
       <scope>test</scope>
     </dependency>
     <dependency>
-      <!-- Caos (spec M4, ADR 0031): fallas de red inyectadas en cada tramo -->
-      <groupId>org.testcontainers</groupId>
-      <artifactId>testcontainers-toxiproxy</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>dev.miniswitch</groupId>
-      <artifactId>invariant-checker</artifactId>
-      <version>${project.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers-junit-jupiter</artifactId>
       <scope>test</scope>
@@ -147,17 +135,6 @@
 
   <build>
     <plugins>
-      <plugin>
-        <!-- Caos (spec M4, ADR 0031): *ChaosIT no corre en verify; los pide la etapa caos con -Dit.test=*ChaosIT
-             (que pisa este exclude). -->
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-failsafe-plugin</artifactId>
-        <configuration>
-          <excludes>
-            <exclude>**/*ChaosIT.java</exclude>
-          </excludes>
-        </configuration>
-      </plugin>
       <plugin>
         <!-- Reporte de cobertura de TODO el proyecto: unit + integracion de cada modulo + estos E2E. -->
         <groupId>org.jacoco</groupId>

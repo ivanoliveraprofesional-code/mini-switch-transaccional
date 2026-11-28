@@ -40,7 +40,7 @@
 #
 # Etapas APARTE (spec M4, ADR 0031): no entran en la corrida completa; se piden por nombre, p. ej.
 # scripts/pipeline.sh imagenes dast carga. Si se piden con dast, van despues (usan el mismo Compose).
-#   caos          e2e-tests/*ChaosIT: escenarios C1-C7 con Toxiproxy sobre el switch entero, invariantes al final
+#   caos          scripts/caos.sh: Compose con Toxiproxy (caos.yaml), escenarios C1-C7 e invariantes de cada uno
 #   carga         scripts/carga.sh contra el Compose: terminales en paralelo, conciliacion e invariantes I1-I6
 #
 # Requisitos: Docker, JDK 21 (JAVA_HOME) y elan/lake (PATH o ELAN_HOME). Reportes en target/pipeline/.
@@ -54,7 +54,7 @@ ETAPAS=(secretos lean compilar tests sast sonar dependencias config imagenes fuz
 ETAPAS_APARTE=(caos carga)
 # Dependencias. ORDEN: solo esperar (no se pisan). DATO: necesita lo que produce (si fallo, se omite).
 declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar tests sonar" [faraday]="*"
-                   [caos]="compilar tests sonar fuzz" [carga]="dast" )
+                   [caos]="imagenes dast" [carga]="imagenes dast caos" )
 declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" [caos]="compilar" )
 # RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
 declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 [carga]=10 [caos]=8 )
@@ -387,18 +387,18 @@ etapa_dast() {
   return $rc
 }
 
-# Caos (spec M4, ADR 0031): Testcontainers + Toxiproxy; usa los modulos que instalo compilar (carril Maven).
+# Caos (spec M4, ADR 0031) sobre el Compose con Toxiproxy; el detalle por escenario en caos.log y caos.json.
 etapa_caos() {
-  ./mvnw -B -ntp -o -pl e2e-tests verify -Djacoco.skip=true -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false     -Dit.test='*ChaosIT' > "$OUT/caos.log" 2>&1
+  CAOS_SALIDA="$OUT" bash scripts/caos.sh > "$OUT/caos.log" 2>&1
   local rc=$?
-  grep -aE "Tests run: [0-9]+, F.*in dev|<<< (FAILURE|ERROR)" "$OUT/caos.log" | sed 's/^/    /' | head -12
-  [[ $rc -eq 0 ]] || grep -aE "invariantes despues|Expecting|but was|expected" "$OUT/caos.log" | head -10
+  grep -E "^(OK|FALLO) " "$OUT/caos.log" | sed 's/^/    /'
+  [[ $rc -eq 0 ]] || tail -15 "$OUT/caos.log"
   return $rc
 }
 
 # Carga contra el Compose (spec M4). Lo levanta si no esta (con las imagenes que haya); el detalle en carga.log.
 etapa_carga() {
-  "${SWITCH_COMPOSE[@]}" up -d --wait > "$OUT/carga-up.log" 2>&1 || { tail -20 "$OUT/carga-up.log"; return 1; }
+  "${SWITCH_COMPOSE[@]}" up -d --wait --remove-orphans > "$OUT/carga-up.log" 2>&1 || { tail -20 "$OUT/carga-up.log"; return 1; }
   CARGA_SALIDA="$OUT" bash scripts/carga.sh > "$OUT/carga.log" 2>&1
   local rc=$?
   grep -E "^carga:|^invariantes:|^VIOLACION|errores inesperados" "$OUT/carga.log" | sed 's/^/    /'

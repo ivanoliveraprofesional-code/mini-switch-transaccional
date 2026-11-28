@@ -1,7 +1,7 @@
 # ADR 0032 — Caché de tokens en el gateway para operar con el vault caído
 
-**Estado:** Propuesto (borrador del agente, 2026-11-28). El humano decidió implementarla en M4 (2026-11-28); el
-diseño la pedía en `arquitectura-punta-a-punta.md` §8. Spec: `docs/specs/M4-caos-y-carga.md`.
+**Estado:** Aceptado (2026-11-28). El humano decidió implementarla en M4 y delegó el diseño en el agente ("lo que te
+parezca correcto como decisión mantenible a largo plazo"); el diseño la pedía en `arquitectura-punta-a-punta.md` §8. Spec: `docs/specs/M4-caos-y-carga.md`.
 
 ## Contexto
 Con el token-vault caído el gateway no puede tokenizar y responde 96: ninguna tarjeta opera. El diseño pide que las

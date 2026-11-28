@@ -1,8 +1,9 @@
 # M4 — Caos y carga
 
-> Estado: **propuesto** (2026-11-28). Decisiones del humano (2026-11-28): generador de carga Java propio; la etapa de
+> Estado: **en implementación** (2026-11-28). Decisiones del humano (2026-11-28): generador de carga Java propio; la etapa de
 > carga pasa por invariantes y reporta TPS/latencia contra la meta sin cortar; caos y carga son etapas aparte del
-> pipeline; la caché de tokens del gateway se implementa en M4. Lo demás: **[DECISIÓN DEL AGENTE]** (ADR 0031, 0032).
+> pipeline; la caché de tokens del gateway se implementa en M4; el caos corre sobre el Compose. Lo demás:
+> **[DECISIÓN DEL AGENTE]** (ADR 0031, 0032).
 > Diseño: `proyecto-mini-switch-transaccional.md` §7, `arquitectura-punta-a-punta.md` §8.
 
 ## Alcance
@@ -21,13 +22,13 @@ SAF y de la cuarentena).
 | I5 | Todo lo publicado en el outbox llegó a `ledger.events` (sin pérdida, duplicados posibles y deduplicables por `event-id`) | `outbox_event` vs lo consumido |
 | I6 | La conciliación del día no reporta diferencias de dinero que el escenario no haya provocado a propósito | `ReconController` / `clearing_run` |
 
-## Escenarios de caos (Toxiproxy)
+## Escenarios de caos (Toxiproxy sobre el Compose: `deploy/compose/caos.yaml`, `tools/chaos-runner`)
 | Id | Falla | Comportamiento esperado |
 |---|---|---|
 | C1 | 10 s de latencia entre router y emisor | el router corta a los 8 s: sin PIN y dentro de los límites, STIP con advice; con PIN, 91 y el gateway reversa. Al volver, el advice y el reverso se aplican una sola vez. I1–I4 |
 | C2 | La conexión router → emisor se corta **después** de que el emisor procesó (respuesta perdida) | la terminal reintenta con el mismo STAN y recibe la respuesta guardada; el emisor no duplica (teorema 2). I1–I3 |
 | C3 | Kafka caído 60 s | el gateway responde 91 o 96 sin efecto; el outbox del emisor acumula y drena sin pérdida al volver; los reversos del SAF durable se entregan. I1–I5 |
-| C4 | El emisor se reinicia en medio de la captura del clearing (la conciliación no recibe el resultado) | la captura se repite y ningún hold se captura dos veces (captura idempotente). I1–I3. Se prueba con el cliente de captura real de la conciliación; la conciliación entera (I6) la ejerce la etapa `carga` |
+| C4 | El emisor se reinicia en medio de la corrida de clearing (captura lenta por el proxy) | la corrida se repite y ningún hold se captura dos veces (captura idempotente). I1–I3, I6 |
 | C5 | Vault caído | tarjetas tokenizadas en los últimos minutos y sin PIN: se autorizan con la caché del gateway (ADR 0032); tarjeta nueva o con PIN: 96 (nunca se aprueba sin verificar). I1–I3 |
 | C6 | Postgres del emisor con 5 s de latencia y luego caído | el emisor no responde a tiempo: STIP o 91 + reverso; al volver, sin doble efecto. I1–I4 |
 | C7 | El gateway se reinicia con reversos pendientes en el SAF | se recuperan del journal al arrancar y se entregan. I4 |
@@ -52,7 +53,7 @@ SAF y de la cuarentena).
 ## Criterios de aceptación → tests
 | Id | Criterio | Test |
 |---|---|---|
-| A1 | Cada escenario C1–C7 deja verdaderos los invariantes que le corresponden (I4 en su forma fuerte: los holds activos de la terminal son exactamente los de lo que recibió 00) | `SwitchChaosIT` (etapa `caos`) |
+| A1 | Cada escenario C1–C7 deja verdaderos los invariantes que le corresponden (I4 en su forma fuerte: los holds activos de la terminal son exactamente los de lo que recibió 00) | `ChaosRunner` (etapa `caos`) |
 | A2 | El verificador detecta una violación de cada invariante (no da verde siempre) | `InvariantCheckerIT` |
 | A3 | La caché resuelve un token reciente con el vault caído, no resuelve uno vencido ni uno nunca visto, y no guarda el PAN | `TokenCacheTest`, `C5` |
 | A4 | La carga mide y reporta, y falla si se rompe un invariante o hay errores inesperados | `scripts/pipeline.sh carga` |

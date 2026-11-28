@@ -1,0 +1,6 @@
+[
+  {"name": "issuer-grpc", "listen": "0.0.0.0:9090", "upstream": "issuer-authorizer:9090", "enabled": true},
+  {"name": "issuer-postgres", "listen": "0.0.0.0:5432", "upstream": "postgres-issuer:5432", "enabled": true},
+  {"name": "vault", "listen": "0.0.0.0:8091", "upstream": "token-vault:8091", "enabled": true},
+  {"name": "gateway-iso", "listen": "0.0.0.0:18583", "upstream": "acquirer-gateway:8583", "enabled": true}
+]

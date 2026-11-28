@@ -1,0 +1,46 @@
+# Caos (spec M4, ADR 0031): se superpone al Compose normal y mete un Toxiproxy en los tramos que rompen los
+# escenarios: router y conciliacion -> emisor (gRPC), emisor -> su Postgres, gateway y emisor -> vault, y una entrada
+# alternativa de terminales (127.0.0.1:18583). Los clientes van a <servicio>-caos, un alias del proxy en la red del
+# tramo; los certificados de desarrollo llevan ese nombre (scripts/dev-pki.sh), asi que el mTLS se verifica entero.
+#
+#   docker compose -f deploy/compose/compose.yaml -f deploy/compose/caos.yaml up -d --wait
+#   scripts/pipeline.sh caos
+#
+# Solo para pruebas: el proxy entra a las redes cde y pin, que en el Compose normal no tienen nada ajeno.
+services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes: ["./caos/toxiproxy.json:/config/toxiproxy.json:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8474:8474"     # API de control (los escenarios inyectan las fallas)
+      - "127.0.0.1:18583:18583"   # terminales por el proxy (C2: respuesta perdida)
+    networks:
+      app: { aliases: [issuer-authorizer-caos, postgres-issuer-caos] }
+      cde: { aliases: [token-vault-caos] }
+      pin: { aliases: [token-vault-caos] }
+      edge: {}
+
+  switch-router:
+    environment:
+      ISSUER_A_TARGET: issuer-authorizer-caos:9090
+    depends_on: [toxiproxy]
+
+  clearing-recon:
+    environment:
+      ISSUER_A_TARGET: issuer-authorizer-caos:9090
+    depends_on: [toxiproxy]
+
+  issuer-authorizer:
+    environment:
+      ISSUER_DB_URL: jdbc:postgresql://postgres-issuer-caos:5432/issuer?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/issuer_app/cert.pem&sslkey=/run/secrets/tls/db/issuer_app/key.pem
+      ISSUER_PIN_VAULT_URL: https://token-vault-caos:8091
+    depends_on: [toxiproxy]
+
+  acquirer-gateway:
+    environment:
+      TOKEN_VAULT_URL: https://token-vault-caos:8091
+    depends_on: [toxiproxy]
