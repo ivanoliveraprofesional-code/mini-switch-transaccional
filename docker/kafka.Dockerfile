@@ -21,7 +21,18 @@ COPY --link mvnw pom.xml ./
 COPY --link .mvn/wrapper/maven-wrapper.properties .mvn/wrapper/
 # JAR corregidos (mismas lineas que trae el broker, solo el parche)
 ARG JACKSON=2.21.7
-RUN --mount=type=cache,target=/root/.m2,sharing=locked     mkdir -p /out && for a in       com.fasterxml.jackson.core:jackson-core:${JACKSON}       com.fasterxml.jackson.core:jackson-databind:${JACKSON}       com.fasterxml.jackson.dataformat:jackson-dataformat-csv:${JACKSON}       com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:${JACKSON}       com.fasterxml.jackson.datatype:jackson-datatype-jdk8:${JACKSON}       com.fasterxml.jackson.module:jackson-module-blackbird:${JACKSON}       at.yawk.lz4:lz4-java:1.11.4       org.xerial.snappy:snappy-java:1.1.10.9 ; do       sh ./mvnw -B -ntp -q -N dependency:copy -Dartifact=$a -DoutputDirectory=/out || exit 1;     done
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    mkdir -p /out && for a in \
+      com.fasterxml.jackson.core:jackson-core:${JACKSON} \
+      com.fasterxml.jackson.core:jackson-databind:${JACKSON} \
+      com.fasterxml.jackson.dataformat:jackson-dataformat-csv:${JACKSON} \
+      com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:${JACKSON} \
+      com.fasterxml.jackson.datatype:jackson-datatype-jdk8:${JACKSON} \
+      com.fasterxml.jackson.module:jackson-module-blackbird:${JACKSON} \
+      at.yawk.lz4:lz4-java:1.11.4 \
+      org.xerial.snappy:snappy-java:1.1.10.9 ; do \
+      sh ./mvnw -B -ntp -q -N dependency:copy -Dartifact=$a -DoutputDirectory=/out || exit 1; \
+    done
 
 FROM ${KAFKA_IMAGE}
 USER root

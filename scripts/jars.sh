@@ -13,4 +13,5 @@ for s in acquirer-gateway switch-router issuer-authorizer token-vault qr-service
   cp "$jar" "target/jars/$s.jar"
 done
 # El principal builder del broker (imagen mini-switch/kafka)
-cp libs/kafka-spiffe-principal/target/kafka-spiffe-principal.jar target/jars/   || { echo "falta libs/kafka-spiffe-principal/target/kafka-spiffe-principal.jar" >&2; exit 1; }
+cp libs/kafka-spiffe-principal/target/kafka-spiffe-principal.jar target/jars/ \
+  || { echo "falta libs/kafka-spiffe-principal/target/kafka-spiffe-principal.jar" >&2; exit 1; }
