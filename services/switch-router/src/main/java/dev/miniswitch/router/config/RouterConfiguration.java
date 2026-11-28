@@ -44,6 +44,34 @@ public class RouterConfiguration {
         return new GrpcIssuerGateway(channels);
     }
 
+    /**
+     * Warm-up (spec preparacion-m4): el router no esta listo hasta que sus consumidores de Kafka tienen TODAS las
+     * particiones de sus topics asignadas. En un arranque en frio la asignacion tardo 85 s y el primer retiro, que
+     * esperaba en auth.requests, dio 91 (lo atrapo el demo del pipeline).
+     */
+    @Bean
+    dev.miniswitch.observability.WarmUp routerKafkaWarmUp(
+            org.springframework.kafka.config.KafkaListenerEndpointRegistry registry, KafkaTemplate<Object, Object> template) {
+        return dev.miniswitch.observability.WarmUp.of("kafka-listeners", () -> {
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(50).toNanos();
+            for (var container : registry.getListenerContainers()) {
+                String[] topics = container.getContainerProperties().getTopics();
+                int expected = 0;
+                for (String topic : topics == null ? new String[0] : topics) {
+                    expected += template.partitionsFor(topic).size();
+                }
+                while (container.getAssignedPartitions() == null || container.getAssignedPartitions().size() < expected) {
+                    if (System.nanoTime() > deadline) {
+                        throw new java.util.concurrent.TimeoutException("sin particiones asignadas: "
+                                + container.getListenerId());
+                    }
+                    Thread.sleep(200);
+                }
+            }
+            return null;
+        });
+    }
+
     /** Warm-up (spec preparacion-m4): el primer retiro no paga el handshake mTLS con el emisor. */
     @Bean
     dev.miniswitch.observability.WarmUp routerIssuerWarmUp(GrpcIssuerGateway gateway) {

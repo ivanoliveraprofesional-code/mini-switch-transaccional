@@ -111,7 +111,12 @@ public class OutboxRelay {
             h.add(k, v.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         });
         try (var ws = tracer.withSpan(span)) {
-            kafka.execute(producer -> producer.send(record)).get(5, TimeUnit.SECONDS);
+            java.util.concurrent.Future<org.apache.kafka.clients.producer.RecordMetadata> sent =
+                    kafka.execute(producer -> producer.send(record));
+            if (sent == null) {
+                throw new IllegalStateException("el productor de Kafka no acepto el envio");
+            }
+            sent.get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             span.error(e);
             throw e;

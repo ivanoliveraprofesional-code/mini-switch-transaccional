@@ -57,10 +57,19 @@ public class GatewayConfiguration {
         });
     }
 
-    /** Warm-up: conexion SASL_SSL del productor y metadatos de auth.requests (el primer send no los pide). */
+    /**
+     * Warm-up: conexion SASL_SSL del productor, metadatos de auth.requests y, sobre todo, la asignacion de las
+     * particiones de auth.responses al contenedor de respuestas: sin ella la primera respuesta no llega a tiempo.
+     */
     @Bean
     dev.miniswitch.observability.WarmUp gatewayKafkaWarmUp(ReplyingKafkaTemplate<String, String, String> template) {
-        return dev.miniswitch.observability.WarmUp.of("kafka", () -> template.partitionsFor(Topics.AUTH_REQUESTS));
+        return dev.miniswitch.observability.WarmUp.of("kafka", () -> {
+            template.partitionsFor(Topics.AUTH_REQUESTS);
+            if (!template.waitForAssignment(Duration.ofSeconds(50))) {
+                throw new java.util.concurrent.TimeoutException("auth.responses sin particiones asignadas");
+            }
+            return null;
+        });
     }
 
     /**
