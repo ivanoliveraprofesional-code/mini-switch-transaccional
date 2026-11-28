@@ -6,14 +6,19 @@
 #   emisor   escribe ledger.events (outbox)
 #   recon    lee ledger.events (grupo clearing-recon)
 #   terminal.status (ADR 0030, compactado): escriben gateway y recon; leen gateway, qr-service y recon, sin grupo
-# Uso: [TLS_DIR=<material de kafka-admin>] init.sh <bootstrap>   (por defecto /run/secrets/tls y kafka:9092)
+# Uso: KAFKA_ADMIN_PASSWORD=<scram de kafka-admin> [TLS_DIR=<material de kafka-admin>] init.sh <bootstrap>
+#      (por defecto /run/secrets/tls y kafka:9092). Entra como los servicios: certificado + SCRAM (ADR 0018 etapa 3).
 set -euo pipefail
 bootstrap=${1:-kafka:9092}
 bin=/opt/kafka/bin
 tls=${TLS_DIR:-/run/secrets/tls}   # material de kafka-admin
+: "${KAFKA_ADMIN_PASSWORD:?falta la contrasena SCRAM de kafka-admin (KAFKA_ADMIN_PASSWORD)}"
 cfg=$(mktemp)
+chmod 600 "$cfg"
 cat > "$cfg" <<EOF
-security.protocol=SSL
+security.protocol=SASL_SSL
+sasl.mechanism=SCRAM-SHA-512
+sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="kafka-admin" password="$KAFKA_ADMIN_PASSWORD";
 ssl.keystore.type=PEM
 ssl.keystore.location=$tls/bundle.pem
 ssl.truststore.type=PEM

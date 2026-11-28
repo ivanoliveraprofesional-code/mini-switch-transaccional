@@ -34,9 +34,14 @@ final class E2eTls {
     private E2eTls() {
     }
 
-    /** {@code switch.tls.*} de un servicio sin HTTPS de negocio (gateway, router, emisor). */
+    /**
+     * {@code switch.tls.*} de un servicio sin HTTPS de negocio (gateway, router, emisor), con su contrasena SCRAM de
+     * prueba para Kafka (ADR 0018 etapa 3): el servicio que no usa Kafka la ignora.
+     */
     static Map<String, String> service(String name) {
-        return new HashMap<>(PKI.service(name).springProperties());
+        Map<String, String> p = new HashMap<>(PKI.service(name).springProperties());
+        p.put("switch.kafka.password", dev.miniswitch.tls.testing.TlsContainers.Kafka.password(name));
+        return p;
     }
 
     /** {@code switch.tls.*} de un servicio con HTTPS de negocio (vault, qr-service, clearing-recon). */

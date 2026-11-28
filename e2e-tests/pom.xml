@@ -87,6 +87,12 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <!-- El broker de los tests carga este jar (TlsContainers): orden de reactor, no se usa desde el codigo. -->
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>kafka-spiffe-principal</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>

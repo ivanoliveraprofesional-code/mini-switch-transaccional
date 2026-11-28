@@ -9,8 +9,9 @@ import org.springframework.core.env.StandardEnvironment;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Kafka por TLS por defecto (ADR 0018, segunda etapa): sin configurar nada, cada servicio habla SSL con su certificado. */
+/** Kafka con certificado + SCRAM por defecto (ADR 0018, etapas 2 y 3). */
 class KafkaTlsDefaultsTest {
 
     static StandardEnvironment env(Map<String, Object> app) {
@@ -21,10 +22,14 @@ class KafkaTlsDefaultsTest {
     }
 
     @Test
-    void sinConfigurarNadaKafkaVaPorTlsConElBundleDelServicio() {
-        StandardEnvironment env = env(Map.of());
-        assertThat(env.getProperty("spring.kafka.security.protocol")).isEqualTo("SSL");
+    void conContrasenaKafkaVaPorTlsConElBundleYScramConLaIdentidadDelServicio() {
+        StandardEnvironment env = env(Map.of("spring.application.name", "acquirer-gateway",
+                "spring.kafka.bootstrap-servers", "kafka:9092", "switch.kafka.password", "s3cr3t"));
+        assertThat(env.getProperty("spring.kafka.security.protocol")).isEqualTo("SASL_SSL");
         assertThat(env.getProperty("spring.kafka.ssl.bundle")).isEqualTo(SwitchTlsAutoConfiguration.CLIENT_BUNDLE);
+        assertThat(env.getProperty("spring.kafka.properties.sasl.mechanism")).isEqualTo("SCRAM-SHA-512");
+        assertThat(env.getProperty("spring.kafka.properties.sasl.jaas.config"))
+                .contains("ScramLoginModule required", "username=\"acquirer-gateway\"", "password=\"s3cr3t\"");
         // Con la menor precedencia: ultima fuente, y el post-procesador corre despues de los de Spring.
         assertThat(env.getPropertySources().stream().reduce((a, b) -> b).orElseThrow().getName())
                 .isEqualTo(KafkaTlsDefaults.SOURCE);
@@ -32,15 +37,41 @@ class KafkaTlsDefaultsTest {
     }
 
     @Test
+    void laIdentidadExplicitaGanaAlNombreDeLaAplicacion() {
+        StandardEnvironment env = env(Map.of("spring.application.name", "x", "switch.tls.identity", "switch-router",
+                "switch.kafka.password", "p"));
+        assertThat(env.getProperty("spring.kafka.properties.sasl.jaas.config")).contains("username=\"switch-router\"");
+    }
+
+    @Test
     void loQueElServicioConfiguraExplicitamenteGana() {
-        StandardEnvironment env = env(Map.of("spring.kafka.ssl.bundle", "otro"));
+        StandardEnvironment env = env(Map.of("spring.kafka.ssl.bundle", "otro", "switch.kafka.password", "p",
+                "spring.application.name", "qr-service"));
         assertThat(env.getProperty("spring.kafka.ssl.bundle")).isEqualTo("otro");
-        assertThat(env.getProperty("spring.kafka.security.protocol")).isEqualTo("SSL");
+        assertThat(env.getProperty("spring.kafka.security.protocol")).isEqualTo("SASL_SSL");
+    }
+
+    @Test
+    void fallaCerradaSiElServicioUsaKafkaYFaltaLaContrasena() {
+        assertThatThrownBy(() -> env(Map.of("spring.kafka.bootstrap-servers", "kafka:9092",
+                "spring.application.name", "switch-router")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("SWITCH_KAFKA_PASSWORD");
+        // un servicio sin Kafka no necesita la contrasena
+        assertThat(env(Map.of("spring.application.name", "token-vault"))
+                .getProperty("spring.kafka.properties.sasl.jaas.config")).isNull();
+    }
+
+    @Test
+    void unaContrasenaOIdentidadQueRomperiaLaConfiguracionJaasSeRechazaSinMostrarla() {
+        assertThatThrownBy(() -> env(Map.of("spring.application.name", "gw", "switch.kafka.password", "a\"b")))
+                .isInstanceOf(IllegalStateException.class).hasMessageNotContaining("a\"b");
+        assertThatThrownBy(() -> env(Map.of("spring.application.name", "gw x", "switch.kafka.password", "p")))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void enElModoInseguroDeDesarrolloNoSeAgregaTls() {
-        StandardEnvironment env = env(Map.of("switch.tls.enabled", "false"));
+        StandardEnvironment env = env(Map.of("switch.tls.enabled", "false", "spring.kafka.bootstrap-servers", "k:9092"));
         assertThat(env.getProperty("spring.kafka.security.protocol")).isNull();
         assertThat(env.getProperty("spring.kafka.ssl.bundle")).isNull();
         assertThat(env.getPropertySources().contains(KafkaTlsDefaults.SOURCE)).isFalse();

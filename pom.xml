@@ -28,6 +28,7 @@
     <module>libs/switch-tls-testing</module>
     <module>libs/switch-tls</module>
     <module>libs/terminal-status</module>
+    <module>libs/kafka-spiffe-principal</module>
     <module>services/hsm-mock</module>
     <module>services/token-vault</module>
     <module>services/issuer-authorizer</module>
@@ -164,6 +165,11 @@
       <dependency>
         <groupId>dev.miniswitch</groupId>
         <artifactId>terminal-status</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.miniswitch</groupId>
+        <artifactId>kafka-spiffe-principal</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

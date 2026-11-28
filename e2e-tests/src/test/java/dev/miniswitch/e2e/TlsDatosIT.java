@@ -61,8 +61,13 @@ class TlsDatosIT {
         }
     }
 
-    KafkaProducer<String, String> producer(TestPki.Material who) {
-        Map<String, Object> p = new HashMap<>(kafka.clientProperties(who));
+    KafkaProducer<String, String> producer(String service) {
+        return producer(pki.service(service), service);
+    }
+
+    /** Certificado de {@code who} y usuario SCRAM {@code user} (pueden no coincidir: negativos). */
+    KafkaProducer<String, String> producer(TestPki.Material who, String user) {
+        Map<String, Object> p = new HashMap<>(kafka.clientProperties(who, user));
         p.put("key.serializer", StringSerializer.class.getName());
         p.put("value.serializer", StringSerializer.class.getName());
         p.put("max.block.ms", "20000");
@@ -71,8 +76,8 @@ class TlsDatosIT {
         return new KafkaProducer<>(p);
     }
 
-    KafkaConsumer<String, String> consumer(TestPki.Material who, String group) {
-        Map<String, Object> p = new HashMap<>(kafka.clientProperties(who));
+    KafkaConsumer<String, String> consumer(String service, String group) {
+        Map<String, Object> p = new HashMap<>(kafka.clientProperties(pki.service(service), service));
         p.put("key.deserializer", StringDeserializer.class.getName());
         p.put("value.deserializer", StringDeserializer.class.getName());
         p.put("group.id", group);
@@ -82,10 +87,10 @@ class TlsDatosIT {
 
     @Test
     void cadaServicioPuedeExactamenteLoQueLeCorrespondeEnKafka() throws Exception {
-        try (var gateway = producer(pki.service("acquirer-gateway"))) {
+        try (var gateway = producer("acquirer-gateway")) {
             gateway.send(new ProducerRecord<>("auth.requests", "4111110000001112", "0200")).get(30, TimeUnit.SECONDS);
         }
-        try (var router = consumer(pki.service("switch-router"), "switch-router")) {
+        try (var router = consumer("switch-router", "switch-router")) {
             router.subscribe(List.of("auth.requests"));
             ConsumerRecords<String, String> got = ConsumerRecords.empty();
             long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
@@ -95,13 +100,13 @@ class TlsDatosIT {
             assertThat(got.count()).isEqualTo(1);
         }
         // El emisor no puede inyectar autorizaciones: solo escribe ledger.events.
-        try (var issuer = producer(pki.service("issuer-authorizer"))) {
+        try (var issuer = producer("issuer-authorizer")) {
             assertThatThrownBy(() -> issuer.send(new ProducerRecord<>("auth.requests", "x", "0200"))
                     .get(30, TimeUnit.SECONDS))
                     .isInstanceOf(ExecutionException.class).hasCauseInstanceOf(TopicAuthorizationException.class);
         }
         // El gateway no lee el ledger.
-        try (var gateway = consumer(pki.service("acquirer-gateway"), "gateway-replies-espia")) {
+        try (var gateway = consumer("acquirer-gateway", "gateway-replies-espia")) {
             gateway.subscribe(List.of("ledger.events"));
             assertThatThrownBy(() -> gateway.poll(Duration.ofSeconds(15)))
                     .isInstanceOf(TopicAuthorizationException.class);
@@ -111,7 +116,7 @@ class TlsDatosIT {
     @Test
     void kafkaRechazaSinTlsSinCertificadoYConUnCertificadoDeTerminal() {
         // Una terminal (otra CA) no pasa el handshake: el broker solo confia en la CA de servicios.
-        try (var terminal = producer(pki.terminal("ATM00001"))) {
+        try (var terminal = producer(pki.terminal("ATM00001"), "acquirer-gateway")) {
             assertThatThrownBy(() -> terminal.send(new ProducerRecord<>("auth.requests", "x", "0200"))
                     .get(30, TimeUnit.SECONDS)).isInstanceOf(Exception.class);
         }
@@ -123,6 +128,47 @@ class TlsDatosIT {
         try (var p = new KafkaProducer<String, String>(plain)) {
             assertThatThrownBy(() -> p.send(new ProducerRecord<>("auth.requests", "x", "0200")).get(15, TimeUnit.SECONDS))
                     .isInstanceOf(Exception.class);
+        }
+    }
+
+    /** ADR 0018 etapa 3: hacen falta el certificado Y la contrasena SCRAM, del mismo servicio. */
+    @Test
+    void kafkaExigeCertificadoYContrasenaDelMismoServicio() {
+        // Certificado del router con la contrasena (robada) del gateway: sin permisos (ANONYMOUS).
+        try (var robo = producer(pki.service("switch-router"), "acquirer-gateway")) {
+            assertThatThrownBy(() -> robo.send(new ProducerRecord<>("auth.requests", "x", "0200"))
+                    .get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(TopicAuthorizationException.class);
+        }
+        // Certificado del gateway con una contrasena equivocada: no autentica.
+        Map<String, Object> p = new HashMap<>(kafka.clientProperties(pki.service("acquirer-gateway"), "acquirer-gateway"));
+        p.put("sasl.jaas.config", "org.apache.kafka.common.security.scram.ScramLoginModule required "
+                + "username=\"acquirer-gateway\" password=\"equivocada\";");
+        p.put("key.serializer", StringSerializer.class.getName());
+        p.put("value.serializer", StringSerializer.class.getName());
+        p.put("max.block.ms", "15000");
+        try (var mal = new KafkaProducer<String, String>(p)) {
+            assertThatThrownBy(() -> mal.send(new ProducerRecord<>("auth.requests", "x", "0200")).get(30, TimeUnit.SECONDS))
+                    .hasRootCauseInstanceOf(org.apache.kafka.common.errors.SaslAuthenticationException.class);
+        }
+        // Un certificado sin identidad SPIFFE, aunque sea de la CA de servicios y con la contrasena correcta: nada.
+        try (var sinId = producer(pki.serviceWithoutIdentity("acquirer-gateway"), "acquirer-gateway")) {
+            assertThatThrownBy(() -> sinId.send(new ProducerRecord<>("auth.requests", "x", "0200"))
+                    .get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(TopicAuthorizationException.class);
+        }
+    }
+
+    @Test
+    void elEstadoDeLasTerminalesSoloLoEscribenElGatewayYLaConciliacion() throws Exception {
+        try (var gateway = producer("acquirer-gateway")) {
+            gateway.send(new ProducerRecord<>("terminal.status", "ATM00001", "{}")).get(30, TimeUnit.SECONDS);
+        }
+        // qr-service no escribe en ningun topic: el broker lo corta ya a nivel de cluster (productor idempotente).
+        try (var qr = producer("qr-service")) {
+            assertThatThrownBy(() -> qr.send(new ProducerRecord<>("terminal.status", "ATM00001", "{}"))
+                    .get(30, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(org.apache.kafka.common.errors.AuthorizationException.class);
         }
     }
 

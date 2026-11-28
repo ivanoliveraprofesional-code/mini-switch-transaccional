@@ -376,7 +376,7 @@ class SwitchEndToEndIT {
     void elOutboxPublicaLosEventosDelLedgerEnKafka() {
         // El test lee como kafka-admin: ningun servicio tiene permiso de leer ledger.events salvo la conciliacion.
         Properties p = new Properties();
-        p.putAll(kafka.clientProperties(E2eTls.PKI.service("kafka-admin")));
+        p.putAll(kafka.clientProperties(E2eTls.PKI.service("kafka-admin"), "kafka-admin"));
         p.put(ConsumerConfig.GROUP_ID_CONFIG, "e2e-ledger-" + System.nanoTime());
         p.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         p.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());

@@ -55,8 +55,21 @@ public final class TlsContainers {
 
     // ------------------------------------------------------------------------------------------------- Kafka
 
-    /** Kafka con TLS, certificado de cliente obligatorio y las ACL del switch ({@code kafka/init.sh}). */
+    /**
+     * Kafka con TLS, certificado de cliente obligatorio + SCRAM atados por el principal builder SPIFFE y las ACL del
+     * switch ({@code kafka/init.sh}), con el mismo {@code server.properties} que el Compose.
+     */
     public static final class Kafka implements AutoCloseable {
+
+        /** Servicios con usuario SCRAM en el broker de prueba (los mismos que en el Compose). */
+        public static final List<String> SCRAM_USERS = List.of("acquirer-gateway", "switch-router",
+                "issuer-authorizer", "clearing-recon", "qr-service", "kafka-admin");
+
+        /** Contrasena SCRAM de prueba de un servicio: derivada del nombre, <b>solo tests</b>. */
+        public static String password(String service) {
+            return "test-scram-" + service;
+        }
+
         private final GenericContainer<?> container;
         private final TestPki pki;
         private final int port;
@@ -68,9 +81,15 @@ public final class TlsContainers {
             TestPki.Material broker = pki.service("kafka");
             TestPki.Material admin = pki.service("kafka-admin");
             Path dir = repoFile("deploy/compose/kafka");
-            // Dos listeners SSL: el de afuera (anunciado en el puerto fijo del host) y uno interno para kafka-init,
-            // que corre dentro del contenedor.
+            // El principal builder va en el classpath del broker, como en la imagen del Compose (mvn package antes).
+            Path principal = repoFile("libs/kafka-spiffe-principal/target/kafka-spiffe-principal.jar");
+            String scram = String.join(" ", SCRAM_USERS.stream().map(u -> u + "=" + password(u)).toList());
+            // Listeners de clientes (SASL_SSL): el de afuera (anunciado en el puerto fijo del host) y uno interno para
+            // kafka-init, que corre dentro del contenedor. BROKER y CONTROLLER como en el Compose.
             container = new GenericContainer<>(KAFKA_IMAGE)
+                    .withEnv("KAFKA_SCRAM_CREDENTIALS", scram)
+                    .withCopyFileToContainer(MountableFile.forHostPath(principal),
+                            "/opt/kafka/libs/kafka-spiffe-principal.jar")
                     .withCopyFileToContainer(MountableFile.forHostPath(broker.bundle()), "/run/secrets/tls/bundle.pem")
                     .withCopyFileToContainer(MountableFile.forHostPath(broker.ca()), "/run/secrets/tls/ca.pem")
                     .withCopyFileToContainer(MountableFile.forHostPath(admin.bundle()), "/run/secrets/admin/bundle.pem")
@@ -83,9 +102,15 @@ public final class TlsContainers {
                             "/etc/mini-switch/kafka/init.sh")
                     .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("/bin/bash"))
                     .withCommand("/etc/mini-switch/kafka/tls-start.sh",
-                            "--override", "listeners=SSL://:9092,INTERNAL://:9094,CONTROLLER://localhost:9093",
-                            "--override", "advertised.listeners=SSL://localhost:" + port + ",INTERNAL://localhost:9094",
-                            "--override", "listener.security.protocol.map=SSL:SSL,INTERNAL:SSL,CONTROLLER:SSL")
+                            "--override", "listeners=CLIENTS://:9092,INTERNAL://:9095,BROKER://127.0.0.1:9094,"
+                                    + "CONTROLLER://localhost:9093",
+                            "--override", "advertised.listeners=CLIENTS://localhost:" + port
+                                    + ",INTERNAL://localhost:9095,BROKER://127.0.0.1:9094",
+                            "--override", "listener.security.protocol.map=CLIENTS:SASL_SSL,INTERNAL:SASL_SSL,"
+                                    + "BROKER:SSL,CONTROLLER:SSL",
+                            "--override", "listener.name.internal.scram-sha-512.sasl.jaas.config="
+                                    + "org.apache.kafka.common.security.scram.ScramLoginModule required;",
+                            "--override", "listener.name.internal.ssl.client.auth=required")
                     .withTmpFs(Map.of("/var/lib/kafka/data", "rw,mode=1777")) // Kafka corre como appuser, no root
                     .waitingFor(Wait.forLogMessage(".*Kafka Server started.*", 1)
                             .withStartupTimeout(Duration.ofMinutes(3)));
@@ -97,7 +122,8 @@ public final class TlsContainers {
             k.container.start();
             try {
                 Container.ExecResult r = k.container.execInContainer("bash", "-c",
-                        "TLS_DIR=/run/secrets/admin /etc/mini-switch/kafka/init.sh localhost:9094");
+                        "TLS_DIR=/run/secrets/admin KAFKA_ADMIN_PASSWORD=" + password("kafka-admin")
+                                + " /etc/mini-switch/kafka/init.sh localhost:9095");
                 if (r.getExitCode() != 0) {
                     throw new IllegalStateException("kafka-init fallo: " + r.getStderr());
                 }
@@ -114,11 +140,24 @@ public final class TlsContainers {
             return "localhost:" + port;
         }
 
-        /** Propiedades de cliente Kafka (sin Spring) con la identidad dada: para el codigo de los tests. */
-        public Map<String, Object> clientProperties(TestPki.Material who) {
-            return Map.of("bootstrap.servers", bootstrapServers(), "security.protocol", "SSL",
+        /**
+         * Propiedades de cliente Kafka (sin Spring) con el certificado {@code who} y el usuario SCRAM {@code user} (con
+         * su contrasena de prueba): para el codigo de los tests, incluidos los negativos (certificado de uno y usuario
+         * de otro).
+         */
+        public Map<String, Object> clientProperties(TestPki.Material who, String user) {
+            return Map.of("bootstrap.servers", bootstrapServers(), "security.protocol", "SASL_SSL",
+                    "sasl.mechanism", "SCRAM-SHA-512",
+                    "sasl.jaas.config", "org.apache.kafka.common.security.scram.ScramLoginModule required username=\""
+                            + user + "\" password=\"" + password(user) + "\";",
                     "ssl.keystore.type", "PEM", "ssl.keystore.location", who.bundle().toString(),
                     "ssl.truststore.type", "PEM", "ssl.truststore.location", pki.servicesCa().toString());
+        }
+
+        /** Propiedades Spring de un servicio para este broker: bootstrap + su contrasena SCRAM. */
+        public Map<String, String> springProperties(String service) {
+            return Map.of("spring.kafka.bootstrap-servers", bootstrapServers(), "switch.kafka.password",
+                    password(service));
         }
 
         public GenericContainer<?> container() {
