@@ -33,6 +33,7 @@ public final class KafkaTerminalStatusFeed implements AutoCloseable {
     private final ObjectMapper json;
     private final Thread thread;
     private volatile boolean running = true;
+    private final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
 
     /** {@code consumerConfig}: la configuracion de Kafka del servicio (bootstrap, TLS, SCRAM); se le quita el grupo. */
     public KafkaTerminalStatusFeed(Map<String, Object> consumerConfig, TerminalStatusBoard board, ObjectMapper json) {
@@ -68,6 +69,7 @@ public final class KafkaTerminalStatusFeed implements AutoCloseable {
     }
 
     public KafkaTerminalStatusFeed start() {
+        started.set(true);
         thread.start();
         return this;
     }
@@ -141,6 +143,10 @@ public final class KafkaTerminalStatusFeed implements AutoCloseable {
     @Override
     public void close() {
         running = false;
+        if (!started.get()) {
+            consumer.close(); // nunca arranco: el hilo no lo va a cerrar
+            return;
+        }
         consumer.wakeup();
         try {
             thread.join(5_000);

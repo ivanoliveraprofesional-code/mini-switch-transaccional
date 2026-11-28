@@ -109,6 +109,13 @@ class KafkaTerminalStatusFeedTest {
     }
 
     @Test
+    void unFeedQueNuncaArrancoCierraSuConsumer() {
+        MockConsumer<String, String> c = topicoConDosParticiones();
+        new KafkaTerminalStatusFeed(c, new TerminalStatusBoard(), JSON).close();
+        assertThat(c.closed()).isTrue();
+    }
+
+    @Test
     void laConfiguracionDelServicioPierdeElGrupoDeConsumo() {
         Map<String, Object> cfg = Map.of("bootstrap.servers", "localhost:1", "group.id", "gateway",
                 "group.instance.id", "gw-1");
