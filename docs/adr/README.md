@@ -25,8 +25,8 @@ el humano) → `Reemplazado por NNNN`. Índice completo en `arquitectura-punta-a
 | [0031](0031-caos-y-carga.md) | Caos y carga sobre el Compose (Toxiproxy en un overlay), un verificador de invariantes | **Aceptado** |
 | [0032](0032-cache-de-tokens-del-gateway.md) | Caché de tokens del gateway (HMAC del PAN, solo con el vault caído, TTL corto) | **Aceptado** |
 | [0033](0033-cadena-de-hash-particionada.md) | Cadena de hash particionada (16 cadenas, formato v2, raíz Merkle) | **Aceptado** |
-| [0019](0019-fapi2-dpop-wallet.md) | FAPI 2.0 + DPoP para la API de la wallet (Keycloak, resource server en qr-service) | Aceptado en el diseño |
-| [0034](0034-rate-limiting-wallet.md) | Rate limiting de la wallet en la aplicación, con Valkey y respaldo local | Aceptado en el diseño; Valkey en lugar de Redis: propuesto |
+| [0019](0019-fapi2-dpop-wallet.md) | FAPI 2.0 + DPoP para la API de la wallet (Keycloak, resource server en qr-service) | **Aceptado** |
+| [0034](0034-rate-limiting-wallet.md) | Rate limiting de la wallet en la aplicación, con Valkey y respaldo local | **Aceptado** |
 
 Los ADR 0001, 0005, 0008–0010, 0012–0017 y 0020 quedan para cuando se implemente su parte (la infraestructura y la
 seguridad de red los define el humano).

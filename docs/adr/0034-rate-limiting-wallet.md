@@ -1,8 +1,8 @@
 # ADR 0034 — Rate limiting de la wallet en la aplicación, con Valkey
 
-**Estado:** Aceptado en el diseño (`arquitectura-punta-a-punta.md` §3.9, §3.12 y §7.8: rate limiting por IP y por
-usuario en la aplicación, con Redis, no en un WAF; nada crítico de consistencia en Redis). Implementado el
-2026-11-29; **Valkey en lugar de Redis** y los detalles son **[DECISIÓN DEL AGENTE]**. Spec:
+**Estado:** Aceptado (2026-11-29). El diseño (`arquitectura-punta-a-punta.md` §3.9, §3.12 y §7.8) pedía rate limiting
+por IP y por usuario en la aplicación, con Redis, no en un WAF; el agente propuso **Valkey en lugar de Redis** y el
+humano lo aceptó ("está bien, usá Valkey"), igual que el resto de los detalles. Spec:
 `docs/specs/wallet-fapi-rate-limit.md`.
 
 ## Contexto

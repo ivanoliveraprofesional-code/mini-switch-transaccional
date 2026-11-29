@@ -1,8 +1,9 @@
 # ADR 0019 — FAPI 2.0 con DPoP para la API de la wallet
 
-**Estado:** Aceptado en el diseño (`arquitectura-punta-a-punta.md` §7.8: OAuth 2.1 / OIDC con perfil FAPI 2.0, PKCE,
-tokens de 5 minutos ligados al cliente con DPoP, Keycloak local en Compose). Implementado el 2026-11-29 a pedido del
-humano; los detalles son **[DECISIÓN DEL AGENTE]**. Spec: `docs/specs/wallet-fapi-rate-limit.md`. Completa ADR 0018
+**Estado:** Aceptado (2026-11-29). El diseño (`arquitectura-punta-a-punta.md` §7.8) pedía OAuth 2.1 / OIDC con perfil
+FAPI 2.0, PKCE, tokens de 5 minutos ligados al cliente con DPoP y Keycloak local en Compose; el humano aceptó los
+detalles del agente: Keycloak con base en memoria (H2) en desarrollo y **Postgres en M6**, y Keycloak fuera del DAST
+(producto de terceros; su configuración la prueban K1–K6). Spec: `docs/specs/wallet-fapi-rate-limit.md`. Completa ADR 0018
 (la wallet era la única superficie sin autenticación fuerte).
 
 ## Contexto
@@ -38,6 +39,8 @@ bearer tokens comunes no alcanzan para una API que mueve dinero: un token filtra
 
 ## Consecuencias
 - Un contenedor más en el Compose (Keycloak, ~600 MB): el presupuesto de memoria del pipeline lo cuenta.
+- M6: Keycloak sobre Postgres (hoy H2 en tmpfs, el realm se reimporta en cada arranque).
+- ZAP no ataca Keycloak; la etapa dast ataca la API de la wallet sin token (y con el límite por IP alto, ADR 0034).
 - La demo y los e2e obtienen tokens: la demo por el flujo real; los e2e con un emisor de prueba (clave efímera) para
   no depender de Keycloak, que se prueba aparte (K1–K6).
 - El `htu` del proof es la URL que ve `qr-service`: detrás de un balanceador (M6) hay que fijar la URL pública.

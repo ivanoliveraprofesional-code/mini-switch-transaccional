@@ -1,6 +1,7 @@
 # Seguridad de la wallet: OAuth 2.1 / FAPI 2.0 con DPoP y rate limiting
 
-> Estado: **en implementación** (2026-11-29). Pedido del humano: "seguí con la seguridad de la wallet y el rate
+> Estado: **implementada y aceptada** (2026-11-29; Valkey, Keycloak con Postgres en M6 y Keycloak fuera del DAST:
+> aceptados por el humano). Pedido del humano: "seguí con la seguridad de la wallet y el rate
 > limiting" (prioridad 1 después de M4). El rumbo lo fija el diseño (`arquitectura-punta-a-punta.md` §7.8, §3.9,
 > §3.12 y la fila 0019 de su tabla de ADRs): OAuth 2.1 / OIDC con perfil FAPI 2.0, PKCE, tokens de 5 minutos
 > ligados al cliente con DPoP, Keycloak local en el Compose, y rate limiting por IP y por usuario en la aplicación.
