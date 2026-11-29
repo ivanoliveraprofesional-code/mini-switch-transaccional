@@ -84,7 +84,7 @@ public class ReconConfiguration {
 
     @Bean(destroyMethod = "close")
     Clients.GrpcIssuerClearing issuerClearing(@Value("${recon.issuer-target:localhost:9090}") String target,
-                                              @Value("${recon.issuer-deadline:120s}") Duration deadline,
+                                              @Value("${recon.issuer-deadline:10m}") Duration deadline,
                                               dev.miniswitch.tls.spring.SwitchTls tls) {
         return new Clients.GrpcIssuerClearing(
                 dev.miniswitch.tls.grpc.GrpcTls.channel(target, tls.materialOrNull()).build(), deadline);

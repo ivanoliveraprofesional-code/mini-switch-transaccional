@@ -121,7 +121,8 @@ public class IssuerConfiguration {
 
     @Bean
     dev.miniswitch.issuer.domain.ClearingService clearingService(IssuerStore store, AuthorizationEngine engine) {
-        return new dev.miniswitch.issuer.domain.ClearingService(store, engine);
+        return new dev.miniswitch.issuer.domain.ClearingService(store, engine,
+                dev.miniswitch.issuer.domain.ClearingService.DEFAULT_PARALLELISM);
     }
 
     /** Purga diaria de idempotencia (M5). La base solo acepta 300-360 dias: la clave usa MMDD y se repite cada anio. */

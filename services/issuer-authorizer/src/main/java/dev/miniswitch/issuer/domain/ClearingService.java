@@ -22,10 +22,24 @@ public final class ClearingService {
                           long uncoveredAmount, int alreadyCaptured) {
     }
 
+    /**
+     * Capturas simultaneas (spec M4): cada hold se captura en su propia transaccion, como siempre; las de cuentas
+     * distintas van a cadenas distintas (ADR 0033) y sus commits se agrupan. Las de una misma cuenta se serializan por
+     * el lock de la cuenta. En serie, 3 900 holds tardaban mas que el deadline de la conciliacion (lo midio la carga).
+     */
+    public static final int DEFAULT_PARALLELISM = 16;
+
     private final IssuerStore store;
     private final AuthorizationEngine engine;
+    private final int parallelism;
 
+    /** En serie (el store en memoria de los tests no es concurrente). */
     public ClearingService(IssuerStore store, AuthorizationEngine engine) {
+        this(store, engine, 1);
+    }
+
+    public ClearingService(IssuerStore store, AuthorizationEngine engine, int parallelism) {
+        this.parallelism = Math.max(1, parallelism);
         this.store = store;
         this.engine = engine;
     }
@@ -48,8 +62,31 @@ public final class ClearingService {
         int already = 0;
         long capturedAmount = 0;
         long uncoveredAmount = 0;
-        for (UUID id : ids) {
-            var r = engine.captureHold(id, businessDate);
+        List<AuthorizationEngine.CaptureResult> results = new java.util.ArrayList<>(ids.size());
+        java.util.concurrent.Semaphore slots = new java.util.concurrent.Semaphore(parallelism);
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            List<java.util.concurrent.Future<AuthorizationEngine.CaptureResult>> pending = new java.util.ArrayList<>();
+            for (UUID id : ids) {
+                pending.add(pool.submit(() -> {
+                    slots.acquire();
+                    try {
+                        return engine.captureHold(id, businessDate);
+                    } finally {
+                        slots.release();
+                    }
+                }));
+            }
+            for (var f : pending) {
+                results.add(f.get());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("captura interrumpida (lo capturado queda: se reanuda)", e);
+        } catch (java.util.concurrent.ExecutionException e) {
+            // lo capturado hasta aca queda (cada hold en su transaccion): la corrida se repite y sigue (idempotente)
+            throw e.getCause() instanceof RuntimeException re ? re : new IllegalStateException(e.getCause());
+        }
+        for (var r : results) {
             switch (r.effect()) {
                 case CAPTURED -> {
                     captured++;

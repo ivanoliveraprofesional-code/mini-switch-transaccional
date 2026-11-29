@@ -408,4 +408,31 @@ class JdbcIssuerStoreIT {
             return out;
         }
     }
+
+    /**
+     * Spec M4: la captura del dia en paralelo (16 a la vez, como en produccion) captura cada hold una sola vez, deja
+     * la cadena valida y repetirla no captura nada (teorema 8, captura idempotente).
+     */
+    @Test
+    void c14_laCapturaEnParaleloCapturaCadaHoldUnaVezYLaCadenaQuedaValida() {
+        java.util.List<String> accounts = new java.util.ArrayList<>();
+        for (int a = 0; a < 12; a++) {
+            String[] c = newCustomer(100_000, 1_000_000);
+            accounts.add(c[0]);
+            for (int i = 0; i < 5; i++) {
+                assertThat(engine.authorize(withdrawal(c[1], "T-C14", a * 10 + i + 1, 1_000)).responseCode())
+                        .isEqualTo(ResponseCode.APPROVED);
+            }
+        }
+        var clearing = new dev.miniswitch.issuer.domain.ClearingService(db.appStore(), engine,
+                dev.miniswitch.issuer.domain.ClearingService.DEFAULT_PARALLELISM);
+        java.time.LocalDate day = java.time.LocalDate.now(java.time.ZoneId.of("America/Argentina/Buenos_Aires"));
+        var first = clearing.captureDay(day.plusDays(1));
+        assertThat(first.captured()).isGreaterThanOrEqualTo(60);
+        assertThat(db.app().sql("SELECT count(*) FROM hold WHERE terminal_id = 'T-C14' AND status = 'CAPTURED'")
+                .query(Long.class).single()).isEqualTo(60);
+        assertThat(clearing.captureDay(day.plusDays(1)).captured()).as("repetir no captura de nuevo").isZero();
+        assertThat(reader.totalSum()).isZero();
+        assertThat(reader.verifyChain().valid()).isTrue();
+    }
 }

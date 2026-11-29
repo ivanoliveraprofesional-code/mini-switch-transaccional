@@ -33,7 +33,7 @@ recon:
     user: ${RECON_LEDGER_USER:recon_ro}
     password: ${RECON_LEDGER_PASSWORD:}
   issuer-target: ${ISSUER_A_TARGET:localhost:9090}
-  issuer-deadline: 120s
+  issuer-deadline: 10m   # la captura es batch (miles de holds): con waitForReady espera al emisor
   qr-url: ${QR_URL:http://localhost:8092}
   qr-acquirer-terminal: QRSRV001
   business-zone: America/Argentina/Buenos_Aires
