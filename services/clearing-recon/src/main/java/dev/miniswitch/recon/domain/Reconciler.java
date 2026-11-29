@@ -143,10 +143,19 @@ public final class Reconciler {
             long reported = report.lines().stream().filter(l -> s.sessionId().equals(l.qrSession()))
                     .mapToLong(Line::amountMinor).sum();
             if ("WITHDRAWAL".equals(s.kind()) && "AUTHORIZED".equals(s.state())) {
-                decisions.add(new QrDecision(s.sessionId(), reported > 0 ? "DISPENSED" : "NOT_DISPENSED", null));
-                if (reported > 0 && reported != s.amountMinor()) {
-                    out.add(new ReconException("DISPENSADO_PARCIAL", "extraccion QR dispensada parcialmente",
-                            s.terminalId(), s.stan(), s.rrn(), s.amountMinor() - reported, "sesion " + s.sessionId()));
+                // En parte: qr-service cierra DISPENSED y reversa la diferencia (campo 95) antes de la captura, asi que
+                // no queda DISPENSADO_PARCIAL. De mas: se captura lo autorizado y el exceso es una perdida.
+                if (reported <= 0) {
+                    decisions.add(new QrDecision(s.sessionId(), "NOT_DISPENSED", null));
+                } else if (reported < s.amountMinor()) {
+                    decisions.add(new QrDecision(s.sessionId(), "DISPENSED", null, reported));
+                } else {
+                    decisions.add(new QrDecision(s.sessionId(), "DISPENSED", null));
+                    if (reported > s.amountMinor()) {
+                        out.add(new ReconException("DISPENSADO_SIN_DEBITO",
+                                "la terminal dispenso mas que lo autorizado por QR: perdida", s.terminalId(), s.stan(),
+                                s.rrn(), reported - s.amountMinor(), "sesion " + s.sessionId()));
+                    }
                 }
             } else if ("DEPOSIT".equals(s.kind()) && "PENDING_VERIFICATION".equals(s.state())) {
                 decisions.add(reported > 0 ? new QrDecision(s.sessionId(), "VERIFIED", reported)

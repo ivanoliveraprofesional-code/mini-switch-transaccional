@@ -23,7 +23,10 @@ public final class QrStateMachine {
         }
     }
 
-    public enum Event { SCAN, APPROVE, DECLINE, UNKNOWN, DISPENSED, NOT_DISPENSED, COUNT, VERIFY, REJECT, EXPIRE }
+    /** PARTIALLY_DISPENSED: la terminal entrego menos de lo autorizado; cierra en DISPENSED y se reversa la diferencia. */
+    public enum Event {
+        SCAN, APPROVE, DECLINE, UNKNOWN, DISPENSED, NOT_DISPENSED, PARTIALLY_DISPENSED, COUNT, VERIFY, REJECT, EXPIRE
+    }
 
     private QrStateMachine() {
     }
@@ -46,6 +49,7 @@ public final class QrStateMachine {
             case AUTHORIZED -> switch (event) {
                 case DISPENSED -> kind == Kind.WITHDRAWAL ? State.DISPENSED : null;
                 case NOT_DISPENSED -> kind == Kind.WITHDRAWAL ? State.REVERSED : null;
+                case PARTIALLY_DISPENSED -> kind == Kind.WITHDRAWAL ? State.DISPENSED : null;
                 default -> null;
             };
             case PENDING_VERIFICATION -> switch (event) {

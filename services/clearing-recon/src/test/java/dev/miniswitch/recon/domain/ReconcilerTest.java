@@ -127,8 +127,21 @@ class ReconcilerTest {
         assertThat(r.qrDecisions()).containsExactlyInAnyOrder(
                 new QrDecision(dispensedQr.sessionId(), "DISPENSED", null),
                 new QrDecision(notDispensed.sessionId(), "NOT_DISPENSED", null),
-                new QrDecision(partial.sessionId(), "DISPENSED", null));
-        assertThat(kinds(r)).containsExactlyInAnyOrder("DISPENSADO_PARCIAL", "QR_SIN_CONFIRMAR");
+                new QrDecision(partial.sessionId(), "DISPENSED", null, 4_000L));
+        // El dispensado parcial lo corrige el reverso parcial de qr-service (spec qr-reverso-parcial, P8): no es excepcion.
+        assertThat(kinds(r)).containsExactly("QR_SIN_CONFIRMAR");
+    }
+
+    @Test
+    void r8b_extraccionQrDispensadaDeMasEsPerdida() {
+        var over = qr("WITHDRAWAL", "AUTHORIZED", ATM, 5_000);
+        var rep = report(ATM, new Line(Kind.QR_WITHDRAWAL, null, over.sessionId(), 6_000));
+        var r = run(List.of(), Map.of(ATM, rep), List.of(over));
+        assertThat(r.qrDecisions()).containsExactly(new QrDecision(over.sessionId(), "DISPENSED", null));
+        assertThat(r.exceptions()).singleElement().satisfies(e -> {
+            assertThat(e.kind()).isEqualTo("DISPENSADO_SIN_DEBITO");
+            assertThat(e.amountMinor()).isEqualTo(1_000L);
+        });
     }
 
     @Test

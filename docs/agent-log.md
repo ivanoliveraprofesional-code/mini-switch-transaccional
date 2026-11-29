@@ -440,3 +440,25 @@ rumbo lo fijaba el diseño (§7.8: FAPI 2.0, PKCE, tokens de 5 min con DPoP, Key
 - Resultado: **PIPELINE OK**, las 14 etapas en 90 min: 644 tests sin fallas, 54 teoremas sin `sorryAx`, Sonar quality
   gate OK (cobertura 89,7 %, 0 bugs, 0 code smells), ZAP sin alertas de riesgo medio o alto (incluida la wallet), caos
   7/7, carga con 0 inesperados (14,0 TPS regresión, 27,8 TPS saturación) e I1–I6.
+
+## 2026-11-29 — Sesión 13: reverso parcial de una extracción QR
+
+**Pedido humano:** "también el reverso parcial de una extracción QR" (prioridad 2 después de M4, antes de M6). Rama
+`feat/qr-reverso-parcial`. Spec `qr-reverso-parcial.md` (P1–P11).
+
+- El emisor ya sabía hacer el reverso parcial (M2, regla 3b, teorema 3b); faltaba que qr-service lo originara. La
+  terminal informa `dispensedMinor` en `/dispense` (o la conciliación, desde el journal de la terminal): con
+  `0 < d < x` la sesión cierra DISPENSED con `dispensed_minor = d` y el mismo comando `REVERSE` del outbox, en la misma
+  transacción, lleva el campo 95. Mismo STAN y misma huella que la original: un reintento no libera dos veces.
+- **[DECISIÓN DEL AGENTE]** Evento nuevo (`PARTIALLY_DISPENSED`, `partialDispensed` en Lean) y **ningún estado
+  nuevo**: DISPENSED ya significa "entregó efectivo y la sesión está cerrada"; el importe es un dato. Lean: un teorema
+  nuevo (`partial_only_from_authorized`), y 4a–4c se siguen probando con el evento agregado.
+- El hold no se captura hasta el acuse del reverso parcial (`notCapturable` ya incluía todo `REVERSE` pendiente): si se
+  capturara `x`, el reverso tardío no devolvería `x − d` (8c).
+- La conciliación ya no reporta `DISPENSADO_PARCIAL` para una QR (lo corrige el switch); dispensar **de más** pasa a
+  `DISPENSADO_SIN_DEBITO` por el exceso (antes caía en `DISPENSADO_PARCIAL` con un importe negativo).
+- Base: V3 agrega `dispensed_minor` con CHECK (solo extracción DISPENSED, `0 < d < importe`) y el trigger no deja
+  cambiarlo una vez fijado.
+- `ClearingEndToEndIT` con el emisor real: dos parciales (una por la terminal, otra por el journal) terminan con el
+  cliente debitado solo por lo entregado y el archivo de clearing con 3.000 y 2.500.
+- Resultado (pipeline completo): corrida 20261129-090258 (91 min), todas las etapas OK: 667 tests sin fallas, Sonar 89,8 % de cobertura sin hallazgos, Lean 55 teoremas (27 auditados), ZAP sin alertas de riesgo medio o alto, caos C1-C7 OK, carga 13,9 TPS y saturacion 24,2 TPS con 0 inesperados e invariantes I1-I6 OK.

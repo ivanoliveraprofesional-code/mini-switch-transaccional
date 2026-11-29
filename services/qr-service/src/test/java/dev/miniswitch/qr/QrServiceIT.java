@@ -355,6 +355,58 @@ class QrServiceIT {
                 .update()).rootCause().hasMessageContaining("permission denied");
     }
 
+    /** Spec qr-reverso-parcial P1, P2, P6 por HTTP con el certificado de la terminal; el campo 95 viaja por gRPC. */
+    @Test
+    void p1_dispensadoParcialPorHttpReversaLaDiferenciaConCampo95() {
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT");
+        var created = walletPost(w, "/v1/wallets/W-IT/qr/withdrawals",
+                Map.of("amountMinor", 15_000, "currency", "032"));
+        String id = (String) created.get("sessionId");
+        post(atm1, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.get("qr")));
+        String dispense = "/v1/terminals/ATM00001/qr/sessions/" + id + "/dispense";
+        assertThatThrownBy(() -> post(atm1, dispense, Map.of("dispensed", true, "dispensedMinor", 15_001)))
+                .isEqualTo(new HttpError(400));
+        var done = post(atm1, dispense, Map.of("dispensed", true, "dispensedMinor", 5_000));
+        assertThat(done.get("state")).isEqualTo("DISPENSED");
+        assertThat(((Number) done.get("dispensedMinor")).longValue()).isEqualTo(5_000L);
+        assertThat(post(atm1, dispense, Map.of("dispensed", true, "dispensedMinor", 5_000)).get("state"))
+                .isEqualTo("DISPENSED");
+        assertThatThrownBy(() -> post(atm1, dispense, Map.of("dispensed", true))).isEqualTo(new HttpError(409));
+        assertThat(owner.sql("SELECT event FROM qr_session_event WHERE session_id = :id ORDER BY seq")
+                .param("id", UUID.fromString(id)).query(String.class).list())
+                .containsExactly("SCAN", "APPROVE", "PARTIALLY_DISPENSED");
+        assertThat(((Number) walletGet(w, "/v1/wallets/W-IT/qr/sessions/" + id).get("dispensedMinor")).longValue())
+                .isEqualTo(5_000L);
+        assertThat(qrService.relay(10)).isEqualTo(1);
+        assertThat(ISSUER.reversals).singleElement().satisfies(r -> {
+            assertThat(r.isReversal()).isTrue();
+            assertThat(r.replacementAmountMinor()).isEqualTo(5_000L);
+            assertThat(r.amount().minorUnits()).isEqualTo(15_000L);
+        });
+    }
+
+    /** P11: la base no acepta un importe dispensado fuera de rango, en otro estado, ni que cambie una vez fijado. */
+    @Test
+    void p11_laBaseAtaElImporteDispensado() {
+        var created = qrService.createWithdrawal("W-IT", 1_000, "032");
+        var id = created.sessionId();
+        JdbcClient app = JdbcClient.create(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                PG.getJdbcUrl(), "qr_app", "qr_app_test"));
+        assertThatThrownBy(() -> app.sql("UPDATE qr_session SET dispensed_minor = 500 WHERE id = :id")
+                .param("id", id).update()).rootCause().hasMessageContaining("qr_session_dispensed_minor");
+        qrService.scan("ATM00001", created.qr());
+        qrService.dispense("ATM00001", id, true, 400L);
+        assertThatThrownBy(() -> app.sql("UPDATE qr_session SET dispensed_minor = 600 WHERE id = :id")
+                .param("id", id).update()).rootCause().hasMessageContaining("importe dispensado");
+        assertThatThrownBy(() -> app.sql("UPDATE qr_session SET dispensed_minor = NULL WHERE id = :id")
+                .param("id", id).update()).rootCause().hasMessageContaining("importe dispensado");
+        var full = qrService.createWithdrawal("W-IT", 1_000, "032");
+        qrService.scan("ATM00001", full.qr());
+        qrService.dispense("ATM00001", full.sessionId(), true);
+        assertThatThrownBy(() -> app.sql("UPDATE qr_session SET dispensed_minor = 1000 WHERE id = :id")
+                .param("id", full.sessionId()).update()).rootCause().hasMessageContaining("qr_session_dispensed_minor");
+    }
+
     @Test
     void sinRespuestaDelEmisorLaSesionSeReversaYElReversoSeEntrega() {
         ISSUER.failAuthorize = true;

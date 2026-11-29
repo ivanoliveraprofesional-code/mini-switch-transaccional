@@ -40,24 +40,26 @@ public class QrController {
     record CreateResponse(UUID sessionId, String qr, Instant expiresAt) {
     }
 
+    /** {@code dispensedMinor}: solo en una extraccion dispensada en parte (spec qr-reverso-parcial). */
     record SessionView(UUID sessionId, String kind, String state, long amountMinor, String currency,
-                       String responseCode, String authorizationId, Instant expiresAt) {
+                       String responseCode, String authorizationId, Instant expiresAt, Long dispensedMinor) {
         static SessionView of(QrSession s) {
             return new SessionView(s.id(), s.kind().name(), s.state().name(), s.amountMinor(), s.currency(),
-                    s.responseCode(), s.authorizationId(), s.expiresAt());
+                    s.responseCode(), s.authorizationId(), s.expiresAt(), s.dispensedMinor());
         }
     }
 
     record ScanRequest(String qr) {
     }
 
-    record DispenseRequest(boolean dispensed) {
+    /** {@code dispensedMinor} opcional: lo que entrego la terminal (menos que lo autorizado = reverso parcial). */
+    record DispenseRequest(boolean dispensed, Long dispensedMinor) {
     }
 
     record CountRequest(long countedMinor) {
     }
 
-    record ReconciliationRequest(QrService.ReconciliationOutcome outcome, Long verifiedMinor) {
+    record ReconciliationRequest(QrService.ReconciliationOutcome outcome, Long verifiedMinor, Long dispensedMinor) {
     }
 
     private final QrService qr;
@@ -120,7 +122,7 @@ public class QrController {
     public SessionView dispense(@PathVariable String terminalId, @PathVariable UUID id,
                                 @RequestBody DispenseRequest body, HttpServletRequest request) {
         requireTerminal(request, terminalId);
-        return transition("dispense", () -> qr.dispense(terminalId, id, body.dispensed()));
+        return transition("dispense", () -> qr.dispense(terminalId, id, body.dispensed(), body.dispensedMinor()));
     }
 
     @PostMapping("/v1/terminals/{terminalId}/qr/sessions/{id}/count")
@@ -137,7 +139,7 @@ public class QrController {
         if (body.outcome() == null) {
             throw new IllegalArgumentException("falta el resultado");
         }
-        return transition("reconcile", () -> qr.reconcile(id, body.outcome(), body.verifiedMinor()));
+        return transition("reconcile", () -> qr.reconcile(id, body.outcome(), body.verifiedMinor(), body.dispensedMinor()));
     }
 
     /** Vista interna para la conciliacion: incluye los datos ISO con los que el emisor conoce la operacion. */

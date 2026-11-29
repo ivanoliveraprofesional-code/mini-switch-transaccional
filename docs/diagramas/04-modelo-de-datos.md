@@ -133,6 +133,7 @@ erDiagram
         char rrn
         bigint counted_minor "contado por la terminal"
         bigint verified_minor "verificado por la conciliacion"
+        bigint dispensed_minor "dispensado en parte: campo 95 del reverso"
     }
     qr_session_event {
         bigserial seq PK

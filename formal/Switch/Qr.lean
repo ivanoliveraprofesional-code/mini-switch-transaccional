@@ -5,7 +5,7 @@
   Un evento no permitido en un estado se rechaza y NO cambia el estado (en Java: la transicion no se aplica y la
   operacion responde un error; en la base, el compare-and-set `UPDATE ... WHERE state = :desde` no afecta filas).
 
-  Extraccion: CREATED → SCANNED → AUTHORIZED → DISPENSED | REVERSED,  SCANNED → DECLINED | REVERSED,
+  Extraccion: CREATED → SCANNED → AUTHORIZED → DISPENSED (todo o en parte) | REVERSED,  SCANNED → DECLINED | REVERSED,
               CREATED/SCANNED → EXPIRED.
   Deposito:   CREATED → SCANNED → PENDING_VERIFICATION → CREDITED | REJECTED,  CREATED/SCANNED → EXPIRED.
 
@@ -32,6 +32,7 @@ inductive Ev where
   | unknown       -- sin respuesta del emisor: se compensa con un reverso
   | dispensed     -- la terminal (o la conciliacion) confirma el dispensado
   | notDispensed  -- la terminal (o la conciliacion) informa que no dispenso: reverso
+  | partialDispensed -- dispenso menos de lo autorizado: cierra como dispensada y se reversa la diferencia (campo 95)
   | count         -- la terminal informa el conteo de billetes del deposito
   | verify        -- el conteo se verifico: se acredita
   | reject        -- el conteo no se verifico: no se acredita
@@ -51,6 +52,7 @@ def step : Kind → St → Ev → Option St
   | .withdrawal, .scanned, .unknown => some .reversed
   | .withdrawal, .authorized, .dispensed => some .dispensed
   | .withdrawal, .authorized, .notDispensed => some .reversed
+  | .withdrawal, .authorized, .partialDispensed => some .dispensed
   | .deposit, .scanned, .count => some .pending
   | .deposit, .pending, .verify => some .credited
   | .deposit, .pending, .reject => some .rejected
@@ -112,6 +114,13 @@ theorem no_scan_after_consumed (k : Kind) (l : List Ev) : ∀ s, s ≠ .created 
     by_cases he : e = .scan
     · subst he; simp [scan_only_from_created k s hs]
     · simp [he]
+
+/-- El dispensado parcial solo cierra una extraccion autorizada: no existe antes de la aprobacion del emisor (no hay
+    hold que reversar en parte), ni en un deposito, ni despues de cerrar (no se reversa dos veces). El importe y el
+    reverso con campo 95 son `Switch.reverse` (teorema 3b). -/
+theorem partial_only_from_authorized (k : Kind) (s t : St) (h : step k s .partialDispensed = some t) :
+    k = .withdrawal ∧ s = .authorized ∧ t = .dispensed := by
+  cases k <;> cases s <;> simp_all [step]
 
 /-! ## Teorema 4: maquina de estados QR -/
 

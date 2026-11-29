@@ -10,7 +10,7 @@
   `PENDING_VERIFICATION` y **no hay efecto en el ledger** hasta que la conciliación verifica el conteo (M5). Recién
   entonces el emisor acredita (0220).
 - Fuera de alcance: OAuth 2.1/FAPI de la wallet y mTLS de terminales (ADR 0018), rate limiting por usuario (Redis),
-  reverso parcial de una extracción QR. Después: mTLS de terminales (ADR 0018); la wallet con FAPI 2.0 + DPoP y el
+  reverso parcial de una extracción QR. Después: el reverso parcial (spec `qr-reverso-parcial.md`); mTLS de terminales (ADR 0018); la wallet con FAPI 2.0 + DPoP y el
   rate limiting en Valkey (spec `wallet-fapi-rate-limit.md`, ADR 0019 y 0034).
 
 ## Token y QR
@@ -31,6 +31,7 @@
 | CREATED, SCANNED | expire | EXPIRED | ambos |
 | SCANNED | approve / decline / unknown | AUTHORIZED / DECLINED / REVERSED | extracción |
 | AUTHORIZED | dispensed / notDispensed | DISPENSED / REVERSED | extracción |
+| AUTHORIZED | partialDispensed | DISPENSED (con `dispensedMinor`; reverso de la diferencia) | extracción |
 | SCANNED | count | PENDING_VERIFICATION | depósito |
 | PENDING_VERIFICATION | verify / reject | CREDITED / REJECTED | depósito |
 

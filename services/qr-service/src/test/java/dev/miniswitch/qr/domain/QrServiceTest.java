@@ -170,6 +170,123 @@ class QrServiceTest {
         assertThat(store.history()).hasSize(3); // SCAN, APPROVE, DISPENSED: nada mas
     }
 
+    // ------------------------------------------------------------------ reverso parcial (spec qr-reverso-parcial)
+
+    private UUID authorized(long amountMinor) {
+        var created = qr.createWithdrawal(WALLET, amountMinor, "032");
+        qr.scan(ATM, created.qr());
+        return created.sessionId();
+    }
+
+    @Test
+    void p1_dispensadoParcialCierraDispensadaYReversaLaDiferenciaConCampo95() {
+        UUID id = authorized(10_000);
+        var s = qr.dispense(ATM, id, true, 4_000L);
+        assertThat(s.state()).isEqualTo(State.DISPENSED);
+        assertThat(s.dispensedMinor()).isEqualTo(4_000L);
+        assertThat(store.history().getLast().event()).isEqualTo(QrStateMachine.Event.PARTIALLY_DISPENSED);
+        assertThat(qr.relay(10)).isEqualTo(1);
+        var reversal = issuer.reversals.getFirst();
+        assertThat(reversal.mti()).isEqualTo("0420");
+        assertThat(reversal.replacementAmountMinor()).isEqualTo(4_000L);
+        assertThat(reversal.amount().minorUnits()).isEqualTo(10_000L);
+        assertThat(reversal.stan()).isEqualTo(issuer.authorizations.getFirst().stan());
+        // misma huella que la original: el emisor lo reconoce como su reverso (y un reintento no libera dos veces)
+        assertThat(reversal.asOriginal().fingerprint()).isEqualTo(issuer.authorizations.getFirst().fingerprint());
+    }
+
+    @Test
+    void p2_repetirLaConfirmacionParcialEsIdempotenteYHayUnSoloReverso() {
+        UUID id = authorized(10_000);
+        qr.dispense(ATM, id, true, 4_000L);
+        assertThat(qr.dispense(ATM, id, true, 4_000L).dispensedMinor()).isEqualTo(4_000L);
+        assertThat(store.commands()).hasSize(1);
+        assertThat(store.history()).hasSize(3);
+    }
+
+    @Test
+    void p3_otraConfirmacionDespuesDeCerrarEsUnConflictoSinEfecto() {
+        UUID id = authorized(10_000);
+        qr.dispense(ATM, id, true, 4_000L);
+        assertThatThrownBy(() -> qr.dispense(ATM, id, true, 5_000L)).isInstanceOf(QrService.ConflictException.class);
+        assertThatThrownBy(() -> qr.dispense(ATM, id, true)).isInstanceOf(QrService.ConflictException.class);
+        assertThatThrownBy(() -> qr.dispense(ATM, id, false)).isInstanceOf(QrService.ConflictException.class);
+        UUID full = authorized(10_000);
+        qr.dispense(ATM, full, true);
+        assertThatThrownBy(() -> qr.dispense(ATM, full, true, 4_000L)).isInstanceOf(QrService.ConflictException.class);
+        assertThat(store.find(id).orElseThrow().dispensedMinor()).isEqualTo(4_000L);
+        assertThat(store.commands()).hasSize(1);
+    }
+
+    @Test
+    void p4_dispensarTodoEsElCierreNormalSinReverso() {
+        UUID id = authorized(10_000);
+        var s = qr.dispense(ATM, id, true, 10_000L);
+        assertThat(s.state()).isEqualTo(State.DISPENSED);
+        assertThat(s.dispensedMinor()).isNull();
+        assertThat(store.commands()).isEmpty();
+        assertThat(qr.dispense(ATM, id, true).state()).isEqualTo(State.DISPENSED); // idempotente con la forma corta
+    }
+
+    @Test
+    void p5_dispensarCeroEsUnReversoTotal() {
+        UUID id = authorized(10_000);
+        var s = qr.dispense(ATM, id, true, 0L);
+        assertThat(s.state()).isEqualTo(State.REVERSED);
+        assertThat(s.dispensedMinor()).isNull();
+        qr.relay(10);
+        assertThat(issuer.reversals).singleElement().satisfies(r -> assertThat(r.replacementAmountMinor()).isNull());
+        assertThat(qr.dispense(ATM, id, false, 0L).state()).isEqualTo(State.REVERSED);
+    }
+
+    @Test
+    void p6_importesDispensadosInvalidosSeRechazanSinEfecto() {
+        UUID id = authorized(10_000);
+        assertThatThrownBy(() -> qr.dispense(ATM, id, true, 10_001L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> qr.dispense(ATM, id, true, -1L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> qr.dispense(ATM, id, false, 1L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> qr.reconcile(id, ReconciliationOutcome.NOT_DISPENSED, null, 1L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> qr.reconcile(id, ReconciliationOutcome.DISPENSED, null, 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(store.find(id).orElseThrow().state()).isEqualTo(State.AUTHORIZED);
+        assertThat(store.commands()).isEmpty();
+    }
+
+    @Test
+    void p7_sinAcuseDelReversoParcialElHoldNoEsCapturableYSeReintenta() {
+        UUID id = authorized(10_000);
+        issuer.onReverse = r -> new IssuerPort.Unknown("UNAVAILABLE");
+        qr.dispense(ATM, id, true, 4_000L);
+        assertThat(qr.relay(10)).isZero();
+        assertThat(qr.notCapturable(100)).extracting(QrSession::id).containsExactly(id);
+        issuer.onReverse = r -> FakeIssuer.approve(r, "000000");
+        clock.advance(Duration.ofMinutes(10));
+        assertThat(qr.relay(10)).isEqualTo(1);
+        assertThat(qr.notCapturable(100)).isEmpty();
+        assertThat(issuer.reversals).hasSize(2)
+                .allSatisfy(r -> assertThat(r.replacementAmountMinor()).isEqualTo(4_000L));
+    }
+
+    @Test
+    void p8_laConciliacionCierraConElImporteDelJournalDeLaTerminal() {
+        UUID id = authorized(10_000);
+        var s = qr.reconcile(id, ReconciliationOutcome.DISPENSED, null, 6_000L);
+        assertThat(s.state()).isEqualTo(State.DISPENSED);
+        assertThat(s.dispensedMinor()).isEqualTo(6_000L);
+        assertThat(qr.reconcile(id, ReconciliationOutcome.DISPENSED, null, 6_000L)).isEqualTo(s);
+        qr.relay(10);
+        assertThat(issuer.reversals.getFirst().replacementAmountMinor()).isEqualTo(6_000L);
+    }
+
+    @Test
+    void unDepositoNoSeDispensaEnParte() {
+        var created = qr.createDeposit(WALLET, 10_000, "032");
+        qr.scan(ATM, created.qr());
+        assertThatThrownBy(() -> qr.dispense(ATM, created.sessionId(), true, 4_000L))
+                .isInstanceOf(QrService.ConflictException.class);
+    }
+
     @Test
     void unaAprobacionQueLlegaDespuesDeQueLaSesionVencioSeReversa() {
         var created = qr.createWithdrawal(WALLET, 10_000, "032");

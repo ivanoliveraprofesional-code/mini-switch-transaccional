@@ -16,6 +16,8 @@ import java.util.UUID;
  * @param countedMinor    conteo de billetes informado por la terminal (deposito)
  * @param verifiedMinor   importe verificado por la conciliacion (deposito): es lo que se acredita
  * @param responseCode    codigo del emisor (rechazo) o motivo del cierre
+ * @param dispensedMinor  extraccion dispensada en parte: lo que entrego la terminal (0 < d < importe); null = todo
+ *                        (o nada, si quedo REVERSED). Es el campo 95 del reverso parcial
  */
 public record QrSession(
         UUID id,
@@ -36,7 +38,8 @@ public record QrSession(
         String authorizationId,
         Long countedMinor,
         Long verifiedMinor,
-        String responseCode) {
+        String responseCode,
+        Long dispensedMinor) {
 
     public boolean expiredAt(Instant now) {
         return !now.isBefore(expiresAt);

@@ -94,5 +94,5 @@ corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo 
   el servicio no queda listo (readiness, HEALTHCHECK) hasta hacer sus primeros handshakes (spec preparacion-m4).
 
 ## Fuera de alcance por ahora
-Terraform y Helm: los arma el humano. Reverso parcial de una extraccion QR, contracargos (fuera del switch) y M6
+Terraform y Helm: los arma el humano. Contracargos (fuera del switch) y M6
 (Terraform en aws-emulator + pentest).

@@ -34,4 +34,7 @@ Spec: `docs/specs/M3-qr.md`; ADR 0026.
   `terminal.status`): en cuarentena 403 sin efecto, estado todavia desconocido 503. `qr.terminal-status-enabled=false`
   solo en tests sin Kafka (deja un WARN).
 - OpenAPI solo en el puerto de management (`/actuator/openapi`, ADR 0028); en el de negocio, 404.
-- Pendiente: reverso parcial de una extracción. `X-Forwarded-For` de confianza y el `htu` publico detras del ALB (M6).
+- Reverso parcial (spec `qr-reverso-parcial.md`): evento `PARTIALLY_DISPENSED` (AUTHORIZED → DISPENSED, sin estado
+  nuevo) con `dispensed_minor`; el mismo comando `REVERSE` del outbox lleva el campo 95. El trigger ata
+  `dispensed_minor` (rango, solo DISPENSED, no cambia). Tests P1-P11 en `QrServiceTest`/`QrServiceIT`.
+- Pendiente: `X-Forwarded-For` de confianza y el `htu` publico detras del ALB (M6).
