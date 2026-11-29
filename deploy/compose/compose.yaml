@@ -8,7 +8,7 @@
 #
 # Seguridad (tambien en local): segmentacion de red por zona (cde / app / pin / obs), contenedores no root con
 # filesystem de solo lectura, sin capabilities y sin escalada de privilegios, secretos solo por .env local, y solo el
-# gateway (ISO 8583) y Grafana publicados, en 127.0.0.1. mTLS (ADR 0018): ./scripts/dev-pki.sh genera la PKI local y
+# gateway (ISO 8583), qr-service, Keycloak (wallet) y Grafana publicados, en 127.0.0.1. mTLS (ADR 0018): ./scripts/dev-pki.sh genera la PKI local y
 # cada servicio monta SOLO su directorio en /run/secrets/tls. Kafka (certificado + SCRAM) y Postgres (certificado por
 # rol + contrasena) con TLS 1.3; el CRL de las CA (pki/crl) lo montan todos los que verifican clientes (etapa 3).
 
@@ -302,13 +302,64 @@ services:
       ISSUER_A_TARGET: issuer-authorizer:9090
       KAFKA_BOOTSTRAP: kafka:9092   # solo lee terminal.status (ADR 0030)
       SWITCH_KAFKA_PASSWORD: ${KAFKA_SCRAM_QR_SERVICE:?}
+      # Wallet (ADR 0019): el iss publico del realm (el que ve la wallet) y las claves por la red interna.
+      WALLET_ISSUER: https://localhost:8443/realms/mini-switch
+      WALLET_JWKS_URI: https://keycloak:8443/realms/mini-switch/protocol/openid-connect/certs
+      # Rate limiting y jti de DPoP (ADR 0034): Valkey con TLS y el usuario ACL de qr-service.
+      VALKEY_HOST: valkey
+      VALKEY_PASSWORD: ${VALKEY_QR_PASSWORD:?}
     volumes: ["./pki/qr-service:/run/secrets/tls:ro", "./pki/crl:/run/secrets/crl:ro"]
-    ports: ["127.0.0.1:8092:8092"]   # API de wallet y terminales (HTTPS; terminales con su certificado)
+    ports: ["127.0.0.1:8092:8092"]   # API de wallet (token DPoP) y terminales (HTTPS con su certificado)
     depends_on:
+      valkey: { condition: service_healthy }
       postgres-qr: { condition: service_healthy }
       issuer-authorizer: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
     mem_limit: 512m
+
+  # ------------------------------------------------------------------------------------------------ wallet (ADR 0019, 0034)
+  # Emisor de identidad de la wallet: Keycloak con el realm mini-switch (FAPI 2.0 + DPoP). Solo HTTPS (PKI local); la
+  # consola de administracion no tiene usuario (no se crea admin) y el puerto de management (9000) no se publica.
+  keycloak:
+    <<: *hardening
+    image: mini-switch/keycloak:0.1.0-SNAPSHOT
+    networks: [public]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=64m"
+      - "/opt/keycloak/data:rw,noexec,nosuid,size=128m,uid=1000"   # dev-file (H2): el realm se importa en cada arranque
+    env_file: ["./pki/keycloak/wallet-client.env"]   # WALLET_CLIENT_CERT (scripts/dev-pki.sh)
+    environment:
+      KC_HOSTNAME: https://localhost:8443
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"   # qr-service baja el JWKS por https://keycloak:8443
+      KC_HTTPS_CERTIFICATE_FILE: /run/secrets/tls/cert.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /run/secrets/tls/key.pem
+      KC_HTTPS_PROTOCOLS: TLSv1.3
+      KC_LOG_CONSOLE_OUTPUT: json
+      JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=60"
+      WALLET_DEMO_PASSWORD: ${WALLET_DEMO_PASSWORD:?}
+    volumes:
+      - ./pki/keycloak:/run/secrets/tls:ro
+      - ./keycloak:/opt/keycloak/data/import:ro
+    ports: ["127.0.0.1:8443:8443"]   # la wallet (tools/wallet-client)
+    mem_limit: 768m
+
+  # Rate limiting y jti de DPoP de qr-service: vida corta, sin persistencia. Solo TLS 1.3 con certificado + ACL.
+  valkey:
+    <<: *hardening
+    image: valkey/valkey:9.2.1-alpine
+    user: valkey
+    networks: [qr]
+    entrypoint: ["/bin/sh", "/etc/mini-switch/valkey/entrypoint.sh"]
+    environment:
+      VALKEY_QR_PASSWORD: ${VALKEY_QR_PASSWORD:?}
+    volumes: ["./valkey:/etc/mini-switch/valkey:ro", "./pki/valkey:/run/secrets/tls:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$VALKEY_QR_PASSWORD valkey-cli --tls --cert /run/secrets/tls/cert.pem --key /run/secrets/tls/key.pem --cacert /run/secrets/tls/ca.pem -h localhost --user qr-service ping | grep -q PONG"]
+      interval: 5s
+      retries: 20
+      start_period: 30s
+      start_interval: 1s
+    mem_limit: 96m
 
   # ------------------------------------------------------------------------------------------------ clearing (M5)
   postgres-recon:

@@ -28,6 +28,9 @@ declare -A wanted=(
   [ROUTER_DB_OWNER_PASSWORD]="$(rand_pw)"
   [ROUTER_DB_APP_PASSWORD]="$(rand_pw)"
   [GRAFANA_ADMIN_PASSWORD]="$(rand_pw)"
+  # Wallet (ADR 0019, ADR 0034): Valkey de qr-service y el usuario de prueba del realm (tools/wallet-client).
+  [VALKEY_QR_PASSWORD]="$(rand_pw)"
+  [WALLET_DEMO_PASSWORD]="$(rand_pw)"
   # Kafka SCRAM (ADR 0018 etapa 3): una contrasena por servicio, ademas de su certificado.
   [KAFKA_SCRAM_ACQUIRER_GATEWAY]="$(rand_pw)"
   [KAFKA_SCRAM_SWITCH_ROUTER]="$(rand_pw)"
