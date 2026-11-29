@@ -495,7 +495,8 @@ disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en 
   - Trivy pidió CMK para S3: el archivo de clearing pasa a SSE-KMS; el CRL queda en SSE-S3 (es público por diseño,
     con la excepción justificada en el código). Trivy 0.59.1 no entiende `ephemeral` y saltea `secrets.tf`.
 - Primera corrida completa (20261129-164929): 12 de 15 etapas OK (697 tests, aws OK, caos 7/7). Fallaron:
-  - **secretos**: falso positivo de gitleaks (`key_algorithm = "EC_prime256v1"`), en `.gitleaksignore` con su huella.
+  - **secretos**: falso positivo de gitleaks (el nombre del algoritmo de clave EC P-256 de la CA en Terraform), en
+    `.gitleaksignore` con su huella; en la segunda corrida, lo mismo con los comentarios que citaban esa linea.
   - **sonar**: un `SecureRandom` por llamada (`AwsSmoke`), un directorio temporal en el tmp del sistema
     (`AwsEmulator`, ahora bajo `target/`) y un record con `byte[]` (`TrustedProxyFilter.Cidr`, ahora `InetAddress`).
   - **carga**: la conciliacion despues de la saturacion dio INTERNAL: un hold de la captura espero el lock de la
