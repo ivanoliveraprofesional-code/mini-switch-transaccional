@@ -25,4 +25,6 @@ Entrada ISO 8583 de terminales. Es uno de los tres componentes que ven el PAN.
   `IsoTcpServerCuarentenaTest`, `e2e-tests/TerminalAislamientoEndToEndIT`.
 - Fuzzing: `MessageProcessorFuzzTest` (Jazzer). Invariante: nada se tokeniza ni se rutea sin MAC valido de la terminal
   del campo 41 == conexion.
-- Pendiente: limite de conexiones por terminal.
+- Conexiones por terminal: como mucho UNA. Desde la misma IP la nueva reemplaza a la anterior; desde otra IP es D1
+  (cuarentena y se cortan todas). Tope global `gateway.max-connections` (500). Tests:
+  `IsoTcpServerCuarentenaTest` (reemplazo y clon). Cache de tokens con el vault caido: ADR 0032.
