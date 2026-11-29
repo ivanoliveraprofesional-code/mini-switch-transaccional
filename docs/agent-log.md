@@ -428,4 +428,15 @@ rumbo lo fijaba el diseño (§7.8: FAPI 2.0, PKCE, tokens de 5 min con DPoP, Key
   (401): se excluye su autoconfiguración fuera de qr-service. (2) El entrenamiento de AppCDS necesita `WALLET_*`
   (dominio `.invalid`). (3) ZAP, atacando sin token desde una IP, leía la alternancia 401/429 del límite por IP como SQL
   injection booleana (el cuerpo ni se lee sin token): la etapa dast sube solo ese límite (W10 lo prueba).
-- Resultado (pipeline completo + caos + carga): RESULTADO_PENDIENTE
+  (4) **Falso I2 en caos C2** ("cabeza de la cadena no coincide"): la verificación leía journals y cabezas en dos
+  consultas sin foto y el emisor, todavía operando, commiteaba en el medio. La conciliación y el verificador leen ahora
+  la cadena en una transacción `REPEATABLE READ` de solo lectura (bug latente también en el clearing diario; IT nuevo).
+  (5) **Primer retiro con 91 después de un arranque**: la traza de Tempo mostró la demora en el router; el cgroup, 183 MB
+  del router en el swap (disco mecánico) y su límite tocado miles de veces. Con `MaxRAMPercentage=75`, ZGC comprometía el
+  heap entero (vivo ~100 MiB) y lo de fuera del heap (24 consumidores de Kafka, ~180 hilos con arenas de malloc) no
+  entraba. Heap al 45 %, `MALLOC_ARENA_MAX=2` y el router a 640 MiB (+128 MiB, el único límite que subió): swap 0 en
+  todos. (6) El pipeline no corre las etapas cronometradas (dast, caos, carga) a la vez que tests/sonar/fuzz (CPU).
+  (7) Semgrep/Trivy: la imagen de Keycloak con `USER 1000` explícito.
+- Resultado: **PIPELINE OK**, las 14 etapas en 90 min: 644 tests sin fallas, 54 teoremas sin `sorryAx`, Sonar quality
+  gate OK (cobertura 89,7 %, 0 bugs, 0 code smells), ZAP sin alertas de riesgo medio o alto (incluida la wallet), caos
+  7/7, carga con 0 inesperados (14,0 TPS regresión, 27,8 TPS saturación) e I1–I6.
