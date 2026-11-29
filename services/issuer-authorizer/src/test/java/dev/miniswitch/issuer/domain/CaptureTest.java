@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Aceptacion del clearing del emisor (spec M5, K1–K8; `Switch.capture` en Lean). */
 class CaptureTest {
@@ -136,6 +137,57 @@ class CaptureTest {
                 Money.of(10_000, "032"), "1125134900", "000012", "104900", "1125", "533010000012", "ATM00001", null,
                 null);
         assertThat(engine.authorize(second).responseCode()).isEqualTo(ResponseCode.EXCEEDS_WITHDRAWAL_LIMIT);
+    }
+
+    /** Una falla de la base que el adaptador marca transitoria. */
+    static final class Transitoria extends RuntimeException {
+        Transitoria() {
+            super("lock de la cabeza de la cadena pasado el timeout");
+        }
+    }
+
+    /** Store que falla las primeras {@code n} veces que se pide el lock de un hold (antes de cualquier efecto). */
+    static final class LockLento extends InMemoryIssuerStore {
+        int fallas;
+
+        LockLento(int fallas) {
+            this.fallas = fallas;
+        }
+
+        @Override
+        public java.util.Optional<Hold> lockActiveHold(java.util.UUID holdId) {
+            if (fallas > 0) {
+                fallas--;
+                throw new Transitoria();
+            }
+            return super.lockActiveHold(holdId);
+        }
+    }
+
+    @Test
+    void k9_unaFallaTransitoriaDeLaBaseSeReintentaYNoTiraLaCorrida() {
+        LockLento lento = new LockLento(ClearingService.ATTEMPTS - 1);
+        var e = new AuthorizationEngine(lento, lento, clock, () -> "AUTH01");
+        lento.addCard(TOKEN, ACC, 50_000);
+        new FundingService(lento, lento, clock).fund(ACC, 30_000, "alta");
+        assertThat(e.authorize(withdrawal("000001", 10_000)).responseCode()).isEqualTo(ResponseCode.APPROVED);
+        var reintenta = new ClearingService(lento, e, 1, x -> x instanceof Transitoria);
+        assertThat(reintenta.captureDay(TODAY).captured()).isEqualTo(1);
+        assertThat(lento.fallas).isZero();
+
+        // una que no es transitoria, o que sigue fallando despues de los intentos, si corta (y se repite la corrida)
+        LockLento siempre = new LockLento(ClearingService.ATTEMPTS);
+        var e2 = new AuthorizationEngine(siempre, siempre, clock, () -> "AUTH01");
+        siempre.addCard(TOKEN, ACC, 50_000);
+        new FundingService(siempre, siempre, clock).fund(ACC, 30_000, "alta");
+        e2.authorize(withdrawal("000001", 10_000));
+        assertThatThrownBy(() -> new ClearingService(siempre, e2, 1, x -> x instanceof Transitoria).captureDay(TODAY))
+                .isInstanceOf(Transitoria.class);
+        siempre.fallas = 1;
+        assertThatThrownBy(() -> new ClearingService(siempre, e2, 1).captureDay(TODAY))
+                .as("sin predicado nada es transitorio").isInstanceOf(Transitoria.class);
+        assertThat(new ClearingService(siempre, e2, 1).captureDay(TODAY).captured()).as("la corrida se repite")
+                .isEqualTo(1);
     }
 
     @Test

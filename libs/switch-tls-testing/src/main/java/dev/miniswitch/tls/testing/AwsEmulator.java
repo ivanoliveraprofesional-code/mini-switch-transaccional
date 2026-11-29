@@ -47,7 +47,9 @@ public final class AwsEmulator implements AutoCloseable {
                         .withStartupTimeout(Duration.ofMinutes(2)));
         c.start();
         try {
-            Path dir = Files.createTempDirectory("aws-emulator");
+            // bajo target/ del modulo (no el tmp compartido del sistema): las credenciales son de este test
+            Path base = Files.createDirectories(Path.of("target", "aws-emulator"));
+            Path dir = Files.createTempDirectory(base, "run");
             Path ca = dir.resolve("ca.pem");
             c.copyFileFromContainer(HOME + "ca.pem", ca.toString());
             Properties creds = new Properties();

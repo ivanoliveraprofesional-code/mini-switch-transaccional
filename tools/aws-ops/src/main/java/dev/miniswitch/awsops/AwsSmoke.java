@@ -31,6 +31,7 @@ import java.util.stream.Stream;
  */
 public final class AwsSmoke {
 
+    private static final SecureRandom RANDOM = new SecureRandom();
     private final List<String> failures = new ArrayList<>();
 
     public static void main(String[] args) {
@@ -95,7 +96,7 @@ public final class AwsSmoke {
             require(String.valueOf(e.getMessage()).contains("not authorized"), "otro contexto: " + e.getMessage());
         }
         byte[] dek = new byte[32];
-        new SecureRandom().nextBytes(dek);
+        RANDOM.nextBytes(dek);
         byte[] wrapped = kek.wrap(dek);
         byte[] back = kek.unwrap(kek.keyId(), wrapped);
         require(Arrays.equals(dek, back), "la DEK no vuelve igual");

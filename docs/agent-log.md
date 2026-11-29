@@ -470,7 +470,8 @@ disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en 
 `M6-aws.md` (A1–A11), ADR 0035 (propuesto).
 
 - Por qué no Terraform antes: solo por la regla de `CLAUDE.md` ("Terraform y Helm: los arma el humano"); con el OK
-  del humano el agente escribe el Terraform (Helm sigue siendo del humano). Terraform 1.17.2 en `D:\terraform`
+  del humano el agente escribe el Terraform, y después aclaró que Helm también ("tanto terraform como helm son
+  tuyos"). El humano aceptó el ADR 0035 completo. Terraform 1.17.2 en `D:\terraform`
   (checksum verificado), providers en `D:\terraform\plugin-cache`.
 - aws-emulator 1.0.826 (oficial de AWS, CC0) en Docker desde el RPM, con la telemetría apagada. Spike antes de la
   spec: KMS, S3 Object Lock, ACM Private CA y Secrets Manager andan.
@@ -493,4 +494,12 @@ disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en 
   - Ni Terraform con `force_destroy` borra un bucket con versiones en COMPLIANCE: `aws.sh` lo verifica.
   - Trivy pidió CMK para S3: el archivo de clearing pasa a SSE-KMS; el CRL queda en SSE-S3 (es público por diseño,
     con la excepción justificada en el código). Trivy 0.59.1 no entiende `ephemeral` y saltea `secrets.tf`.
+- Primera corrida completa (20261129-164929): 12 de 15 etapas OK (697 tests, aws OK, caos 7/7). Fallaron:
+  - **secretos**: falso positivo de gitleaks (`key_algorithm = "EC_prime256v1"`), en `.gitleaksignore` con su huella.
+  - **sonar**: un `SecureRandom` por llamada (`AwsSmoke`), un directorio temporal en el tmp del sistema
+    (`AwsEmulator`, ahora bajo `target/`) y un record con `byte[]` (`TrustedProxyFilter.Cidr`, ahora `InetAddress`).
+  - **carga**: la conciliacion despues de la saturacion dio INTERNAL: un hold de la captura espero el lock de la
+    cabeza de su cadena mas que el timeout de la transaccion (5 s, disco cargado) y **un hold tiraba la corrida
+    entera**. `ClearingService` reintenta un hold ante una falla transitoria de la base (hasta 3 intentos; la
+    transaccion se deshizo y la captura es idempotente, 8a). Test: `CaptureTest` k9.
 - Resultado (pipeline completo): RESULTADO_PENDIENTE

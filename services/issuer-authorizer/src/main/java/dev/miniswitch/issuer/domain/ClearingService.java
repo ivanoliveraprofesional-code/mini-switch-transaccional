@@ -29,9 +29,13 @@ public final class ClearingService {
      */
     public static final int DEFAULT_PARALLELISM = 16;
 
+    /** Intentos por hold ante una falla transitoria de la base (lock o timeout). */
+    static final int ATTEMPTS = 3;
+
     private final IssuerStore store;
     private final AuthorizationEngine engine;
     private final int parallelism;
+    private final java.util.function.Predicate<RuntimeException> transientFailure;
 
     /** En serie (el store en memoria de los tests no es concurrente). */
     public ClearingService(IssuerStore store, AuthorizationEngine engine) {
@@ -39,9 +43,36 @@ public final class ClearingService {
     }
 
     public ClearingService(IssuerStore store, AuthorizationEngine engine, int parallelism) {
+        this(store, engine, parallelism, e -> false);
+    }
+
+    /**
+     * {@code transientFailure}: que falla de la base es transitoria (la decide el adaptador; el dominio no conoce
+     * Spring). Un hold cuya transaccion falla asi se reintenta (la transaccion se deshizo entera y la captura es
+     * idempotente, 8a): con el disco cargado, un commit lento (el lock de la cabeza de una cadena pasado el timeout de
+     * la transaccion) tiraba la corrida entera (lo midio la carga despues de la saturacion).
+     */
+    public ClearingService(IssuerStore store, AuthorizationEngine engine, int parallelism,
+                           java.util.function.Predicate<RuntimeException> transientFailure) {
         this.parallelism = Math.max(1, parallelism);
         this.store = store;
         this.engine = engine;
+        this.transientFailure = transientFailure;
+    }
+
+    AuthorizationEngine.CaptureResult captureWithRetry(UUID id, LocalDate businessDate) throws InterruptedException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return engine.captureHold(id, businessDate);
+            } catch (RuntimeException e) {
+                if (attempt >= ATTEMPTS || !transientFailure.test(e)) {
+                    throw e;
+                }
+                log.warn("captura del hold {}: falla transitoria (intento {} de {}), se reintenta: {}", id, attempt,
+                        ATTEMPTS, e.getClass().getSimpleName());
+                Thread.sleep(200L * attempt);
+            }
+        }
     }
 
     public Summary captureDay(LocalDate businessDate) {
@@ -70,7 +101,7 @@ public final class ClearingService {
                 pending.add(pool.submit(() -> {
                     slots.acquire();
                     try {
-                        return engine.captureHold(id, businessDate);
+                        return captureWithRetry(id, businessDate);
                     } finally {
                         slots.release();
                     }

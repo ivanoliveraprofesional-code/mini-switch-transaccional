@@ -1,6 +1,6 @@
 # M6 — Adaptadores AWS y Terraform en aws-emulator
 
-> Estado: **implementada** (2026-11-29), pendiente de aceptación humana. A1-A11 con tests. Pedido humano: "hacé el a)", y el Terraform
+> Estado: **implementada y aceptada** (2026-11-29: "acepto tus decisiones de diseño"). A1-A11 con tests. Pedido humano: "hacé el a)", y el Terraform
 > también lo escribe el agente (antes lo armaba el humano). El pentest y Renovate/Dependabot quedan fuera de esta
 > tanda. Diseño: `arquitectura-punta-a-punta.md` §3, §5 y §11; ADR 0035.
 
@@ -49,7 +49,7 @@ Object Lock, ACM Private CA y un ALB. Hasta ahora no había código para ninguno
 Después, en otra tanda (M6b): el resto del diagrama 4 en Terraform (ECS, RDS, MSK, ElastiCache, ALB/NLB, Cloud Map).
 
 ## Fuera de alcance
-Pentest, write-up, Renovate/Dependabot (decisión del humano), Helm, AWS real. Como dice el diseño (§5), IAM y los
+Pentest, write-up, Renovate/Dependabot (decisión del humano), AWS real. Helm va con M6b. Como dice el diseño (§5), IAM y los
 security groups se declaran pero no se presentan como controles: el emulador no los evalúa.
 
 ## Criterios de aceptación

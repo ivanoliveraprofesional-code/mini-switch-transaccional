@@ -104,7 +104,8 @@ public final class TrustedProxyFilter extends OncePerRequestFilter {
         }
     }
 
-    record Cidr(byte[] network, int bits) {
+    /** Red de confianza; {@link InetAddress} (no un byte[]) para que el record compare por contenido. */
+    record Cidr(InetAddress network, int bits) {
         static Cidr parse(String s) {
             String[] parts = s.trim().split("/", 2);
             InetAddress a = literal(parts[0]);
@@ -116,17 +117,18 @@ public final class TrustedProxyFilter extends OncePerRequestFilter {
             if (bits < 0 || bits > max) {
                 throw new IllegalArgumentException("prefijo invalido: " + s);
             }
-            return new Cidr(a.getAddress(), bits);
+            return new Cidr(a, bits);
         }
 
         boolean contains(InetAddress a) {
             byte[] b = a.getAddress();
-            if (b.length != network.length) {
+            byte[] net = network.getAddress();
+            if (b.length != net.length) {
                 return false;
             }
             int full = bits / 8;
             for (int i = 0; i < full; i++) {
-                if (b[i] != network[i]) {
+                if (b[i] != net[i]) {
                     return false;
                 }
             }
@@ -135,7 +137,7 @@ public final class TrustedProxyFilter extends OncePerRequestFilter {
                 return true;
             }
             int mask = (0xFF << (8 - rest)) & 0xFF;
-            return (b[full] & mask) == (network[full] & mask);
+            return (b[full] & mask) == (net[full] & mask);
         }
     }
 

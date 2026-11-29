@@ -1,7 +1,10 @@
 # ADR 0035 — Adaptadores AWS (KMS, S3 Object Lock, ACM Private CA, ALB) y Terraform en aws-emulator
 
-**Estado:** Propuesto (2026-11-29), pendiente de aceptación humana. Pedido humano: "hacé el a)" (los adaptadores de
-M6) y el Terraform también lo escribe el agente. Spec: `docs/specs/M6-aws.md`.
+**Estado:** Aceptado (2026-11-29). Pedido humano: "hacé el a)" (los adaptadores de M6); Terraform y Helm los
+escribe el agente ("tanto terraform como helm son tuyos"). El humano aceptó las decisiones de diseño ("acepto tus
+decisiones de diseño"), incluidas la retención de 7 días como default de la variable (en AWS real se fija al
+desplegar: COMPLIANCE no se acorta) y dejar `secrets.tf` fuera del escaneo de trivy hasta actualizarlo en otra tanda.
+Spec: `docs/specs/M6-aws.md`.
 
 ## Contexto
 El diseño (`arquitectura-punta-a-punta.md` §4, diagrama 4) pone la KEK del vault en KMS, el archivo de clearing en S3
@@ -60,4 +63,4 @@ los sustitutos locales (KEK AES en una variable, directorio, `dev-pki.sh`, conex
 - El vault con KMS hace un llamado de red más por tokenización y por verificación de PIN (WarmUp `kms`).
 - `trivy` 0.59.1 no entiende los bloques `ephemeral` de `secrets.tf` (lo saltea con un error en el log): ese archivo
   no pasa por el escaneo de IaC hasta actualizar trivy.
-- M6b (otra tanda): ECS, RDS, MSK, ElastiCache, ALB/NLB y Cloud Map en el mismo Terraform.
+- M6b (otra tanda): ECS, RDS, MSK, ElastiCache, ALB/NLB y Cloud Map en el mismo Terraform, y los charts de Helm.

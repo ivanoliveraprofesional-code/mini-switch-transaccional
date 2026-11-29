@@ -8,3 +8,6 @@
 # arranque; el script ya no la escribe literal, pero queda en el commit a800718.
 a800718f5c19273f921f7eeb35d1451e5db3e7d4:scripts/pipeline.sh:curl-auth-user:109
 a800718f5c19273f921f7eeb35d1451e5db3e7d4:scripts/pipeline.sh:curl-auth-user:110
+# Nombre del algoritmo de clave de la CA privada (key_algorithm = "EC_prime256v1", deploy/terraform, M6), no es una
+# clave; el archivo actual lleva "gitleaks:allow".
+454b27e6813dfb59b75a233d7613578eb6d6c937:deploy/terraform/modules/private-ca/main.tf:generic-api-key:19

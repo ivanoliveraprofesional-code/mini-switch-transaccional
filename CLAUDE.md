@@ -99,5 +99,6 @@ corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo 
   el servicio no queda listo (readiness, HEALTHCHECK) hasta hacer sus primeros handshakes (spec preparacion-m4).
 
 ## Fuera de alcance por ahora
-Helm: lo arma el humano. Contracargos (fuera del switch). M6b (ECS, RDS, MSK, ALB/NLB en el Terraform), el pentest
-desde ARTEX y Renovate/Dependabot: después, por decisión del humano.
+Contracargos (fuera del switch). Terraform y Helm los escribe el agente (decisión del humano, 2026-11-29): M6b
+(ECS, RDS, MSK, ALB/NLB en el Terraform, y Helm) es la próxima tanda. El pentest desde ARTEX y Renovate/Dependabot:
+después, por decisión del humano.

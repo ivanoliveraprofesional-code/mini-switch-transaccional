@@ -16,7 +16,7 @@ resource "aws_acmpca_certificate_authority" "this" {
   type       = "ROOT"
   usage_mode = "GENERAL_PURPOSE"
   certificate_authority_configuration {
-    key_algorithm     = "EC_prime256v1"
+    key_algorithm     = "EC_prime256v1" # gitleaks:allow (nombre del algoritmo, no una clave)
     signing_algorithm = "SHA256WITHECDSA"
     subject { common_name = var.common_name }
   }

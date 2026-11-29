@@ -192,7 +192,7 @@ hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba e
 
 En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
 
-1. **M6b**: el resto del despliegue en el mismo Terraform (ECS, RDS, MSK, ElastiCache, ALB/NLB, Cloud Map). Después
+1. **M6b**: el resto del despliegue en el mismo Terraform (ECS, RDS, MSK, ElastiCache, ALB/NLB, Cloud Map) y Helm. Después
    (decisión del humano): pentest desde ARTEX y write-up.
 2. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
    por SHA.

@@ -23,6 +23,8 @@ Autoriza contra cuentas. Fuera del CDE: solo ve tokens.
   `issuer_app` solo puede actualizar `card_pin.failed_tries`.
 - Advice 0120 (`advise`, ADR 0025): hold forzado (`stand_in`), sin límite ni fondos; `linkHold` lo ata a la original.
   Reverso parcial: `reduceHold` (un trigger impide que un hold crezca).
+- Clearing (`ClearingService`): cada hold en su transaccion; una falla transitoria de la base (lock o timeout) se
+  reintenta hasta 3 veces antes de cortar la corrida (la captura es idempotente).
 - Tests: `AuthorizationEngineTest` + `ReversalTest` + `PinStipPartialTest` (aceptación, en memoria), `LedgerTest`, `LeanModelProperties` (Java vs Lean,
   con cobertura obligatoria de los 5 efectos del reverso),
   `JdbcIssuerStoreIT` (Postgres real: concurrencia, permisos, triggers, manipulación, original vs reverso concurrentes).
