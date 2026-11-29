@@ -8,7 +8,7 @@ import eu.rekawek.toxiproxy.Proxy;
 import eu.rekawek.toxiproxy.ToxiproxyClient;
 import eu.rekawek.toxiproxy.model.ToxicDirection;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -103,7 +103,7 @@ public final class ChaosRunner {
     public static void main(String[] args) throws Exception {
         Path pki = Path.of(args.length > 0 ? args[0] : "deploy/compose/pki");
         Path out = Path.of(args.length > 1 ? args[1] : "target/pipeline/caos.json");
-        JdbcClient db = JdbcClient.create(new DriverManagerDataSource(System.getenv("ISSUER_DB_URL"),
+        JdbcClient db = JdbcClient.create(singleConnection(System.getenv("ISSUER_DB_URL"),
                 System.getenv("ISSUER_DB_USER"), System.getenv("ISSUER_DB_PASSWORD")));
         ChaosRunner r = new ChaosRunner(pki, db);
         List<Outcome> outcomes = new ArrayList<>();
@@ -426,5 +426,13 @@ public final class ChaosRunner {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /**
+     * Una sola conexion reutilizada: el verificador hace una consulta por journal y, abriendo una conexion por consulta,
+     * agoto los puertos efimeros de Windows con miles de journals ("Address already in use").
+     */
+    static SingleConnectionDataSource singleConnection(String url, String user, String password) {
+        return new SingleConnectionDataSource(url, user, password, true);
     }
 }

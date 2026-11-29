@@ -1,7 +1,7 @@
 package dev.miniswitch.invariants;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -24,7 +24,7 @@ public final class InvariantCheckerMain {
 
     public static void main(String[] args) throws Exception {
         List<InvariantChecker.Violation> violations = check(
-                JdbcClient.create(new DriverManagerDataSource(System.getenv("ISSUER_DB_URL"),
+                JdbcClient.create(singleConnection(System.getenv("ISSUER_DB_URL"),
                         System.getenv("ISSUER_DB_USER"), System.getenv("ISSUER_DB_PASSWORD"))),
                 args.length > 0 ? Path.of(args[0]) : null,
                 java.util.Arrays.stream(args).skip(1).map(Path::of).toList());
@@ -77,5 +77,13 @@ public final class InvariantCheckerMain {
             }
         });
         return out;
+    }
+
+    /**
+     * Una sola conexion reutilizada: el verificador hace una consulta por journal y, abriendo una conexion por consulta,
+     * agoto los puertos efimeros de Windows con miles de journals ("Address already in use").
+     */
+    static SingleConnectionDataSource singleConnection(String url, String user, String password) {
+        return new SingleConnectionDataSource(url, user, password, true);
     }
 }
