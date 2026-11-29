@@ -1,7 +1,8 @@
 # ADR 0033 — Cadena de hash particionada (formato v2) con raíz Merkle
 
-**Estado:** Propuesto (2026-11-28). El humano eligió particionar la cadena (2026-11-28) cuando la carga de M4 midió el
-techo; los detalles son **[DECISIÓN DEL AGENTE]**. Amplía ADR 0004 (cadena de hash) y ADR 0021 (orden de locks).
+**Estado:** Aceptado (2026-11-28). El humano eligió particionar la cadena cuando la carga de M4 midió el techo y lo
+aprobó con la condición de que solo acelere sin habilitar duplicados: la idempotencia (PK de `processed_message`), el
+lock por cuenta y el orden de ADR 0021 no cambian, y todos los journals de una cuenta van a la misma cadena. Amplía ADR 0004 (cadena de hash) y ADR 0021 (orden de locks).
 
 ## Contexto
 ADR 0004 dejó una sola cadena global: cada journal toma `ledger_chain_head FOR UPDATE` y lo retiene hasta el commit.

@@ -24,6 +24,7 @@ el humano) → `Reemplazado por NNNN`. Índice completo en `arquitectura-punta-a
 | [0030](0030-terminal-comprometida.md) | Detección y aislamiento de una terminal comprometida (cuarentena automática, revocación humana) | Aceptado |
 | [0031](0031-caos-y-carga.md) | Caos y carga sobre el Compose (Toxiproxy en un overlay), un verificador de invariantes | **Aceptado** |
 | [0032](0032-cache-de-tokens-del-gateway.md) | Caché de tokens del gateway (HMAC del PAN, solo con el vault caído, TTL corto) | **Aceptado** |
+| [0033](0033-cadena-de-hash-particionada.md) | Cadena de hash particionada (16 cadenas, formato v2, raíz Merkle) | **Aceptado** |
 
 Los ADR 0001, 0005, 0008–0010, 0012–0017, 0019 y 0020 quedan para cuando se implemente su parte (la infraestructura y la
 seguridad de red los define el humano).
