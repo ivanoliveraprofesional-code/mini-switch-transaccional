@@ -21,7 +21,7 @@ agentes bajo diseño y revisión humana.
 | M3 | **QR** de un solo uso (EMVCo + HMAC), máquina de estados (teorema 4), saga con el emisor, depósitos verificados (ADR 0026) |
 | M5 | **Clearing** (captura), verificación independiente y anclaje de la cadena, archivo, **conciliación tripartita**, purga de idempotencia |
 | Seguridad | **mTLS** en todo el tráfico (ADR 0018): identidad SPIFFE por CA (servicios y terminales), allowlist por operación; **Kafka** con certificado + SCRAM del mismo servicio y ACL; **Postgres** con certificado por rol + contraseña, `verify-full`; **CRL** recargado sin reiniciar. **Terminal comprometida** (ADR 0030): detector D1–D6, cuarentena automática compartida por Kafka, revocación humana |
-| Lean | **48 teoremas** (26 principales auditados con `#print axioms`), ninguno con `sorryAx`; Java == Lean por tests basados en modelo (emisor, QR y estado de terminales) |
+| Lean | **54 teoremas** (26 principales auditados con `#print axioms`), ninguno con `sorryAx`; Java == Lean por tests basados en modelo (emisor, QR y estado de terminales) |
 | Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (31 paneles) y 22 alertas |
 | Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13; broker Kafka 4.3.0 endurecido |
 | M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo, limitado por el `fsync` del disco |
