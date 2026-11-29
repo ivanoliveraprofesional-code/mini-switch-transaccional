@@ -401,7 +401,7 @@ etapa_carga() {
   "${SWITCH_COMPOSE[@]}" up -d --wait --remove-orphans > "$OUT/carga-up.log" 2>&1 || { tail -20 "$OUT/carga-up.log"; return 1; }
   CARGA_SALIDA="$OUT" bash scripts/carga.sh > "$OUT/carga.log" 2>&1
   local rc=$?
-  grep -E "^carga:|^invariantes:|^VIOLACION|errores inesperados" "$OUT/carga.log" | sed 's/^/    /'
+  grep -E "^carga:|^saturacion:|^invariantes:|^VIOLACION|errores inesperados" "$OUT/carga.log" | sed 's/^/    /'
   [[ $rc -eq 0 ]] || tail -15 "$OUT/carga.log"
   return $rc
 }

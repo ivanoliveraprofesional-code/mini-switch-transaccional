@@ -15,7 +15,7 @@ import java.util.List;
  * Compose: I1–I3 sobre el ledger, I4 con los RRN que la carga vio con 91, I5 (outbox drenado) e I6 con el resultado
  * de la conciliacion del dia (JSON de {@code GET /internal/v1/clearing/{dia}}). Sale con 1 si hay alguna violacion.
  *
- * <pre>ISSUER_DB_URL=... ISSUER_DB_USER=... ISSUER_DB_PASSWORD=... java ... InvariantCheckerMain carga.json conciliacion.json</pre>
+ * <pre>ISSUER_DB_URL=... ISSUER_DB_USER=... ISSUER_DB_PASSWORD=... java ... InvariantCheckerMain conciliacion.json carga.json [mas.json...]</pre>
  */
 public final class InvariantCheckerMain {
 
@@ -26,7 +26,8 @@ public final class InvariantCheckerMain {
         List<InvariantChecker.Violation> violations = check(
                 JdbcClient.create(new DriverManagerDataSource(System.getenv("ISSUER_DB_URL"),
                         System.getenv("ISSUER_DB_USER"), System.getenv("ISSUER_DB_PASSWORD"))),
-                args.length > 0 ? Path.of(args[0]) : null, args.length > 1 ? Path.of(args[1]) : null);
+                args.length > 0 ? Path.of(args[0]) : null,
+                java.util.Arrays.stream(args).skip(1).map(Path::of).toList());
         violations.forEach(v -> System.out.println("VIOLACION " + v));
         System.out.println(violations.isEmpty() ? "invariantes: I1-I6 ok" : "invariantes: " + violations.size()
                 + " violaciones");
@@ -35,15 +36,19 @@ public final class InvariantCheckerMain {
         }
     }
 
-    static List<InvariantChecker.Violation> check(JdbcClient issuer, Path loadReport, Path reconDay) throws Exception {
+    /** {@code loadReports}: los reportes de cada fase de la carga (los RRN con 91 de todas cuentan para I4). */
+    static List<InvariantChecker.Violation> check(JdbcClient issuer, Path reconDay, List<Path> loadReports)
+            throws Exception {
         ObjectMapper json = new ObjectMapper();
         InvariantChecker checker = new InvariantChecker(issuer);
         List<InvariantChecker.Violation> out = new ArrayList<>(checker.ledger());
-        if (loadReport != null && Files.exists(loadReport)) {
-            List<String> rrns = new ArrayList<>();
-            json.readTree(loadReport.toFile()).path("resumen").path("rrnsWith91").forEach(n -> rrns.add(n.asString()));
-            out.addAll(checker.noMoneyHeldAfter91(rrns));
+        List<String> rrns = new ArrayList<>();
+        for (Path report : loadReports) {
+            if (Files.exists(report)) {
+                json.readTree(report.toFile()).path("resumen").path("rrnsWith91").forEach(n -> rrns.add(n.asString()));
+            }
         }
+        out.addAll(checker.noMoneyHeldAfter91(rrns));
         long pending = issuer.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL").query(Long.class)
                 .single();
         if (pending > 0) {

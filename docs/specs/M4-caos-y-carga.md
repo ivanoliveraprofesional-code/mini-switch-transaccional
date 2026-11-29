@@ -40,9 +40,10 @@ SAF y de la cuarentena).
 - Corre contra el **Compose** (imágenes reales, warm-up, healthchecks): `scripts/pipeline.sh carga`.
 - Reporte `target/pipeline/carga.json` y resumen: TPS sostenido, p50/p95/p99/máx de la autorización vista por la
   terminal, códigos de respuesta, errores, y la meta del diseño (500 TPS, p99 < 300 ms) al lado.
-- **Pasa** si: I1–I6 se cumplen después de la carga, no hay respuestas inesperadas (91/96 sin falla inyectada,
-  timeouts de la terminal) por encima del 0,1 %, y ningún servicio se reinició. La meta de TPS/latencia se reporta,
-  no corta (decisión del humano).
+- Dos fases (decisión del humano tras medir 25,5 TPS de techo con algunos 96 por saturación): **regresión** a un ritmo
+  fijo por debajo del techo (30 terminales a 15 TPS) y **saturación** sin ritmo (50 terminales) que solo reporta.
+- **Pasa** si: I1–I6 se cumplen después de las dos fases y la regresión no tiene respuestas inesperadas (91/96 sin
+  falla inyectada, timeouts de la terminal) por encima del 0,1 %. La meta de TPS/latencia se reporta, no corta.
 
 ## Caché de tokens del gateway (ADR 0032)
 - Solo se consulta si el vault no responde. Clave = HMAC-SHA256(clave efímera, PAN), valor = token: el PAN no se

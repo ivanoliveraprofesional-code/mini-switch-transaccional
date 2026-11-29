@@ -68,13 +68,14 @@ Etapas aparte de la corrida completa (se piden por nombre; van después de `dast
 
 ```bash
 scripts/pipeline.sh caos      # Compose desde cero + deploy/compose/caos.yaml (Toxiproxy); C1-C7 con invariantes
-scripts/pipeline.sh carga     # 50 terminales CARGAnnn, 120 s; conciliacion e invariantes I1-I6
-CARGA_TERMINALES=100 CARGA_SEGUNDOS=300 scripts/carga.sh    # a mano, con el Compose levantado
+scripts/pipeline.sh carga     # regresion (30 terminales a 15 TPS) + saturacion (50, solo reporta); invariantes I1-I6
+CARGA_TPS=20 CARGA_SEGUNDOS=300 scripts/carga.sh    # a mano, con el Compose levantado
 ```
 
-Reportes: `target/pipeline/caos.json` y `carga.json` (TPS, p50/p95/p99, códigos, RRN con 91). La carga pasa si los
-invariantes se cumplen y los errores inesperados no superan el 0,1 %; TPS y p99 se reportan contra la meta (500 TPS,
-p99 < 300 ms). En esta máquina el techo lo pone el `fsync` del disco de Docker (61 ms): ver ADR 0033.
+Reportes: `target/pipeline/caos.json`, `carga.json` (regresión) y `carga-saturacion.json` (TPS, p50/p95/p99, códigos,
+RRN con 91). La carga pasa si los invariantes se cumplen (después de las dos fases) y los errores inesperados de la
+**regresión**, que corre por debajo del techo medido, no superan el 0,1 %; la saturación solo reporta el techo contra
+la meta (500 TPS, p99 < 300 ms) (decisión del humano). En esta máquina el techo lo pone el `fsync` del disco de Docker (61 ms): ver ADR 0033.
 
 ## Seguridad de datos y terminales (ADR 0018 etapa 3, ADR 0030)
 

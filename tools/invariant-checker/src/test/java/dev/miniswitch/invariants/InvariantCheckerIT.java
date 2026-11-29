@@ -143,10 +143,10 @@ class InvariantCheckerIT {
         java.nio.file.Path recon = dir.resolve("conciliacion.json");
         java.nio.file.Files.writeString(recon, "{\"run\": {\"chainValid\": true}, \"exceptions\": []}");
 
-        var v = InvariantCheckerMain.check(su, carga, recon);
+        var v = InvariantCheckerMain.check(su, recon, List.of(carga));
         assertThat(v).extracting(InvariantChecker.Violation::invariant).contains("I4", "I5"); // 91 con hold; outbox sin publicar
         su.sql("UPDATE outbox_event SET published_at = now()").update();
-        assertThat(InvariantCheckerMain.check(su, dir.resolve("no-existe.json"), null)).isEmpty();
+        assertThat(InvariantCheckerMain.check(su, null, List.of(dir.resolve("no-existe.json")))).isEmpty();
     }
 
     @Test
