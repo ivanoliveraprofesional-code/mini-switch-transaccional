@@ -22,13 +22,20 @@ spring:
 vault:
   kek-id: ${VAULT_KEK_ID:local-kek-1}
   kek-base64: ${VAULT_KEK:}
+  # M6 (ADR 0035): con alias la KEK es la CMK de KMS; VAULT_KEK queda solo para los registros viejos
+  kms-key-alias: ${VAULT_KMS_KEY_ALIAS:}
   index-key-base64: ${VAULT_INDEX_KEY:}
   detokenize-per-second: 50
 
 
 # mTLS (ADR 0018): HTTPS de negocio con certificado de cliente obligatorio de la CA de servicios. Material por
 # SWITCH_TLS_CERT / SWITCH_TLS_KEY / SWITCH_TLS_CA. El puerto de management (8081) sigue en texto plano.
+# Clientes AWS (M6): en AWS solo la region; contra aws-emulator, endpoint y su CA (AWS_ENDPOINT_URL, AWS_CA_BUNDLE).
 switch:
+  aws:
+    region: ${AWS_REGION:us-east-1}
+    endpoint: ${AWS_ENDPOINT_URL:}
+    ca-bundle: ${AWS_CA_BUNDLE:}
   tls:
     http:
       server-enabled: true

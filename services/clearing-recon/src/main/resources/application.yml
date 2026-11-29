@@ -39,11 +39,18 @@ recon:
   business-zone: America/Argentina/Buenos_Aires
   clearing:
     dir: ${RECON_CLEARING_DIR:/var/lib/mini-switch/clearing}
+    # M6 (ADR 0035): con bucket, el archivo va a S3 con Object Lock COMPLIANCE (sin el, no arranca)
+    s3-bucket: ${RECON_CLEARING_BUCKET:}
     cron: "0 0 2 * * *"
 
 # mTLS (ADR 0018): HTTPS de negocio. Terminales (journal) y svc/ops (corridas) presentan certificado; cada endpoint
 # decide por la identidad. Sin certificado no hay handshake.
 switch:
+  # Clientes AWS (M6): en AWS solo la region; contra aws-emulator, endpoint y su CA
+  aws:
+    region: ${AWS_REGION:us-east-1}
+    endpoint: ${AWS_ENDPOINT_URL:}
+    ca-bundle: ${AWS_CA_BUNDLE:}
   tls:
     http:
       server-enabled: true

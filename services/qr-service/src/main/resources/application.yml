@@ -62,6 +62,8 @@ qr:
     ip-per-minute: ${QR_WALLET_IP_PER_MINUTE:60}
     create-per-minute: 10
     read-per-minute: 60
+  # M6 (ADR 0035): CIDR de los balanceadores de confianza (subredes del ALB). Vacio = ninguno: X-Forwarded-* se ignora.
+  trusted-proxies: ${QR_TRUSTED_PROXIES:}
 
 # Valkey no es de consistencia (ADR 0034): caido, qr-service sigue con limites locales y no deja de estar listo.
 management:

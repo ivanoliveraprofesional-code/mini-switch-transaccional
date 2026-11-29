@@ -65,7 +65,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "qr.expire-every=1h", "qr.relay-every=1h", "management.server.port=0",
-        "qr.wallet.create-per-minute=3", "qr.wallet.ip-per-minute=200", "spring.data.redis.timeout=300ms"})
+        "qr.wallet.create-per-minute=3", "qr.wallet.ip-per-minute=200", "spring.data.redis.timeout=300ms",
+        // M6 (ADR 0035): el cliente del test hace de ALB (127.0.0.1); sin X-Forwarded-* todo sigue igual
+        "qr.trusted-proxies=127.0.0.1/32"})
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class QrServiceIT {
 
@@ -445,6 +447,37 @@ class QrServiceIT {
         assertThat(status("POST", CREATE, Map.of("Authorization", "Bearer " + w.accessToken(),
                 "DPoP", WalletTokens.proof(w.dpopKey(), "POST", url(CREATE), w.accessToken())))).isEqualTo(401);
         assertThat(sessionsOf("W-IT")).isEqualTo(before);
+    }
+
+    /**
+     * M6-aws A9: desde un proxy de confianza la IP del rate limiting es la del X-Forwarded-For y el htu del proof es
+     * la URL publica (esquema y puerto del ALB); la URL interna ya no vale. A8 (sin proxy de confianza) en
+     * TrustedProxyFilterTest.
+     */
+    @Test
+    void m6_a9_detrasDelAlbValenLaIpDelClienteYElHtuPublico() {
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT", "user-alb", WalletTokens.ALL_SCOPES);
+        String publica = "https://localhost" + CREATE;
+        Map<String, String> alb = Map.of("X-Forwarded-For", "198.51.100.1, 203.0.113.77",
+                "X-Forwarded-Proto", "https", "X-Forwarded-Port", "443");
+        long before = sessionsOf("W-IT");
+
+        var interna = new java.util.HashMap<>(alb);
+        interna.putAll(w.headers("POST", url(CREATE)));
+        assertThat(status("POST", CREATE, interna)).isEqualTo(401);
+
+        var conPublica = new java.util.HashMap<>(alb);
+        conPublica.putAll(w.headers("POST", publica));
+        assertThat(status("POST", CREATE, conPublica)).isEqualTo(201);
+        assertThat(sessionsOf("W-IT")).isEqualTo(before + 1);
+        // el usuario ACL de qr-service solo tiene HMGET (no EXISTS): un bucket existe si tiene sus campos
+        assertThat(bucket("rl:ip:203.0.113.77")).as("el bucket por IP es el del cliente").isTrue();
+        assertThat(bucket("rl:ip:198.51.100.1")).as("lo que escribe el cliente a la izquierda no vale").isFalse();
+    }
+
+    boolean bucket(String key) {
+        return redis.<String, String>opsForHash().multiGet(key, java.util.List.of("tokens", "ts")).stream()
+                .anyMatch(java.util.Objects::nonNull);
     }
 
     /** W3, W4 y W6: proof de otra clave, de otro metodo o URL, sin ath; token vencido, ajeno o mal firmado. */

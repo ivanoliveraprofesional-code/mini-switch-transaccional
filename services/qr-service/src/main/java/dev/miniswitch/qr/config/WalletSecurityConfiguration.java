@@ -102,6 +102,21 @@ public class WalletSecurityConfiguration {
         return http.build();
     }
 
+    /**
+     * Detras del ALB (M6, ADR 0035): antes que Spring Security, para que el rate limiting por IP y el {@code htu}
+     * del proof DPoP vean al cliente y la URL publica. Sin {@code qr.trusted-proxies} no cambia nada.
+     */
+    @Bean
+    org.springframework.boot.web.servlet.FilterRegistrationBean<dev.miniswitch.qr.adapter.web.TrustedProxyFilter>
+    trustedProxyFilter(@org.springframework.beans.factory.annotation.Value("${qr.trusted-proxies:}")
+                       java.util.List<String> proxies) {
+        var reg = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
+                new dev.miniswitch.qr.adapter.web.TrustedProxyFilter(proxies));
+        reg.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
+        reg.addUrlPatterns("/v1/wallets/*");
+        return reg;
+    }
+
     /** Terminales, interna, errores: sin cambios (mTLS, ADR 0018); Spring Security no decide nada aca. */
     @Bean
     @Order(2)

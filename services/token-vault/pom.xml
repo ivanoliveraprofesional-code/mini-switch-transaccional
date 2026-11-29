@@ -24,6 +24,10 @@
     </dependency>
     <dependency>
       <groupId>dev.miniswitch</groupId>
+      <artifactId>switch-aws</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
       <artifactId>switch-common</artifactId>
     </dependency>
     <dependency>
