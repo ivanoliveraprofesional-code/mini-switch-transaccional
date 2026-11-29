@@ -47,7 +47,7 @@ public final class InvariantChecker {
 
     /** I1: el ledger suma 0. */
     public List<Violation> balanced() {
-        long sum = issuer.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry").query(Long.class).single();
+        long sum = issuer.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry").query(Long.class).optional().orElse(0L);
         return sum == 0 ? List.of() : List.of(new Violation("I1", "el ledger suma " + sum));
     }
 
@@ -91,14 +91,14 @@ public final class InvariantChecker {
                 .list().forEach(out::add);
         long sinJournal = issuer.sql("""
                         SELECT count(*) FROM hold h LEFT JOIN ledger_journal j ON j.journal_id = h.journal_id
-                         WHERE j.journal_id IS NULL""").query(Long.class).single();
+                         WHERE j.journal_id IS NULL""").query(Long.class).optional().orElse(0L);
         if (sinJournal > 0) {
             out.add(new Violation("I3", sinJournal + " holds sin journal"));
         }
         long retenido = issuer.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry WHERE account_id = 'SYS-HOLDS'")
-                .query(Long.class).single();
+                .query(Long.class).optional().orElse(0L);
         long activos = issuer.sql("SELECT coalesce(sum(amount_minor), 0) FROM hold WHERE status = 'ACTIVE'")
-                .query(Long.class).single();
+                .query(Long.class).optional().orElse(0L);
         if (retenido != activos) {
             out.add(new Violation("I3", "SYS-HOLDS retiene " + retenido + " y los holds activos suman " + activos));
         }
@@ -142,7 +142,7 @@ public final class InvariantChecker {
     public List<Violation> outboxDelivered(Set<UUID> consumed) {
         List<Violation> out = new ArrayList<>();
         long pendientes = issuer.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL")
-                .query(Long.class).single();
+                .query(Long.class).optional().orElse(0L);
         if (pendientes > 0) {
             out.add(new Violation("I5", pendientes + " eventos del outbox sin publicar"));
         }

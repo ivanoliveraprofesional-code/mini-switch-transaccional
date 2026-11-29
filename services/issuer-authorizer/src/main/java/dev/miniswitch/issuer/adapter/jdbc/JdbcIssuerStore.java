@@ -299,8 +299,9 @@ public class JdbcIssuerStore implements IssuerStore {
         Head head = jdbc.sql("SELECT seq, head_hash FROM ledger_chain_shard WHERE chain = :c FOR UPDATE")
                 .param("c", chain)
                 .query((rs, n) -> new Head(rs.getLong("seq"), rs.getString("head_hash")))
-                .single();
-        long globalSeq = jdbc.sql("SELECT nextval('ledger_seq')").query(Long.class).single();
+                .optional().orElseThrow(() -> new IllegalStateException("falta la cabeza de la cadena " + chain));
+        long globalSeq = jdbc.sql("SELECT nextval('ledger_seq')").query(Long.class).optional()
+                .orElseThrow(() -> new IllegalStateException("ledger_seq no devolvio valor"));
         PostedJournal posted = HashChain.linkV2(head.hash(), chain, head.seq(), globalSeq, journal);
         jdbc.sql("""
                         INSERT INTO ledger_journal (journal_id, seq, chain, chain_seq, kind, reference, business_date,

@@ -293,7 +293,10 @@ public final class ChaosRunner {
         heal();
         try {
             first.get(3, TimeUnit.MINUTES);
-        } catch (Exception cortada) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException cortada) {
             // la corrida cortada puede fallar: lo que importa es la siguiente
         }
         awaitHealthy(ISSUER, Duration.ofMinutes(4));
@@ -371,7 +374,7 @@ public final class ChaosRunner {
     }
 
     long count(String sql) {
-        return db.sql(sql).query(Long.class).single();
+        return db.sql(sql).query(Long.class).optional().orElse(0L);
     }
 
     /** Exige el codigo y devuelve el RRN. */

@@ -135,8 +135,23 @@ en_paralelo() {
 
 # ------------------------------------------------------------------------------------------------ etapas
 
+# git dentro de un contenedor que monta el repo en $1. En un worktree, .git es un archivo con una ruta del host que el
+# contenedor no ve: se monta el .git comun y se apunta GIT_DIR al del worktree (sin eso gitleaks no ve la historia y
+# semgrep no respeta el .gitignore, y escanea las claves de desarrollo de deploy/compose/pki).
+git_en_contenedor() {
+  local dest=$1
+  printf '%s
+' -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*'
+  [[ -f "$ROOT/.git" ]] || return 0
+  local gitdir common
+  gitdir=$(git -C "$ROOT" rev-parse --absolute-git-dir) && common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir) || return 1
+  printf '%s
+' -v "$common:/gitcomun" -e "GIT_DIR=/gitcomun/${gitdir#"$common"/}" -e "GIT_WORK_TREE=$dest"
+}
+
 etapa_secretos() {
-  docker run --rm -v "$ROOT:/repo" "$GITLEAKS" git /repo --redact --exit-code 1 --config /repo/.gitleaks.toml \
+  local git_args; mapfile -t git_args < <(git_en_contenedor /repo)
+  docker run --rm -v "$ROOT:/repo" "${git_args[@]}" "$GITLEAKS" git /repo --redact --exit-code 1 --config /repo/.gitleaks.toml \
     --report-format json --report-path "/repo/$OUT/gitleaks.json"
 }
 
@@ -164,7 +179,8 @@ etapa_tests() {
 }
 
 etapa_sast() {
-  docker run --rm -v "$ROOT:/src" "$SEMGREP" semgrep scan --error --metrics=off \
+  local git_args; mapfile -t git_args < <(git_en_contenedor /src)
+  docker run --rm -v "$ROOT:/src" -w /src "${git_args[@]}" "$SEMGREP" semgrep scan --error --metrics=off \
     --config p/java --config p/secrets --config p/dockerfile --config .semgrep.yml \
     --exclude '**/target/**' --exclude 'formal/**' --json --output "/src/$OUT/semgrep.json"
   local rc=$?

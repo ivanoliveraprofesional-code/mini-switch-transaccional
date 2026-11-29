@@ -50,7 +50,7 @@ public final class InvariantCheckerMain {
         }
         out.addAll(checker.noMoneyHeldAfter91(rrns));
         long pending = issuer.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL").query(Long.class)
-                .single();
+                .optional().orElse(0L);
         if (pending > 0) {
             out.add(new InvariantChecker.Violation("I5", pending + " eventos del outbox sin publicar"));
         }

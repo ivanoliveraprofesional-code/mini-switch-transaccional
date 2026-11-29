@@ -34,9 +34,10 @@ public final class CachingTokenizationClient implements TokenizationClient {
         } catch (TokenizationUnavailableException e) {
             TokenCache.Lookup hit = cache.get(pan);
             count(hit.outcome());
-            if (hit.token().isPresent()) {
+            java.util.Optional<PanToken> cached = hit.token();
+            if (cached.isPresent()) {
                 log.warn("vault no disponible: token desde la cache (ADR 0032)");
-                return hit.token().get();
+                return cached.get();
             }
             throw e;
         }
