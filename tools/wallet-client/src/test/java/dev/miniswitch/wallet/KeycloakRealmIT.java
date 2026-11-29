@@ -3,6 +3,7 @@ package dev.miniswitch.wallet;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jwt.SignedJWT;
 import dev.miniswitch.tls.testing.TestPki;
+import dev.miniswitch.tls.testing.TlsContainers;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.Network;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.MountableFile;
 
@@ -25,7 +28,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * K1-K6 (spec wallet-fapi-rate-limit): el realm del Compose ({@code deploy/compose/keycloak}) contra un Keycloak real
- * con HTTPS de una PKI efimera. Lo que se prueba es lo que se despliega: el mismo archivo de realm.
+ * con HTTPS de una PKI efimera. Lo que se prueba es lo que se despliega: el mismo archivo de realm. Base: Postgres con
+ * TLS 1.3 {@code verify-full} y certificado de cliente (M6-aws A10), como en el Compose y en RDS.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class KeycloakRealmIT {
@@ -37,6 +41,8 @@ class KeycloakRealmIT {
     static TestPki pki;
     static TestPki.Material app;
     static GenericContainer<?> keycloak;
+    static Network network;
+    static PostgreSQLContainer pg;
     static WalletClient wallet;
     static String issuer;
 
@@ -47,12 +53,24 @@ class KeycloakRealmIT {
         TestPki.Material server = pki.service("keycloak");
         app = pki.service("wallet-app");
         Path realm = repo().resolve("deploy/compose/keycloak/realm-mini-switch.json");
-        keycloak = new GenericContainer<>(IMAGE)
+        // Postgres con el pg_hba del Compose: solo TLS, scram + certificado con CN == rol
+        network = Network.newNetwork();
+        pg = TlsContainers.postgres(pki, "keycloak").withNetwork(network).withNetworkAliases("postgres");
+        pg.start();
+        TestPki.Material db = pki.database("keycloak", "keycloak_owner");
+        Path pk8 = Files.createTempFile("kc-db", ".pk8");
+        Files.write(pk8, pkcs8Der(db.key()));   // pgjdbc (el driver de Keycloak) lee la clave en PKCS#8 DER
+        keycloak = new GenericContainer<>(IMAGE).withNetwork(network)
+                .withCopyFileToContainer(MountableFile.forHostPath(db.cert(), 0644), "/etc/kc/db/cert.pem")
+                .withCopyFileToContainer(MountableFile.forHostPath(pk8, 0640), "/etc/kc/db/key.pk8")   // root:root 0640, Keycloak es gid 0
+                .withCopyFileToContainer(MountableFile.forHostPath(pki.servicesCa(), 0644), "/etc/kc/db/ca.pem")
                 .withCopyFileToContainer(MountableFile.forHostPath(realm), "/opt/keycloak/data/import/realm-mini-switch.json")
                 .withCopyFileToContainer(MountableFile.forHostPath(server.cert(), 0644), "/etc/kc/cert.pem")
                 .withCopyFileToContainer(MountableFile.forHostPath(server.key(), 0644), "/etc/kc/key.pem")
                 .withEnv(Map.of(
-                        "KC_DB", "dev-file", "KC_CACHE", "local",
+                        "KC_DB", "postgres", "KC_CACHE", "local",
+                        "KC_DB_URL", "jdbc:postgresql://postgres:5432/keycloak?" + KC_DB_SSL,
+                        "KC_DB_USERNAME", "keycloak_owner", "KC_DB_PASSWORD", pg.getPassword(),
                         "KC_HTTPS_CERTIFICATE_FILE", "/etc/kc/cert.pem", "KC_HTTPS_CERTIFICATE_KEY_FILE", "/etc/kc/key.pem",
                         "KC_HOSTNAME_STRICT", "false",   // el iss sale del pedido (puerto mapeado del test)
                         "WALLET_CLIENT_CERT", der(app.cert()), "WALLET_DEMO_PASSWORD", PASSWORD))
@@ -71,10 +89,26 @@ class KeycloakRealmIT {
                 WalletClient.clientKey(app.key(), app.cert()));
     }
 
+    /** Lo mismo que el Compose (deploy/compose/compose.yaml, keycloak). */
+    static final String KC_DB_SSL = "sslmode=verify-full&sslrootcert=/etc/kc/db/ca.pem"
+            + "&sslcert=/etc/kc/db/cert.pem&sslkey=/etc/kc/db/key.pk8";
+
+    static byte[] pkcs8Der(Path pem) throws Exception {
+        String s = Files.readString(pem);
+        if (!s.contains("BEGIN PRIVATE KEY")) {
+            throw new IllegalStateException("se esperaba una clave PKCS#8");
+        }
+        return java.util.Base64.getMimeDecoder().decode(s.replaceAll("-----[A-Z ]+-----", ""));
+    }
+
     @AfterAll
     static void stop() {
         if (keycloak != null) {
             keycloak.stop();
+        }
+        if (pg != null) {
+            pg.stop();
+            network.close();
         }
     }
 
@@ -183,6 +217,25 @@ class KeycloakRealmIT {
         Pushed p2 = pushed(dpop);
         assertThat(wallet.token(code(p2), p2.verifier(), WalletClient.newKey(), WalletClient.ClientAuth.PRIVATE_KEY_JWT)
                 .status()).isEqualTo(400);
+    }
+
+    /** A10: el realm vive en Postgres (no en una base embebida) y la conexion es TLS con certificado. */
+    @Test
+    @Order(5)
+    void k7_elRealmQuedaEnPostgresPorTlsConCertificado() throws Exception {
+        try (var c = java.sql.DriverManager.getConnection(TlsContainers.jdbcUrl(pg, pki,
+                pki.database("keycloak", "keycloak_owner")), "keycloak_owner", pg.getPassword());
+             var st = c.createStatement()) {
+            var rs = st.executeQuery("SELECT count(*) FROM realm WHERE name = 'mini-switch'");
+            rs.next();
+            assertThat(rs.getInt(1)).isEqualTo(1);
+            var ssl = st.executeQuery("SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) "
+                    + "WHERE a.usename = 'keycloak_owner' AND s.ssl AND s.version = 'TLSv1.3' "
+                    + "AND s.client_dn LIKE '%CN=keycloak_owner%'");
+            ssl.next();
+            assertThat(ssl.getInt(1)).as("las conexiones de Keycloak (y esta) son TLS 1.3 con certificado")
+                    .isGreaterThan(1);
+        }
     }
 
     /** Ultimo: bloquea al usuario de prueba. */

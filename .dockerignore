@@ -8,6 +8,7 @@
 !libs/*/src/main/**
 !services/*/src/main/**
 !docker/HealthCheck.java
+!docker/keycloak-entrypoint.sh
 # Nunca, aunque coincida con algo de arriba:
 **/target/**
 **/.env
