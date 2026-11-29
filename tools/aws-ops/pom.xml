@@ -14,6 +14,10 @@
   <description>Operacion en AWS (M6, ADR 0035): certificados mTLS de ACM Private CA (la clave se genera en local) y smoke tests contra el Terraform aplicado</description>
   <properties>
     <maven.deploy.skip>true</maven.deploy.skip>
+    <!-- AwsPki lo cubre AwsPkiIT (emulador); AwsSmoke corre contra el Terraform aplicado en la etapa aws
+         (scripts/aws.sh), no en los tests: el piso es el de AwsPki. -->
+    <coverage.line.min>0.40</coverage.line.min>
+    <coverage.branch.min>0.25</coverage.branch.min>
   </properties>
   <dependencies>
     <dependency>
@@ -33,9 +37,35 @@
       <artifactId>bcpkix-jdk18on</artifactId>
     </dependency>
     <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>sts</artifactId>
+      <exclusions>
+        <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache-client</artifactId></exclusion>
+        <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>netty-nio-client</artifactId></exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>secretsmanager</artifactId>
+      <exclusions>
+        <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache-client</artifactId></exclusion>
+        <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>netty-nio-client</artifactId></exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <!-- Smoke: los mismos adaptadores que los servicios (KMS del vault, S3 de la conciliacion) y switch-tls -->
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>token-vault</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>dev.miniswitch</groupId>
+      <artifactId>clearing-recon</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
       <groupId>dev.miniswitch</groupId>
       <artifactId>switch-tls</artifactId>
-      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>dev.miniswitch</groupId>

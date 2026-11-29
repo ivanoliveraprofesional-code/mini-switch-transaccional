@@ -172,15 +172,11 @@ public final class AwsPki {
                 if (line.isBlank() || line.startsWith("#")) {
                     continue;
                 }
-                String[] f = line.trim().split("\\s+");
-                String ca = cas.get(f[1]);
-                if (ca == null || f.length < 5 || f[0].contains("..")) {
-                    throw new IllegalArgumentException("linea invalida: " + line);
-                }
-                List<String> dns = f.length > 5 ? List.of(f[5].split(",")) : List.of();
-                write(out.resolve(f[0]), pki.issue(ca, f[2], f[4], dns, Integer.parseInt(f[3])), servicesCa,
-                        terminalsCa);
-                System.out.println("certificado: " + f[2] + " CN=" + f[4] + " (" + f[3] + " dias, ACM Private CA)");
+                Line l = Line.parse(line);
+                write(out.resolve(l.dir()), pki.issue(cas.get(l.ca()), l.spiffe(), l.cn(), l.dns(), l.days()),
+                        servicesCa, terminalsCa);
+                System.out.println("certificado: " + l.spiffe() + " CN=" + l.cn() + " (" + l.days()
+                        + " dias, ACM Private CA)");
                 n++;
             }
         }
@@ -192,6 +188,23 @@ public final class AwsPki {
             System.out.println("CRL: " + crl);
         }
         System.out.println(n + " certificados en " + out);
+    }
+
+    /** Una identidad: {@code <dir> <services|terminals> <ruta-spiffe> <dias> <cn> [dns,...]}. */
+    record Line(String dir, String ca, String spiffe, int days, String cn, List<String> dns) {
+        static Line parse(String line) {
+            String[] f = line.trim().split("\\s+");
+            if (f.length < 5 || f.length > 6 || !(f[1].equals("services") || f[1].equals("terminals"))
+                    || f[0].contains("..") || f[0].startsWith("/") || !f[3].matches("\\d{1,4}")
+                    || !f[2].matches("(svc|terminal)/[A-Za-z0-9_-]+")) {
+                throw new IllegalArgumentException("linea invalida: " + line);
+            }
+            int days = Integer.parseInt(f[3]);
+            if (days < 1) {
+                throw new IllegalArgumentException("vigencia invalida: " + line);
+            }
+            return new Line(f[0], f[1], f[2], days, f[4], f.length == 6 ? List.of(f[5].split(",")) : List.of());
+        }
     }
 
     private static String env(String name) {
