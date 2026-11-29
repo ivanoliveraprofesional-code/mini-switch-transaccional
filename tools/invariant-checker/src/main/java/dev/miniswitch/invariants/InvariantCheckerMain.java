@@ -49,8 +49,9 @@ public final class InvariantCheckerMain {
             }
         }
         out.addAll(checker.noMoneyHeldAfter91(rrns));
-        long pending = issuer.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL").query(Long.class)
-                .optional().orElse(0L);
+        long pending = java.util.Objects.requireNonNull(issuer.sql("SELECT count(*) FROM outbox_event WHERE published_at IS NULL").query(Long.class)
+                .single(),
+                "consulta escalar sin valor");
         if (pending > 0) {
             out.add(new InvariantChecker.Violation("I5", pending + " eventos del outbox sin publicar"));
         }

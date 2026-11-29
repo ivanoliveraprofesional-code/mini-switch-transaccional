@@ -374,7 +374,8 @@ public final class ChaosRunner {
     }
 
     long count(String sql) {
-        return db.sql(sql).query(Long.class).optional().orElse(0L);
+        return java.util.Objects.requireNonNull(db.sql(sql).query(Long.class).single(),
+                "consulta escalar sin valor");
     }
 
     /** Exige el codigo y devuelve el RRN. */
