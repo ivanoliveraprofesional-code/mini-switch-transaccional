@@ -66,8 +66,12 @@ class DailyClearingTest {
         var run = clearing.run(D);
         assertThat(run.chainValid()).isTrue();
         assertThat(run.exceptions()).isZero();
-        assertThat(run.anchor()).isEqualTo(new Anchor(3, chain.getLast().entryHash()));
-        assertThat(store.anchors).containsExactly(run.anchor());
+        // ADR 0033: el ancla de la corrida es (seq mas nuevo, raiz Merkle de las 16 cabezas); se guarda cada cabeza.
+        // Este ledger es todo v1: las 16 cadenas tienen la cabeza v1.
+        String head = chain.getLast().entryHash();
+        assertThat(run.anchor()).isEqualTo(new Anchor(3,
+                HashChain.merkleRoot(java.util.Collections.nCopies(HashChain.CHAINS, head))));
+        assertThat(store.anchors).containsExactly(new Anchor(3, head));
         String file = files.get("clearing-20261125.csv");
         assertThat(file).startsWith(ClearingFile.HEADER).contains(",ATM00001,000001,RRN000001,4111110000001112,AUTH01,10000")
                 .contains("TRAILER,count=1,total_minor=10000,anchor_seq=3");
@@ -165,9 +169,18 @@ class DailyClearingTest {
                 return chain.stream().filter(j -> j.seq() == seq).map(PostedJournal::entryHash).findFirst();
             }
 
-            public Anchor head() {
-                return chain.isEmpty() ? new Anchor(0, HashChain.GENESIS)
-                        : new Anchor(chain.getLast().seq(), chain.getLast().entryHash());
+            public Model.ChainHeads heads() {
+                // como la base: cabeza v1 (ultimo v1) y la ultima de cada cadena v2 (las vacias, la v1)
+                PostedJournal lastV1 = chain.stream().filter(j -> !j.v2()).reduce((x, y) -> y).orElse(null);
+                Anchor v1 = lastV1 == null ? new Anchor(0, HashChain.GENESIS)
+                        : new Anchor(lastV1.seq(), lastV1.entryHash());
+                java.util.Map<Integer, Anchor> chains = new java.util.TreeMap<>();
+                for (int c = 0; c < HashChain.CHAINS; c++) {
+                    chains.put(c, v1);
+                }
+                chain.stream().filter(PostedJournal::v2)
+                        .forEach(j -> chains.put(j.chain(), new Anchor(j.seq(), j.entryHash())));
+                return new Model.ChainHeads(v1, chains);
             }
         };
     }

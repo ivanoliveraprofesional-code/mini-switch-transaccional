@@ -1,6 +1,6 @@
 package dev.miniswitch.invariants;
 
-import dev.miniswitch.issuer.ledger.ChainVerifier;
+import dev.miniswitch.issuer.ledger.ShardedChainVerifier;
 import dev.miniswitch.issuer.ledger.PostedJournal;
 import dev.miniswitch.recon.adapter.JdbcLedgerReader;
 import dev.miniswitch.recon.domain.Ports;
@@ -51,10 +51,13 @@ public final class InvariantChecker {
         return sum == 0 ? List.of() : List.of(new Violation("I1", "el ledger suma " + sum));
     }
 
-    /** I2: la cadena de hash, recalculada desde el genesis, coincide con la cabeza guardada. */
+    /**
+     * I2: el ledger entero (cadena v1 desde el genesis y las 16 cadenas v2 desde su cabeza, ADR 0033) recalculado
+     * coincide con las cabezas guardadas.
+     */
     public List<Violation> chain() {
         JdbcLedgerReader reader = new JdbcLedgerReader(issuer);
-        ChainVerifier v = new ChainVerifier();
+        ShardedChainVerifier v = new ShardedChainVerifier();
         long after = 0;
         try {
             while (true) {
@@ -68,7 +71,8 @@ public final class InvariantChecker {
         } catch (Ports.CorruptLedgerException e) {
             return List.of(new Violation("I2", e.getMessage()));
         }
-        var r = v.resultAgainstAnchor(reader.head().entryHash());
+        var heads = reader.heads();
+        var r = v.resultAgainst(heads.v1().entryHash(), heads.hashes());
         return r.valid() ? List.of() : List.of(new Violation("I2", r.reason()));
     }
 

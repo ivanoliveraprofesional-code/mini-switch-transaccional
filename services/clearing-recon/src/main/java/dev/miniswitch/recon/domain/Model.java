@@ -90,6 +90,32 @@ public final class Model {
     }
 
     /** Ancla externa de la cadena del ledger. */
+    /**
+     * Cabezas del ledger (ADR 0033): la de la cadena v1 (congelada) y la de cada cadena v2, con el seq global del
+     * journal que es cabeza. Una cadena v2 todavia vacia tiene la cabeza v1.
+     */
+    public record ChainHeads(Anchor v1, java.util.Map<Integer, Anchor> chains) {
+
+        /** Lo que se ancla: cada cabeza una vez, sin el genesis (seq 0 no es un journal). */
+        public List<Anchor> anchors() {
+            java.util.Map<Long, Anchor> bySeq = new java.util.TreeMap<>();
+            bySeq.put(v1.seq(), v1);
+            chains.values().forEach(a -> bySeq.put(a.seq(), a));
+            return bySeq.values().stream().filter(a -> a.seq() > 0).toList();
+        }
+
+        public java.util.Map<Integer, String> hashes() {
+            java.util.Map<Integer, String> h = new java.util.TreeMap<>();
+            chains.forEach((c, a) -> h.put(c, a.entryHash()));
+            return h;
+        }
+
+        /** El seq del journal mas nuevo de todo el ledger. */
+        public long latestSeq() {
+            return chains.values().stream().mapToLong(Anchor::seq).max().orElse(v1.seq());
+        }
+    }
+
     public record Anchor(long seq, String entryHash) {
     }
 }

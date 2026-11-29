@@ -41,7 +41,8 @@ public final class Ports {
 
         Optional<String> entryHashAt(long seq);
 
-        Anchor head();
+        /** Cabezas guardadas de la cadena v1 y de las 16 cadenas v2 (ADR 0033). */
+        Model.ChainHeads heads();
     }
 
     /** Sesiones QR (qr-service, endpoints internos). */

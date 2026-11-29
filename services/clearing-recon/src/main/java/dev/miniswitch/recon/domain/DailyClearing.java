@@ -1,6 +1,6 @@
 package dev.miniswitch.recon.domain;
 
-import dev.miniswitch.issuer.ledger.ChainVerifier;
+import dev.miniswitch.issuer.ledger.ShardedChainVerifier;
 import dev.miniswitch.issuer.ledger.PostedJournal;
 import dev.miniswitch.recon.domain.Model.Anchor;
 import dev.miniswitch.recon.domain.Model.CaptureSummary;
@@ -77,7 +77,7 @@ public final class DailyClearing {
             store.saveRun(run);
             return run;
         }
-        store.saveAnchor(chain.head(), day);
+        chain.anchors().forEach(a -> store.saveAnchor(a, day));
 
         // 4) Archivo + conciliacion tripartita
         List<LedgerHold> captured = ledger.capturedOn(day);
@@ -99,7 +99,8 @@ public final class DailyClearing {
         return run;
     }
 
-    record ChainCheck(boolean valid, String reason, Anchor head) {
+    /** {@code head}: el ancla de la corrida (seq mas nuevo, raiz Merkle); {@code anchors}: cada cabeza a guardar. */
+    record ChainCheck(boolean valid, String reason, Anchor head, List<Anchor> anchors) {
     }
 
     /**
@@ -108,21 +109,24 @@ public final class DailyClearing {
      * una cadena reescrita entera con hashes recalculados, que (1) solo no ve).
      */
     ChainCheck verifyChain() {
+        Model.ChainHeads heads = ledger.heads();
+        Anchor summary = new Anchor(heads.latestSeq(), heads.v1().entryHash());
         List<Anchor> anchors = store.anchors();
         for (Anchor a : anchors) {
             String now = ledger.entryHashAt(a.seq()).orElse(null);
             if (!a.entryHash().equals(now)) {
-                return new ChainCheck(false, "el ancla del seq " + a.seq() + " ya no coincide", ledger.head());
+                return new ChainCheck(false, "el ancla del seq " + a.seq() + " ya no coincide", summary, List.of());
             }
         }
-        ChainVerifier v = new ChainVerifier();
+        // ADR 0033: la cadena v1 desde el genesis y cada cadena v2 desde la cabeza v1, todo desde el principio.
+        ShardedChainVerifier v = new ShardedChainVerifier();
         long after = 0;
         while (true) {
             List<PostedJournal> batch;
             try {
                 batch = ledger.journalsAfter(after, VERIFY_BATCH);
             } catch (Ports.CorruptLedgerException e) {
-                return new ChainCheck(false, e.getMessage(), ledger.head());
+                return new ChainCheck(false, e.getMessage(), summary, List.of());
             }
             if (batch.isEmpty()) {
                 break;
@@ -130,8 +134,8 @@ public final class DailyClearing {
             batch.forEach(v::accept);
             after = batch.getLast().seq();
         }
-        Anchor head = ledger.head();
-        var r = v.resultAgainstAnchor(head.entryHash());
-        return new ChainCheck(r.valid(), r.reason(), head);
+        var r = v.resultAgainst(heads.v1().entryHash(), heads.hashes());
+        // El ancla de la corrida (archivo y clearing_run): el seq mas nuevo y la raiz Merkle de las 16 cabezas.
+        return new ChainCheck(r.valid(), r.reason(), new Anchor(heads.latestSeq(), r.root()), heads.anchors());
     }
 }
