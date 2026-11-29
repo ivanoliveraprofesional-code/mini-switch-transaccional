@@ -11,6 +11,9 @@ import Switch.Terminal
 #print axioms Switch.available_never_negative
 #print axioms Switch.anchored_chains_equal
 #print axioms Switch.tamper_detected
+#print axioms Switch.sharded_anchored_equal
+#print axioms Switch.sharded_tamper_detected
+#print axioms Switch.merkle_root_injective
 #print axioms Switch.invalid_mac_no_effect
 #print axioms Switch.reverse_idempotent
 #print axioms Switch.reverse_invalid_mac_no_effect
