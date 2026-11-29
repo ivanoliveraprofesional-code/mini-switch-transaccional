@@ -503,4 +503,9 @@ disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en 
     cabeza de su cadena mas que el timeout de la transaccion (5 s, disco cargado) y **un hold tiraba la corrida
     entera**. `ClearingService` reintenta un hold ante una falla transitoria de la base (hasta 3 intentos; la
     transaccion se deshizo y la captura es idempotente, 8a). Test: `CaptureTest` k9.
-- Resultado (pipeline completo): RESULTADO_PENDIENTE
+- Resultado (pipeline completo, corrida 20261129-183050, 94 min): 14 de 15 etapas OK con el codigo final: 705 tests
+  sin fallas, Lean 55 teoremas, Sonar quality gate OK (cobertura 89,0 %, 0 bugs, 0 vulnerabilidades, 0 code smells),
+  Trivy y Semgrep sin hallazgos, ZAP sin alertas de riesgo medio o alto, **aws OK** (apply, plan sin cambios, S1-S4,
+  destroy), caos 7/7, carga 14,0 TPS y saturacion 24,8 TPS con 0 inesperados e I1-I6. La etapa secretos fallo por
+  los comentarios que citaban el falso positivo; corregido en el commit siguiente (solo docs y `.gitleaksignore`) y
+  re-corrida sola: OK.

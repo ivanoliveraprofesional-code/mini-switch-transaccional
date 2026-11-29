@@ -171,19 +171,21 @@ Detalle en [`docs/observabilidad.md`](docs/observabilidad.md) y [ADR 0022](docs/
 
 ## Resultados de las pruebas
 
-Última corrida de `scripts/pipeline.sh` completo (2026-11-28, 65 min, las 12 etapas en verde):
+Última corrida de `scripts/pipeline.sh` completo (2026-11-29, 94 min, 15 etapas; secretos re-corrida aparte):
 
 | Etapa | Resultado |
 |---|---|
 | secretos (gitleaks) | sin secretos en el historial |
-| lean | 48 teoremas, ninguno con `sorryAx` |
-| tests (`mvnw verify`) | 539 tests, 0 fallas: unit, propiedades (jqwik), Java == Lean, Testcontainers, 5 suites E2E, corpus de fuzzing; piso de cobertura por módulo |
+| lean | 55 teoremas, ninguno con `sorryAx` |
+| tests (`mvnw verify`) | 705 tests, 0 fallas: unit, propiedades (jqwik), Java == Lean, Testcontainers (incluido aws-emulator), E2E, corpus de fuzzing; piso de cobertura por módulo |
 | sast (Semgrep) | 0 hallazgos (reglas públicas + invariantes propias) |
-| sonar | quality gate OK: cobertura 89,9 % (código nuevo 88,1 %), 0 bugs, 0 vulnerabilidades, 0 hotspots, duplicación 0,1 % |
-| dependencias, config, imagenes (Trivy) | 0 CVE altas o críticas con parche en POM, JAR, Dockerfile/Compose y las 7 imágenes |
+| sonar | quality gate OK: cobertura 89,0 %, 0 bugs, 0 vulnerabilidades, 0 hotspots, 0 code smells, duplicación 0,1 % |
+| dependencias, config, imagenes (Trivy) | 0 altas o críticas con parche en POM, JAR, Dockerfile/Compose, Terraform y las imágenes |
 | fuzz (Jazzer) | framing, parser 8583 y procesador del gateway sin hallazgos nuevos |
-| dast | Compose desde cero + demo (3 retiros aprobados, QR y clearing); ZAP baseline 67 PASS; ZAP activo sobre las 7 combinaciones API/identidad sin alertas de riesgo medio o alto |
-| faraday | 19 reportes consolidados en un workspace por corrida |
+| dast | Compose desde cero + demo; ZAP baseline 67 PASS; ZAP activo sobre las 7 combinaciones API/identidad sin alertas de riesgo medio o alto |
+| aws | aws-emulator limpio: `terraform apply` (32 recursos), plan sin cambios, smoke S1–S4 con los roles de las tareas, destroy |
+| caos, carga | C1–C7 OK; regresión 14,0 TPS y saturación 24,8 TPS con 0 inesperados e invariantes I1–I6 |
+| faraday | 20 reportes consolidados en un workspace por corrida |
 
 Hallazgos de las pruebas, con su test de regresión, en [`docs/agent-log.md`](docs/agent-log.md) (p. ej. el MAC en
 hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba el límite diario, un RRN con U+FFFF).
