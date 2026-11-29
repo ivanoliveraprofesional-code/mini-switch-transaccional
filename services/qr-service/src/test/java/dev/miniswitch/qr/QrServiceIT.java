@@ -11,6 +11,14 @@ import dev.miniswitch.qr.domain.QrService;
 import dev.miniswitch.tls.TlsMaterial;
 import dev.miniswitch.tls.grpc.GrpcTls;
 import dev.miniswitch.tls.testing.TestPki;
+import dev.miniswitch.tls.testing.TlsContainers;
+import dev.miniswitch.tls.testing.WalletTokens;
+import com.nimbusds.jose.jwk.ECKey;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.testcontainers.containers.GenericContainer;
 import io.grpc.Server;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.StreamObserver;
@@ -56,7 +64,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "qr.expire-every=1h", "qr.relay-every=1h", "management.server.port=0"})
+        "qr.expire-every=1h", "qr.relay-every=1h", "management.server.port=0",
+        "qr.wallet.create-per-minute=3", "qr.wallet.ip-per-minute=200", "spring.data.redis.timeout=300ms"})
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class QrServiceIT {
 
     @Container
@@ -68,10 +78,16 @@ class QrServiceIT {
     static final TestPki PKI;
     static final FakeIssuer ISSUER = new FakeIssuer();
     static final Server GRPC;
+    /** Emisor de identidad de prueba (ADR 0019) y Valkey con TLS del Compose (ADR 0034). */
+    static final WalletTokens TOKENS = WalletTokens.start();
+    static final String VALKEY_PASSWORD = "valkey-qr-test";
+    static final GenericContainer<?> VALKEY;
 
     static {
         try {
             PKI = TestPki.create(Files.createTempDirectory("qr-it-pki"));
+            VALKEY = TlsContainers.valkey(PKI, VALKEY_PASSWORD);
+            VALKEY.start();
             GRPC = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
                     .sslContext(GrpcTls.server(material(PKI.service("issuer-authorizer"))))
                     .addService(ISSUER).build().start();
@@ -94,11 +110,15 @@ class QrServiceIT {
         // Sin Kafka en este test: el tablero de terminales arranca vacio y el test lo maneja a mano (ADR 0030).
         r.add("qr.terminal-status-enabled", () -> "false");
         r.add("switch.kafka.password", () -> "sin-kafka-en-este-test");
+        TOKENS.springProperties().forEach((k, v) -> r.add(k, () -> v));
+        TlsContainers.valkeySpringProperties(VALKEY, VALKEY_PASSWORD).forEach((k, v) -> r.add(k, () -> v));
     }
 
     @AfterAll
     static void stopGrpc() {
         GRPC.shutdownNow();
+        TOKENS.close();
+        VALKEY.stop();
     }
 
     @LocalServerPort
@@ -117,7 +137,7 @@ class QrServiceIT {
         return TlsMaterial.load(m.cert(), m.key(), m.ca(), m.terminalCa());
     }
 
-    /** Cliente HTTPS con la identidad dada; {@code null} = sin certificado (la wallet: OAuth pendiente). */
+    /** Cliente HTTPS con la identidad dada; {@code null} = sin certificado (la wallet: su identidad es el token). */
     RestClient client(TestPki.Material who) throws Exception {
         SSLContext ctx = who == null ? SSLContext.getInstance(TlsMaterial.PROTOCOL) : material(who)
                 .sslContext(TlsMaterial.Trust.SERVICES);
@@ -151,9 +171,44 @@ class QrServiceIT {
         return as.post().uri(path).body(body).retrieve().body(Map.class);
     }
 
+    String url(String path) {
+        return "https://localhost:" + port + path;
+    }
+
+    /** Pedido de la wallet como lo hace la app: token DPoP + proof nuevo para este metodo y esta URL. */
+    @SuppressWarnings("unchecked")
+    Map<String, Object> walletPost(WalletTokens.Wallet w, String path, Object body) {
+        return wallet.post().uri(path).headers(h -> w.headers("POST", url(path)).forEach(h::set)).body(body)
+                .retrieve().body(Map.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> walletGet(WalletTokens.Wallet w, String path) {
+        return wallet.get().uri(path).headers(h -> w.headers("GET", url(path)).forEach(h::set)).retrieve()
+                .body(Map.class);
+    }
+
+    /** Respuesta completa (estado y headers) sin lanzar: para los 401/403/429. */
+    org.springframework.http.ResponseEntity<String> raw(String method, String path, Map<String, String> headers) {
+        RestClient.RequestBodySpec spec = wallet.method(org.springframework.http.HttpMethod.valueOf(method)).uri(path)
+                .headers(h -> headers.forEach(h::set));
+        if (method.equals("POST")) {
+            spec.contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .body(Map.of("amountMinor", 1_000, "currency", "032"));
+        }
+        return spec.exchange((req, res) -> org.springframework.http.ResponseEntity.status(res.getStatusCode())
+                .headers(res.getHeaders()).body(new String(res.getBody().readAllBytes())));
+    }
+
+    long sessionsOf(String walletId) {
+        return owner.sql("SELECT count(*) FROM qr_session WHERE wallet_id = :w").param("w", walletId)
+                .query(Long.class).single();
+    }
+
     @Test
     void extraccionDePuntaAPuntaPorHttpConHistorialEnPostgres() {
-        var created = post(wallet, "/v1/wallets/W-IT/qr/withdrawals",
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT");
+        var created = walletPost(w, "/v1/wallets/W-IT/qr/withdrawals",
                 Map.of("amountMinor", 15_000, "currency", "032"));
         String id = (String) created.get("sessionId");
         var scan = post(atm1, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.get("qr")));
@@ -166,13 +221,14 @@ class QrServiceIT {
         assertThat(owner.sql("SELECT event FROM qr_session_event WHERE session_id = :id ORDER BY seq")
                 .param("id", UUID.fromString(id)).query(String.class).list())
                 .containsExactly("SCAN", "APPROVE", "DISPENSED");
-        // reusar el QR: 409; QR basura: 422; wallet ajena: 404
+        // reusar el QR: 409; QR basura: 422; sesion de otra wallet (con un token de esa otra wallet): 404
         assertThatThrownBy(() -> post(atm2, "/v1/terminals/ATM00002/qr/scan", Map.of("qr", created.get("qr"))))
                 .isEqualTo(new HttpError(409));
         assertThatThrownBy(() -> post(atm2, "/v1/terminals/ATM00002/qr/scan", Map.of("qr", "000201")))
                 .isEqualTo(new HttpError(422));
-        assertThatThrownBy(() -> wallet.get().uri("/v1/wallets/W-OTRA/qr/sessions/" + id).retrieve().body(Map.class))
+        assertThatThrownBy(() -> walletGet(TOKENS.wallet("W-OTRA"), "/v1/wallets/W-OTRA/qr/sessions/" + id))
                 .isEqualTo(new HttpError(404));
+        assertThat(walletGet(w, "/v1/wallets/W-IT/qr/sessions/" + id).get("state")).isEqualTo("DISPENSED");
     }
 
     @Test
@@ -230,9 +286,12 @@ class QrServiceIT {
         assertThatThrownBy(() -> post(atm1, "/v1/terminals/ATM00002/qr/scan", Map.of("qr", created.qr())))
                 .isEqualTo(new HttpError(403));
         assertThat(ISSUER.authorizations).isEmpty();
-        // La wallet (sin certificado) no llega a la API de terminales ni a la interna.
+        // W12: la wallet (sin certificado), aun con un token valido, no llega a la API de terminales ni a la interna.
         assertThatThrownBy(() -> post(wallet, "/v1/terminals/ATM00001/qr/scan", Map.of("qr", created.qr())))
                 .isEqualTo(new HttpError(403));
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT");
+        assertThat(raw("POST", "/v1/terminals/ATM00001/qr/scan",
+                w.headers("POST", url("/v1/terminals/ATM00001/qr/scan"))).getStatusCode().value()).isEqualTo(403);
         assertThatThrownBy(() -> post(atm1, "/internal/v1/qr/relay", Map.of())).isEqualTo(new HttpError(403));
         assertThatThrownBy(() -> wallet.get().uri("/internal/v1/qr/sessions/open").retrieve().body(String.class))
                 .isEqualTo(new HttpError(403));
@@ -306,6 +365,166 @@ class QrServiceIT {
         assertThat(qrService.relay(10)).isEqualTo(1);
         assertThat(ISSUER.reversals).singleElement()
                 .satisfies(r -> assertThat(r.isReversal()).isTrue());
+    }
+
+    // ------------------------------------------------------------------------- wallet (ADR 0019, ADR 0034)
+
+    static final String CREATE = "/v1/wallets/W-IT/qr/withdrawals";
+
+    int status(String method, String path, Map<String, String> headers) {
+        return raw(method, path, headers).getStatusCode().value();
+    }
+
+    @Autowired
+    StringRedisTemplate redis;
+
+    @Autowired
+    io.micrometer.core.instrument.MeterRegistry meters;
+
+    /** W1 y W2: sin token, 401 que anuncia DPoP; un token valido presentado como Bearer tambien es 401. */
+    @Test
+    void w1_w2_sinTokenOConBearerNoSeOperaYSeAnunciaDpop() {
+        long before = sessionsOf("W-IT");
+        var none = raw("POST", CREATE, Map.of());
+        assertThat(none.getStatusCode().value()).isEqualTo(401);
+        assertThat(none.getHeaders().getFirst("WWW-Authenticate")).startsWith("DPoP");
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT");
+        assertThat(status("POST", CREATE, Map.of("Authorization", "Bearer " + w.accessToken()))).isEqualTo(401);
+        assertThat(status("POST", CREATE, Map.of("Authorization", "Bearer " + w.accessToken(),
+                "DPoP", WalletTokens.proof(w.dpopKey(), "POST", url(CREATE), w.accessToken())))).isEqualTo(401);
+        assertThat(sessionsOf("W-IT")).isEqualTo(before);
+    }
+
+    /** W3, W4 y W6: proof de otra clave, de otro metodo o URL, sin ath; token vencido, ajeno o mal firmado. */
+    @Test
+    void w3_w4_w6_proofsYTokensInvalidosSon401SinEfecto() {
+        long before = sessionsOf("W-IT");
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT");
+        String at = w.accessToken();
+        String u = url(CREATE);
+        ECKey other = WalletTokens.newKey();
+        Map<String, Map<String, String>> casos = new java.util.LinkedHashMap<>();
+        casos.put("W3 proof de otra clave", Map.of("Authorization", "DPoP " + at,
+                "DPoP", WalletTokens.proof(other, "POST", u, at)));
+        casos.put("W4 otro metodo", Map.of("Authorization", "DPoP " + at,
+                "DPoP", WalletTokens.proof(w.dpopKey(), "GET", u, at)));
+        casos.put("W4 otra URL", Map.of("Authorization", "DPoP " + at,
+                "DPoP", WalletTokens.proof(w.dpopKey(), "POST", url("/v1/wallets/W-IT/qr/deposits"), at)));
+        casos.put("W4 sin ath", Map.of("Authorization", "DPoP " + at,
+                "DPoP", WalletTokens.proof(w.dpopKey(), "POST", u, null)));
+        casos.put("W4 proof viejo", Map.of("Authorization", "DPoP " + at, "DPoP", WalletTokens.proof(w.dpopKey(),
+                "POST", u, at, UUID.randomUUID().toString(), java.time.Instant.now().minusSeconds(600))));
+        String thumb = thumbprint(w.dpopKey());
+        java.util.function.Function<String, Map<String, String>> with = token -> Map.of("Authorization",
+                "DPoP " + token, "DPoP", WalletTokens.proof(w.dpopKey(), "POST", u, token));
+        casos.put("W6 vencido", with.apply(TOKENS.token(c -> base(c, thumb).expirationTime(
+                java.util.Date.from(java.time.Instant.now().minusSeconds(120))), TOKENS.realmKey())));
+        casos.put("W6 otro iss", with.apply(TOKENS.token(c -> base(c, thumb).issuer("https://otro/realms/x"),
+                TOKENS.realmKey())));
+        casos.put("W6 otra audiencia", with.apply(TOKENS.token(c -> base(c, thumb).audience("otro-servicio"),
+                TOKENS.realmKey())));
+        casos.put("W6 firmado con otra clave", with.apply(TOKENS.token(c -> base(c, thumb), other)));
+        casos.put("W6 sin cnf (no ligado)", with.apply(TOKENS.token(c -> base(c, thumb).claim("cnf", null),
+                TOKENS.realmKey())));
+        casos.forEach((caso, headers) -> assertThat(status("POST", CREATE, headers)).as(caso).isEqualTo(401));
+        assertThat(sessionsOf("W-IT")).isEqualTo(before);
+    }
+
+    static com.nimbusds.jwt.JWTClaimsSet.Builder base(com.nimbusds.jwt.JWTClaimsSet.Builder c, String jkt) {
+        return c.subject("user-W-IT").claim("wallet_id", "W-IT").claim("scope", "qr:withdraw qr:read")
+                .claim("cnf", Map.of("jkt", jkt));
+    }
+
+    static String thumbprint(ECKey k) {
+        try {
+            return k.computeThumbprint().toString();
+        } catch (com.nimbusds.jose.JOSEException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** W5: el mismo proof dos veces no; y un jti que ya vio otra instancia (esta en Valkey) tampoco. */
+    @Test
+    void w5_unProofNoSeReusaNiEnOtraInstancia() {
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT");
+        String path = "/v1/wallets/W-IT/qr/sessions/" + UUID.randomUUID();
+        Map<String, String> once = w.headers("GET", url(path));
+        assertThat(status("GET", path, once)).isEqualTo(404);   // autenticado: la sesion no existe
+        assertThat(status("GET", path, once)).isEqualTo(401);   // el mismo proof otra vez
+        String jti = UUID.randomUUID().toString();
+        redis.opsForValue().set("dpop:" + jti, "1", Duration.ofMinutes(2));   // lo vio otra instancia
+        assertThat(status("GET", path, Map.of("Authorization", "DPoP " + w.accessToken(), "DPoP",
+                WalletTokens.proof(w.dpopKey(), "GET", url(path), w.accessToken(), jti, java.time.Instant.now()))))
+                .isEqualTo(401);
+    }
+
+    /** W7 y W8: token de otra wallet o sin el scope de la operacion: 403 sin efecto. */
+    @Test
+    void w7_w8_otraWalletOSinScopeEs403SinEfecto() {
+        long before = sessionsOf("W-IT");
+        assertThat(status("POST", CREATE, TOKENS.wallet("W-OTRA").headers("POST", url(CREATE)))).isEqualTo(403);
+        assertThat(status("POST", CREATE, TOKENS.wallet("W-IT", "qr:read", "qr:deposit")
+                .headers("POST", url(CREATE)))).isEqualTo(403);
+        String read = "/v1/wallets/W-IT/qr/sessions/" + UUID.randomUUID();
+        assertThat(status("GET", read, TOKENS.wallet("W-IT", "qr:withdraw").headers("GET", url(read))))
+                .isEqualTo(403);
+        assertThat(sessionsOf("W-IT")).isEqualTo(before);
+    }
+
+    /** W9: por usuario (3 creaciones/min en este test): la cuarta es 429 con Retry-After y no crea sesion. */
+    @Test
+    void w9_limitePorUsuarioDevuelve429ConRetryAfterSinCrearSesion() {
+        WalletTokens.Wallet w = TOKENS.wallet("W-IT", "user-limite", WalletTokens.ALL_SCOPES);
+        long before = sessionsOf("W-IT");
+        for (int i = 0; i < 3; i++) {
+            assertThat(status("POST", CREATE, w.headers("POST", url(CREATE)))).isEqualTo(201);
+        }
+        var limited = raw("POST", CREATE, w.headers("POST", url(CREATE)));
+        assertThat(limited.getStatusCode().value()).isEqualTo(429);
+        assertThat(Integer.parseInt(limited.getHeaders().getFirst("Retry-After"))).isBetween(1, 60);
+        assertThat(limited.getBody()).isEqualTo("{\"error\":\"rate_limited\"}");
+        assertThat(sessionsOf("W-IT")).isEqualTo(before + 3);
+        // las consultas tienen su propio bucket
+        String read = "/v1/wallets/W-IT/qr/sessions/" + UUID.randomUUID();
+        assertThat(status("GET", read, w.headers("GET", url(read)))).isEqualTo(404);
+    }
+
+    /**
+     * W11: con Valkey sin responder los limites siguen (por instancia) y la metrica lo muestra. Casi al final: despues
+     * de una falla, qr-service no vuelve a probar Valkey por unos segundos (lo asumen los tests de Valkey compartido).
+     */
+    @Test
+    @Order(Integer.MAX_VALUE - 1)
+    void w11_conValkeyCaidoLosLimitesSiguenPorInstancia() {
+        var docker = VALKEY.getDockerClient();
+        docker.pauseContainerCmd(VALKEY.getContainerId()).exec();
+        try {
+            WalletTokens.Wallet w = TOKENS.wallet("W-IT", "user-sin-valkey", WalletTokens.ALL_SCOPES);
+            for (int i = 0; i < 3; i++) {
+                assertThat(status("POST", CREATE, w.headers("POST", url(CREATE)))).isEqualTo(201);
+            }
+            assertThat(status("POST", CREATE, w.headers("POST", url(CREATE)))).isEqualTo(429);
+            assertThat(meters.get("qr_rate_limit_backend").gauge().value()).isZero();
+        } finally {
+            docker.unpauseContainerCmd(VALKEY.getContainerId()).exec();
+        }
+    }
+
+    /** W10: por IP antes de mirar el token. Ultimo: agota el bucket de 127.0.0.1 para el resto de la corrida. */
+    @Test
+    @Order(Integer.MAX_VALUE)
+    void w10_limitePorIpAntesDeValidarElToken() {
+        int limited = 0;
+        for (int i = 1; i <= 201 && limited == 0; i++) {
+            int code = status("POST", CREATE, Map.of("Authorization", "DPoP basura"));
+            if (code == 429) {
+                limited = i;
+            } else {
+                assertThat(code).isEqualTo(401);
+            }
+        }
+        assertThat(limited).as("el bucket por IP se agota antes de 201 pedidos").isPositive();
+        assertThat(meters.get("qr_rate_limited_total").tag("scope", "ip").counter().count()).isPositive();
     }
 
     /** Error HTTP comparable por codigo (para las aserciones). */
