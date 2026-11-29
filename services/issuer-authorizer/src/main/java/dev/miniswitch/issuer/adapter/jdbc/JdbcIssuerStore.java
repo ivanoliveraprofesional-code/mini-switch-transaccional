@@ -293,15 +293,21 @@ public class JdbcIssuerStore implements IssuerStore {
     public PostedJournal append(Journal journal) {
         record Head(long seq, String hash) {
         }
-        Head head = jdbc.sql("SELECT seq, head_hash FROM ledger_chain_head WHERE id = 1 FOR UPDATE")
+        // ADR 0033: solo el lock de SU cadena (ultimo eslabon del orden de ADR 0021); el seq global sale de una
+        // secuencia despues del lock, asi que dentro de una cadena crece con chain_seq.
+        int chain = HashChain.chainOf(journal);
+        Head head = jdbc.sql("SELECT seq, head_hash FROM ledger_chain_shard WHERE chain = :c FOR UPDATE")
+                .param("c", chain)
                 .query((rs, n) -> new Head(rs.getLong("seq"), rs.getString("head_hash")))
                 .single();
-        PostedJournal posted = HashChain.link(head.hash(), head.seq(), journal);
+        long globalSeq = jdbc.sql("SELECT nextval('ledger_seq')").query(Long.class).single();
+        PostedJournal posted = HashChain.linkV2(head.hash(), chain, head.seq(), globalSeq, journal);
         jdbc.sql("""
-                        INSERT INTO ledger_journal (journal_id, seq, kind, reference, business_date, created_at,
-                                                    prev_hash, entry_hash)
-                        VALUES (:id, :seq, :kind, :ref, :bd, :at, :prev, :hash)""")
-                .param("id", journal.journalId()).param("seq", posted.seq()).param("kind", journal.kind().name())
+                        INSERT INTO ledger_journal (journal_id, seq, chain, chain_seq, kind, reference, business_date,
+                                                    created_at, prev_hash, entry_hash)
+                        VALUES (:id, :seq, :chain, :cseq, :kind, :ref, :bd, :at, :prev, :hash)""")
+                .param("id", journal.journalId()).param("seq", posted.seq()).param("chain", chain)
+                .param("cseq", posted.chainSeq()).param("kind", journal.kind().name())
                 .param("ref", journal.reference()).param("bd", journal.businessDate())
                 .param("at", java.time.OffsetDateTime.ofInstant(journal.createdAt(), java.time.ZoneOffset.UTC))
                 .param("prev", posted.prevHash()).param("hash", posted.entryHash())
@@ -315,8 +321,8 @@ public class JdbcIssuerStore implements IssuerStore {
                     .param("acct", postings.get(i).accountId()).param("amt", postings.get(i).amount())
                     .update();
         }
-        jdbc.sql("UPDATE ledger_chain_head SET seq = :seq, head_hash = :hash WHERE id = 1")
-                .param("seq", posted.seq()).param("hash", posted.entryHash()).update();
+        jdbc.sql("UPDATE ledger_chain_shard SET seq = :seq, head_hash = :hash WHERE chain = :c")
+                .param("seq", posted.chainSeq()).param("hash", posted.entryHash()).param("c", chain).update();
         return posted;
     }
 

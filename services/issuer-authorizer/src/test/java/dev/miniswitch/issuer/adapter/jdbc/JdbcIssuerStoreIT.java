@@ -8,7 +8,6 @@ import dev.miniswitch.common.pan.PanToken;
 import dev.miniswitch.issuer.domain.AuthorizationEngine;
 import dev.miniswitch.issuer.domain.FundingService;
 import dev.miniswitch.issuer.domain.TransactionRunner;
-import dev.miniswitch.issuer.ledger.ChainVerifier;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -89,9 +88,9 @@ class JdbcIssuerStoreIT {
         assertThat(db.app().sql("SELECT count(*) FROM outbox_event WHERE aggregate_id = :a")
                 .param("a", c[0]).query(Long.class).single()).isEqualTo(1);
         assertThat(reader.totalSum()).isZero();
-        ChainVerifier.Result chain = reader.verifyChain();
+        dev.miniswitch.issuer.ledger.ShardedChainVerifier.Result chain = reader.verifyChain();
         assertThat(chain.valid()).as(chain.reason()).isTrue();
-        assertThat(chain.headHash()).isEqualTo(reader.storedHead());
+        assertThat(chain.heads()).as("cabezas recalculadas == guardadas (ADR 0033)").isEqualTo(reader.storedChainHeads());
     }
 
     /** P2/P3 (spec preparacion-m4): el contexto de la traza se guarda con el evento; sin traza, vacio. */
@@ -213,7 +212,7 @@ class JdbcIssuerStoreIT {
                         + " WHERE e.journal_id = j.journal_id AND j.kind = 'HOLD'");
                 s.execute("ALTER TABLE ledger_entry ENABLE TRIGGER USER");
             }
-            ChainVerifier.Result result = r.verifyChain();
+            dev.miniswitch.issuer.ledger.ShardedChainVerifier.Result result = r.verifyChain();
             assertThat(result.valid()).isFalse();
             assertThat(result.firstBrokenSeq()).contains(2L);
             assertThat(result.reason()).contains("entry_hash");

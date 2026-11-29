@@ -91,7 +91,7 @@ public class IssuerConfiguration {
                         st.setString(1, "warm-up");
                         st.executeQuery().close();
                     }
-                    try (var st = c.prepareStatement("SELECT seq, head_hash FROM ledger_chain_head WHERE id = 1")) {
+                    try (var st = c.prepareStatement("SELECT seq, head_hash FROM ledger_chain_shard WHERE chain = 0")) {
                         st.executeQuery().close();
                     }
                 }

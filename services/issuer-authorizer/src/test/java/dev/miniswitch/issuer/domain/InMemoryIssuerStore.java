@@ -240,9 +240,13 @@ public class InMemoryIssuerStore implements IssuerStore, TransactionRunner {
 
     @Override
     public PostedJournal append(Journal journal) {
-        PostedJournal last = journals.isEmpty() ? null : journals.get(journals.size() - 1);
-        PostedJournal posted = HashChain.link(last == null ? HashChain.GENESIS : last.entryHash(),
-                last == null ? 0 : last.seq(), journal);
+        // Igual que JdbcIssuerStore (ADR 0033): cadena v2 por cuenta, seq global creciente.
+        int chain = HashChain.chainOf(journal);
+        PostedJournal last = journals.stream().filter(p -> p.v2() && p.chain() == chain)
+                .reduce((a, b) -> b).orElse(null);
+        long globalSeq = journals.isEmpty() ? 1 : journals.get(journals.size() - 1).seq() + 1;
+        PostedJournal posted = HashChain.linkV2(last == null ? HashChain.GENESIS : last.entryHash(), chain,
+                last == null ? 0 : last.chainSeq(), globalSeq, journal);
         journals.add(posted);
         return posted;
     }

@@ -22,9 +22,9 @@ public class JdbcLedgerReader {
         this.jdbc = jdbc;
     }
 
-    /** Recorre toda la cadena en paginas por seq y la verifica. */
-    public ChainVerifier.Result verifyChain() {
-        ChainVerifier verifier = new ChainVerifier();
+    /** Recorre todo el ledger en paginas por seq y verifica la cadena v1 y las 16 v2 (ADR 0033). */
+    public dev.miniswitch.issuer.ledger.ShardedChainVerifier.Result verifyChain() {
+        var verifier = new dev.miniswitch.issuer.ledger.ShardedChainVerifier();
         long after = 0;
         while (true) {
             List<PostedJournal> page;
@@ -35,7 +35,7 @@ public class JdbcLedgerReader {
                 return verifier.result();
             }
             if (page.isEmpty()) {
-                return verifier.result();
+                return verifier.resultAgainst(storedHead(), storedChainHeads());
             }
             page.forEach(verifier::accept);
             after = page.get(page.size() - 1).seq();
@@ -51,6 +51,17 @@ public class JdbcLedgerReader {
         }
     }
 
+    /** Cabezas guardadas de las cadenas v2 (ADR 0033). */
+    public java.util.Map<Integer, String> storedChainHeads() {
+        java.util.Map<Integer, String> heads = new java.util.TreeMap<>();
+        jdbc.sql("SELECT chain, head_hash FROM ledger_chain_shard").query((rs, n) -> {
+            heads.put(rs.getInt("chain"), rs.getString("head_hash"));
+            return null;
+        }).list();
+        return heads;
+    }
+
+    /** Cabeza de la cadena v1 (congelada desde la V10). */
     public String storedHead() {
         return java.util.Objects.requireNonNull(jdbc.sql("SELECT head_hash FROM ledger_chain_head WHERE id = 1").query(String.class).single(), "consulta escalar sin valor");
     }
@@ -62,17 +73,19 @@ public class JdbcLedgerReader {
 
     private List<PostedJournal> page(long afterSeq) {
         record Row(UUID id, long seq, String kind, String ref, java.time.LocalDate bd, java.time.Instant at,
-                   String prev, String hash) {
+                   String prev, String hash, Integer chain, long chainSeq) {
         }
         List<Row> rows = jdbc.sql("""
-                        SELECT journal_id, seq, kind, reference, business_date, created_at, prev_hash, entry_hash
+                        SELECT journal_id, seq, kind, reference, business_date, created_at, prev_hash, entry_hash,
+                               chain, chain_seq
                           FROM ledger_journal WHERE seq > :after ORDER BY seq LIMIT :limit""")
                 .param("after", afterSeq).param("limit", PAGE)
                 .query((rs, n) -> new Row(rs.getObject("journal_id", UUID.class), rs.getLong("seq"),
                         rs.getString("kind"), rs.getString("reference"),
                         rs.getObject("business_date", java.time.LocalDate.class),
                         rs.getObject("created_at", java.time.OffsetDateTime.class).toInstant(), rs.getString("prev_hash"),
-                        rs.getString("entry_hash")))
+                        rs.getString("entry_hash"), (Integer) rs.getObject("chain", Integer.class),
+                        rs.getObject("chain_seq") == null ? rs.getLong("seq") : rs.getLong("chain_seq")))
                 .list();
         List<PostedJournal> out = new ArrayList<>(rows.size());
         for (Row r : rows) {
@@ -89,7 +102,7 @@ public class JdbcLedgerReader {
                 // Journal desbalanceado o con datos invalidos en la base: es una manipulacion.
                 throw new CorruptJournalException(r.seq(), e.getMessage());
             }
-            out.add(new PostedJournal(j, r.seq(), r.prev(), r.hash()));
+            out.add(new PostedJournal(j, r.seq(), r.prev(), r.hash(), r.chain(), r.chainSeq()));
         }
         return out;
     }
