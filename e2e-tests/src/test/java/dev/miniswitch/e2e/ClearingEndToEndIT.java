@@ -140,6 +140,7 @@ class ClearingEndToEndIT {
         qp.put("spring.kafka.bootstrap-servers", kafka.bootstrapServers());
         qp.put("spring.kafka.consumer.key-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
         qp.put("spring.kafka.consumer.value-deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
+        qp.putAll(E2eTls.walletProperties());
         qr = start(QrServiceApplication.class, qp);
         awaitTerminalStatus(qr);
         qrOwner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES (:w, :t)").param("w", WALLET).param("t", token)
@@ -226,10 +227,9 @@ class ClearingEndToEndIT {
     void unDiaCompletoConTarjetaYQrTerminaCapturadoConciliadoYAnclado() throws Exception {
         LocalDate today = LocalDate.now(ZONE);
         ZonedDateTime now = ZonedDateTime.now(ZONE);
-        // Cada actor con su identidad mTLS (ADR 0018): wallet sin certificado, la terminal con el suyo, svc/ops.
+        // Cada actor con su identidad (ADR 0018, ADR 0019): wallet con token DPoP, la terminal con su certificado, svc/ops.
         String qrBase = E2eTls.https(Integer.parseInt(qr.getEnvironment().getProperty("local.server.port")));
         String reconBase = E2eTls.https(Integer.parseInt(recon.getEnvironment().getProperty("local.server.port")));
-        RestClient qrApi = E2eTls.client(null, qrBase);
         RestClient qrAtm = E2eTls.client(E2eTls.PKI.terminal(ATM), qrBase);
         RestClient reconAtm = E2eTls.client(E2eTls.PKI.terminal(ATM), reconBase);
         RestClient reconOps = E2eTls.client(E2eTls.PKI.service("ops"), reconBase);
@@ -243,9 +243,11 @@ class ClearingEndToEndIT {
         assertThat(resp.getResponseCode()).isEqualTo("00");
 
         // 2) dos extracciones QR (una dispensada, otra no) y un deposito QR contado por la terminal
-        var dispensed = post(qrApi, "/v1/wallets/" + WALLET + "/qr/withdrawals", Map.of("amountMinor", 5_000, "currency", "032"));
-        var notDispensed = post(qrApi, "/v1/wallets/" + WALLET + "/qr/withdrawals", Map.of("amountMinor", 7_000, "currency", "032"));
-        var deposit = post(qrApi, "/v1/wallets/" + WALLET + "/qr/deposits", Map.of("amountMinor", 30_000, "currency", "032"));
+        // la wallet con su token DPoP (ADR 0019)
+        var w = E2eTls.WALLET_TOKENS.wallet(WALLET);
+        var dispensed = E2eTls.walletPost(w, qrBase, "/v1/wallets/" + WALLET + "/qr/withdrawals", Map.of("amountMinor", 5_000, "currency", "032"));
+        var notDispensed = E2eTls.walletPost(w, qrBase, "/v1/wallets/" + WALLET + "/qr/withdrawals", Map.of("amountMinor", 7_000, "currency", "032"));
+        var deposit = E2eTls.walletPost(w, qrBase, "/v1/wallets/" + WALLET + "/qr/deposits", Map.of("amountMinor", 30_000, "currency", "032"));
         for (var s : List.of(dispensed, notDispensed, deposit)) {
             post(qrAtm, "/v1/terminals/" + ATM + "/qr/scan", Map.of("qr", s.get("qr")));
         }
