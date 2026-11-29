@@ -403,3 +403,29 @@ Rama `feat/m4-caos-y-carga`. Spec `M4-caos-y-carga.md`; ADR 0031, 0032 y 0033 ac
   (consultas escalares con `requireNonNull`, `InterruptedException` en C4, `Optional` de la caché).
 - Resultado: **PIPELINE OK**, las 14 etapas (las 12 de siempre + caos 7/7 + carga con 0 inesperados en la regresión e
   I1–I6), 526 tests, 54 teoremas sin `sorryAx`, Sonar quality gate OK (cobertura 89,6 %, 0 bugs).
+
+## 2026-11-29 — Sesión 12: seguridad de la wallet (OAuth 2.1 / FAPI 2.0 + DPoP) y rate limiting
+
+**Pedido humano:** "seguí con la seguridad de la wallet y el rate limiting" (prioridad 1 después de M4). Rama
+`feat/wallet-oauth-rate-limit`. Spec `wallet-fapi-rate-limit.md`; ADR 0019 (reservado en el diseño) y ADR 0034. El
+rumbo lo fijaba el diseño (§7.8: FAPI 2.0, PKCE, tokens de 5 min con DPoP, Keycloak; §3.9: rate limiting con Redis).
+
+- **Keycloak 26.8** con imagen propia (`docker/keycloak.Dockerfile`: `kc.sh build` y `start --optimized` sobre filesystem
+  de solo lectura, caché local, Guava corregido por Trivy) y el realm `mini-switch` importado en cada arranque: la
+  política FAPI 2.0 + DPoP de Keycloak sobre todo cliente, PAR, PKCE S256, `private_key_jwt` (certificado del cliente
+  desde `dev-pki.sh`), tokens ES256 de 5 min con `aud` qr-service, `wallet_id` (atributo que solo edita un admin) y
+  scopes `qr:*`, fuerza bruta (5 intentos). Sin usuario admin.
+- **qr-service como resource server** (Spring Security 7.1, solo `/v1/wallets/**`): JWKS por HTTPS interno, `iss`
+  exacto, `aud`, `cnf.jkt`, proof DPoP (`dPoP` de Spring Security, que no viene activo por defecto), `jti` de un solo uso
+  compartido en Valkey, `wallet_id` == `{walletId}` y scope por operación. `Bearer`: 401.
+- **Rate limiting** (ADR 0034): token bucket atómico (Lua) en **Valkey** (fork BSD de Redis, que dejó de ser open source;
+  decisión del agente) con TLS 1.3 + certificado + usuario ACL; por IP antes del token y por usuario después; respaldo
+  local por instancia si Valkey no responde (métrica y alerta). Valkey no cuenta para readiness.
+- **`tools/wallet-client`**: la wallet de prueba con el flujo completo; la usa la demo. `KeycloakRealmIT` (K1–K6) prueba
+  el realm del Compose contra un Keycloak real; `WalletTokens` (switch-tls-testing) emite tokens y proofs para W1–W12 y
+  los e2e sin depender de Keycloak.
+- **Hallazgos**: (1) en los e2e todos los servicios comparten classpath y Spring Security se activaba en clearing-recon
+  (401): se excluye su autoconfiguración fuera de qr-service. (2) El entrenamiento de AppCDS necesita `WALLET_*`
+  (dominio `.invalid`). (3) ZAP, atacando sin token desde una IP, leía la alternancia 401/429 del límite por IP como SQL
+  injection booleana (el cuerpo ni se lee sin token): la etapa dast sube solo ese límite (W10 lo prueba).
+- Resultado (pipeline completo + caos + carga): RESULTADO_PENDIENTE
