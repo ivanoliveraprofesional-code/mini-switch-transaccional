@@ -69,6 +69,20 @@ public record AwsClients(String region, URI endpoint, Path caBundle, AwsCredenti
         return b.build();
     }
 
+    /**
+     * Cualquier otro cliente del SDK con la misma region, endpoint, CA y credenciales (p. ej. ACM Private CA en
+     * {@code tools/aws-ops}): {@code clients.configure(AcmPcaClient.builder()).build()}.
+     */
+    public <B extends software.amazon.awssdk.awscore.client.builder.AwsClientBuilder<B, ?>
+            & software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder<B, ?>> B configure(B b) {
+        b.region(Region.of(region)).httpClient(http()).credentialsProvider(credentialsOrDefault())
+                .overrideConfiguration(override());
+        if (endpoint != null) {
+            b.endpointOverride(endpoint);
+        }
+        return b;
+    }
+
     SdkHttpClient http() {
         var b = UrlConnectionHttpClient.builder().connectionTimeout(TIMEOUT).socketTimeout(TIMEOUT);
         if (caBundle != null) {
