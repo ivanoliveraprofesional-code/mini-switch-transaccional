@@ -515,7 +515,7 @@ class QrServiceIT {
     @Order(Integer.MAX_VALUE)
     void w10_limitePorIpAntesDeValidarElToken() {
         int limited = 0;
-        for (int i = 1; i <= 201 && limited == 0; i++) {
+        for (int i = 1; i <= 300 && limited == 0; i++) {   // 200 de capacidad + lo que recarga mientras corre
             int code = status("POST", CREATE, Map.of("Authorization", "DPoP basura"));
             if (code == 429) {
                 limited = i;
@@ -523,7 +523,7 @@ class QrServiceIT {
                 assertThat(code).isEqualTo(401);
             }
         }
-        assertThat(limited).as("el bucket por IP se agota antes de 201 pedidos").isPositive();
+        assertThat(limited).as("el bucket por IP (200) se agota antes de 300 pedidos").isPositive();
         assertThat(meters.get("switch.qr.rate_limited").tag("scope", "ip").counter().count()).isPositive();
     }
 

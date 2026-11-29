@@ -92,7 +92,10 @@ LABEL org.opencontainers.image.title="mini-switch-${SERVICE}" \
       org.opencontainers.image.licenses="NOASSERTION" \
       org.opencontainers.image.base.name="gcr.io/distroless/java-base-debian13:nonroot"
 
+# MALLOC_ARENA_MAX=2: glibc crea hasta 8 arenas de malloc por nucleo y la JVM tiene decenas de hilos (el router, con 24
+# consumidores de Kafka, ~180): eran ~100 MiB de memoria fuera del heap que empujaban el contenedor a su limite.
 ENV JAVA_HOME=/opt/java \
+    MALLOC_ARENA_MAX=2 \
     LANG=C.UTF-8 \
     TZ=UTC \
     SERVICE_VERSION=${VERSION} \
@@ -121,11 +124,15 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=180s --start-interval=3s 
     CMD ["/opt/java/bin/java", "-Xshare:off", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-Xmx16m", \
          "-cp", "/opt/health", "HealthCheck"]
 
-# Flags extra por JDK_JAVA_OPTIONS (p. ej. -XX:MaxRAMPercentage=60). Sin JAVA_TOOL_OPTIONS para no ensuciar los
+# Flags extra por JDK_JAVA_OPTIONS (p. ej. -XX:MaxRAMPercentage=50). Sin JAVA_TOOL_OPTIONS para no ensuciar los
 # logs JSON con "Picked up ...".
+# Heap: 45 % del limite del contenedor (512 MiB -> ~230 MiB; el vivo medido es ~100 MiB). Con 75 %, ZGC comprometia
+# el heap entero y, sumado lo que esta fuera del heap (~130 MiB: metaspace, code cache, CDS, buffers de Kafka), el
+# contenedor quedaba pegado a su limite: el kernel desalojaba su cache de archivos y cada camino de codigo nuevo se
+# leia del disco (el primer retiro despues de un arranque esperaba los 12 s del gateway y daba 91).
 ENTRYPOINT ["/opt/java/bin/java", \
     "-XX:SharedArchiveFile=/app/app.jsa", "-Xshare:auto", \
-    "-XX:MaxRAMPercentage=75", "-XX:InitialRAMPercentage=50", \
+    "-XX:MaxRAMPercentage=45", "-XX:InitialRAMPercentage=25", \
     "-XX:+UseZGC", "-XX:+ZGenerational", \
     "-XX:+ExitOnOutOfMemoryError", \
     "-Djava.io.tmpdir=/tmp", "-Dfile.encoding=UTF-8", "-Djava.security.egd=file:/dev/urandom", \

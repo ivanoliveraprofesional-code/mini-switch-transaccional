@@ -237,7 +237,7 @@ services:
       postgres-router: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
       issuer-authorizer: { condition: service_healthy }
-    mem_limit: 512m
+    mem_limit: 640m   # 24 consumidores de Kafka (M4): ~250 MiB fuera del heap; con 512 m swapeaba (primer retiro con 91)
 
   acquirer-gateway:
     <<: *hardening
