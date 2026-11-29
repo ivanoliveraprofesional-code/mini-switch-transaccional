@@ -372,3 +372,30 @@ priorizar M4 frente a M6 y frente al resto de lo pendiente. Rama `docs/adr-0027-
 - Sonar encontró que `KafkaTemplate.execute()` puede devolver null en el relay: corregido.
 - Resultado (`scripts/pipeline.sh` completo, corrida 20261128-181209, 47 min): **PIPELINE OK**, las doce etapas; el
   primer retiro después de un `compose up` desde cero aprueba en 1,4 s (antes 14 s y 91).
+
+## 2026-11-28 — Sesión 11: M4 (caos y carga)
+
+**Pedido humano:** M4 con generador de carga propio, criterio de invariantes + reporte, caos y carga como etapas
+aparte, caché de tokens del gateway, y el caos sobre el Compose ("si es lo más sencillo y ordenado a largo plazo").
+Rama `feat/m4-caos-y-carga`. Spec `M4-caos-y-carga.md`; ADR 0031, 0032 y 0033 aceptados.
+
+- **Herramientas**: `tools/invariant-checker` (I1–I6, I4 fuerte: los holds activos de una terminal son exactamente los
+  de lo que recibió 00), `tools/load-generator` (terminales `CARGAnnn` por mTLS), `tools/chaos-runner` (C1–C7) y el
+  overlay `deploy/compose/caos.yaml` con Toxiproxy (alias `-caos` en los certificados de desarrollo). Caché de tokens
+  del gateway con el vault caído (HMAC del PAN con clave efímera, TTL 10 min).
+- **Hallazgos del caos** (corregidos): la conciliación fallaba la captura apenas el emisor volvía de un reinicio (el
+  canal gRPC en backoff falla al instante; la captura batch ahora usa `waitForReady`). C1 esperaba un hold forzado con
+  el emisor *lento*, pero el emisor igual procesa la original y el advice se ata a ella (correcto, ADR 0025).
+- **Hallazgos de la carga, en orden**: (1) 5 TPS: el router consumía `auth.requests` con 3 particiones en serie → 24
+  particiones y 24 consumidores; el PIN se verifica contra el vault antes de abrir la transacción. (2) 6 TPS: todo el
+  switch hacía fila en el lock de la cabeza de la cadena de hash, que se retiene hasta el commit y cada commit espera un
+  `fsync` de 61 ms en el disco de Docker → **ADR 0033**: 16 cadenas v2 con raíz Merkle (formato v2, v1 congelada,
+  migración V10, tres teoremas Lean nuevos). (3) 25 TPS con algunos 96 por saturación (PIN contra el vault, que audita
+  cada destokenización con un commit) → la carga se mide en dos fases: regresión bajo el techo (decide) y saturación
+  (solo reporta). (4) La captura del clearing era en serie y 3 900 holds pasaban los 120 s → en paralelo (16) y deadline
+  de 10 min. (5) El verificador por línea de comandos abría una conexión por consulta y agotaba los puertos de Windows.
+- **Bajo saturación los invariantes se cumplieron siempre**: el switch se degrada (91/96, falla cerrada) sin retener
+  dinero de más ni duplicar efectos.
+- Medido en esta máquina (Docker en disco mecánico): regresión 14 TPS sin errores (p50 0,66 s); saturación 22–26 TPS
+  (meta del diseño 500 TPS con p99 < 300 ms: el techo lo pone el `fsync` del disco).
+- Resultado (pipeline completo + caos + carga): RESULTADO_PENDIENTE
