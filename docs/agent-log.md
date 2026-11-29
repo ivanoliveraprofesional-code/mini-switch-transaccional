@@ -398,4 +398,8 @@ Rama `feat/m4-caos-y-carga`. Spec `M4-caos-y-carga.md`; ADR 0031, 0032 y 0033 ac
   dinero de más ni duplicar efectos.
 - Medido en esta máquina (Docker en disco mecánico): regresión 14 TPS sin errores (p50 0,66 s); saturación 22–26 TPS
   (meta del diseño 500 TPS con p99 < 300 ms: el techo lo pone el `fsync` del disco).
-- Resultado (pipeline completo + caos + carga): RESULTADO_PENDIENTE
+- Hallazgos del pipeline final (corregidos): gitleaks y semgrep no veían el git del worktree (semgrep escaneó las
+  claves de desarrollo ignoradas); clases viejas de e2e-tests contra la firma anterior de `verifyChain()`; Sonar
+  (consultas escalares con `requireNonNull`, `InterruptedException` en C4, `Optional` de la caché).
+- Resultado: **PIPELINE OK**, las 14 etapas (las 12 de siempre + caos 7/7 + carga con 0 inesperados en la regresión e
+  I1–I6), 526 tests, 54 teoremas sin `sorryAx`, Sonar quality gate OK (cobertura 89,6 %, 0 bugs).

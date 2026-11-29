@@ -24,7 +24,8 @@ agentes bajo diseño y revisión humana.
 | Lean | **48 teoremas** (26 principales auditados con `#print axioms`), ninguno con `sorryAx`; Java == Lean por tests basados en modelo (emisor, QR y estado de terminales) |
 | Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (31 paneles) y 22 alertas |
 | Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13; broker Kafka 4.3.0 endurecido |
-| M4, M6 | No empezados: chaos tests y carga (M4); Terraform en aws-emulator, pentest y write-up (M6). Ver [Qué falta](#qué-falta) |
+| M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo, limitado por el `fsync` del disco |
+| M6 | No empezado: Terraform en aws-emulator, pentest y write-up. Ver [Qué falta](#qué-falta) |
 
 Todas las specs y los 17 ADRs están **aceptados por el humano**.
 Operación local, demo y pipeline: [docs/operacion-local.md](docs/operacion-local.md).
@@ -190,16 +191,13 @@ hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba e
 
 En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
 
-1. **M4: chaos tests y carga.** Toxiproxy sobre el Compose (Kafka, emisor y bases caídos o lentos, particiones,
-   reinicio del gateway con SAF pendiente), carga a 500 TPS (lock de la cabeza de la cadena, ADR 0003/0004) y límite de
-   conexiones por terminal.
-2. **Seguridad de la wallet**, antes del pentest: OAuth 2.1 / FAPI 2.0 (hoy la única superficie sin autenticación
+1. **Seguridad de la wallet**, antes del pentest: OAuth 2.1 / FAPI 2.0 (hoy la única superficie sin autenticación
    fuerte) y rate limiting por usuario.
-3. **Reverso parcial de una extracción QR**, antes de M6 (decisión del humano). Contracargos y devoluciones de
+2. **Reverso parcial de una extracción QR**, antes de M6 (decisión del humano). Contracargos y devoluciones de
    `DEBITO_SIN_DISPENSADO` quedan fuera del switch.
-4. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
+3. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
    certificados y S3 con object lock para el archivo de clearing; pentest final desde ARTEX y write-up.
-5. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
+4. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
    por SHA.
 
 ## Requisitos y build

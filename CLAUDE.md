@@ -93,5 +93,4 @@ corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo 
 
 ## Fuera de alcance por ahora
 Terraform y Helm: los arma el humano. OAuth/FAPI de la wallet,
-reverso parcial de una extraccion QR, contracargos (fuera del switch), M4 (chaos tests; la observabilidad ya esta) y
-M6 (Terraform en aws-emulator + pentest).
+reverso parcial de una extraccion QR, contracargos (fuera del switch) y M6 (Terraform en aws-emulator + pentest).
