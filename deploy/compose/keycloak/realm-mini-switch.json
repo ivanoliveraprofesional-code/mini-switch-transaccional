@@ -1,0 +1,142 @@
+{
+  "realm": "mini-switch",
+  "displayName": "Mini Switch (desarrollo)",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "minimumQuickLoginWaitSeconds": 60,
+  "quickLoginCheckMilliSeconds": 1000,
+  "maxDeltaTimeSeconds": 43200,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 600,
+  "ssoSessionMaxLifespan": 3600,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "defaultSignatureAlgorithm": "ES256",
+  "passwordPolicy": "length(12) and notUsername",
+  "defaultDefaultClientScopes": ["basic"],
+  "defaultOptionalClientScopes": [],
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "sub y auth_time en el access token",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "false", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        { "name": "sub", "protocol": "openid-connect", "protocolMapper": "oidc-sub-mapper",
+          "config": { "access.token.claim": "true", "introspection.token.claim": "true" } },
+        { "name": "auth_time", "protocol": "openid-connect", "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": { "user.session.note": "AUTH_TIME", "claim.name": "auth_time", "jsonType.label": "long",
+                      "access.token.claim": "true", "id.token.claim": "true", "introspection.token.claim": "true" } }
+      ]
+    },
+    {
+      "name": "qr:withdraw",
+      "description": "Crear extracciones QR (qr-service)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    },
+    {
+      "name": "qr:deposit",
+      "description": "Crear depositos QR (qr-service)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    },
+    {
+      "name": "qr:read",
+      "description": "Consultar sesiones QR propias (qr-service)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "wallet-app",
+      "name": "Wallet (app de prueba, tools/wallet-client)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "frontchannelLogout": false,
+      "redirectUris": ["https://wallet.mini-switch.local/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "jwt.credential.certificate": "${WALLET_CLIENT_CERT}",
+        "token.endpoint.auth.signing.alg": "ES256",
+        "require.pushed.authorization.requests": "true",
+        "pkce.code.challenge.method": "S256",
+        "dpop.bound.access.tokens": "true",
+        "access.token.signed.response.alg": "ES256",
+        "access.token.lifespan": "300",
+        "use.refresh.tokens": "false",
+        "client_credentials.use_refresh_token": "false",
+        "exclude.issuer.from.auth.response": "false"
+      },
+      "defaultClientScopes": ["basic"],
+      "optionalClientScopes": ["qr:withdraw", "qr:deposit", "qr:read"],
+      "protocolMappers": [
+        { "name": "audiencia qr-service", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "qr-service", "access.token.claim": "true",
+                      "id.token.claim": "false", "introspection.token.claim": "true" } },
+        { "name": "wallet_id", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": { "user.attribute": "wallet_id", "claim.name": "wallet_id", "jsonType.label": "String",
+                      "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false",
+                      "introspection.token.claim": "true" } }
+      ]
+    }
+  ],
+  "clientPolicies": {
+    "policies": [
+      {
+        "name": "fapi-2-dpop",
+        "description": "FAPI 2.0 Security Profile con DPoP para todo cliente del realm (ADR 0019)",
+        "enabled": true,
+        "conditions": [ { "condition": "any-client", "configuration": {} } ],
+        "profiles": ["fapi-2-dpop-security-profile"]
+      }
+    ]
+  },
+  "users": [
+    {
+      "username": "wallet-demo-1",
+      "enabled": true,
+      "email": "wallet-demo-1@mini-switch.local",
+      "emailVerified": true,
+      "attributes": { "wallet_id": ["W-DEMO-1"] },
+      "credentials": [ { "type": "password", "value": "${WALLET_DEMO_PASSWORD}", "temporary": false } ],
+      "requiredActions": []
+    }
+  ],
+  "components": {
+    "org.keycloak.keys.KeyProvider": [
+      { "name": "ecdsa-es256", "providerId": "ecdsa-generated", "subComponents": {},
+        "config": { "priority": ["200"], "ecdsaEllipticCurveKey": ["P-256"], "active": ["true"], "enabled": ["true"] } },
+      { "name": "rsa", "providerId": "rsa-generated", "subComponents": {},
+        "config": { "priority": ["100"], "active": ["true"], "enabled": ["true"] } },
+      { "name": "hmac", "providerId": "hmac-generated", "subComponents": {},
+        "config": { "priority": ["100"], "algorithm": ["HS512"], "active": ["true"], "enabled": ["true"] } },
+      { "name": "aes", "providerId": "aes-generated", "subComponents": {},
+        "config": { "priority": ["100"], "active": ["true"], "enabled": ["true"] } }
+    ],
+    "org.keycloak.userprofile.UserProfileProvider": [
+      { "providerId": "declarative-user-profile", "subComponents": {},
+        "config": { "kc.user.profile.config": ["{\"attributes\":[{\"name\":\"username\",\"displayName\":\"Usuario\",\"validations\":{\"length\":{\"min\":3,\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"Email\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"wallet_id\",\"displayName\":\"Wallet\",\"validations\":{\"length\":{\"min\":1,\"max\":64}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}]}"] } }
+    ]
+  }
+}

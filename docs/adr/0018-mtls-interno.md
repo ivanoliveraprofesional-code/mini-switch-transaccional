@@ -36,7 +36,7 @@ claro a quien mandara cualquier `X-Caller`, y ningún servicio lo usa.
    | | `POST /v1/pin/verify` | `svc/issuer-authorizer` |
    | qr-service (HTTP) | `/internal/**` | `svc/clearing-recon` |
    | | `/v1/terminals/{id}/**` | `terminal/{id}` (el de la ruta) |
-   | | `/v1/wallets/**` | sin certificado de cliente: OAuth 2.1/FAPI pendiente |
+   | | `/v1/wallets/**` | sin certificado de cliente: access token DPoP del realm de esa wallet (ADR 0019) |
    | clearing-recon (HTTP) | `PUT /v1/terminals/{id}/journal/**` | `terminal/{id}` |
    | | `/internal/**` | `svc/ops` |
    | acquirer-gateway (TCP 8583) | todo mensaje | `terminal/{id}` con `id` == campo 41 del mensaje |

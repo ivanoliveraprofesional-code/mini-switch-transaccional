@@ -57,7 +57,20 @@ declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar test
                    [caos]="imagenes dast" [carga]="imagenes dast caos" )
 declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" [caos]="compilar" )
 # RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
-declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 [carga]=10 [caos]=8 )
+declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=9 [faraday]=2 [carga]=11 [caos]=9 )
+# CPU: las etapas que miden contra el reloj (la demo de dast, los escenarios de caos, la carga) no comparten la maquina
+# con las que la saturan (tests, sonar, Jazzer). Con Keycloak y Valkey en el Compose, superpuestas daban 91 por
+# lentitud y no por un defecto. Solo se bloquea el arranque (nunca una espera circular).
+CRONOMETRADAS=" dast caos carga "
+PESADAS_CPU=" tests sonar fuzz "
+choca_cpu() {   # choca_cpu <etapa>: 0 si arrancarla ahora la pondria junto a una del otro grupo
+  local e=$1 r
+  for r in "${!PID[@]}"; do
+    [[ $CRONOMETRADAS == *" $e "* && $PESADAS_CPU == *" $r "* ]] && return 0
+    [[ $PESADAS_CPU == *" $e "* && $CRONOMETRADAS == *" $r "* ]] && return 0
+  done
+  return 1
+}
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -270,7 +283,7 @@ trivy_imagen() {   # deja el rc en $OUT/trivy-imagen-<s>.rc (los trabajos en par
 }
 
 etapa_imagenes() {
-  local attest=(--provenance=false --sbom=false) objetivos=("${SERVICIOS[@]}" kafka) i
+  local attest=(--provenance=false --sbom=false) objetivos=("${SERVICIOS[@]}" kafka keycloak) i
   [[ "${PIPELINE_ATTEST:-0}" == 1 ]] && attest=()
   : > "$OUT/bake.log"
   # Builds reproducibles (project.build.outputTimestamp): un servicio sin cambios sale entero del cache.
@@ -280,13 +293,13 @@ etapa_imagenes() {
   done
   nota "$(grep -c ' CACHED' "$OUT/bake.log") pasos del build salieron del cache"
   local s rc=0
-  # La base de CVE se baja una vez; despues las 7 imagenes se escanean en paralelo (solo leen el cache).
+  # La base de CVE se baja una vez; despues las imagenes se escanean en paralelo (solo leen el cache).
   docker run --rm -v trivy-cache:/root/.cache "$TRIVY" image --download-db-only -q >/dev/null 2>&1
-  for s in "${SERVICIOS[@]}" kafka; do
+  for s in "${SERVICIOS[@]}" kafka keycloak; do
     en_paralelo "$TRIVY_PARALELO" trivy_imagen "$s"
   done
   wait
-  for s in "${SERVICIOS[@]}" kafka; do
+  for s in "${SERVICIOS[@]}" kafka keycloak; do
     [[ "$(cat "$OUT/trivy-imagen-$s.rc" 2>/dev/null)" == 0 ]] || { nota "$s: vulnerabilidades"; rc=1; }
     rm -f "$OUT/trivy-imagen-$s.rc"
   done
@@ -354,6 +367,10 @@ etapa_dast() {
   bash scripts/dev-pki.sh >/dev/null && bash scripts/dev-secrets.sh >/dev/null
   # Entorno desde cero: lo que se prueba es exactamente lo que levanta el Compose.
   "${SWITCH_COMPOSE[@]}" down -v >/dev/null 2>&1
+  # ZAP ataca la API de la wallet sin token desde UNA IP: con el limite por IP real (ADR 0034, probado por W10 en
+  # QrServiceIT) las respuestas alternan 401/429 y la regla de inyeccion booleana de ZAP lo lee como SQL injection.
+  # Solo para este Compose se sube ese limite; el resto (token DPoP, limite por usuario) queda como en produccion.
+  QR_WALLET_IP_PER_MINUTE=1000000 \
   "${SWITCH_COMPOSE[@]}" up -d --wait > "$OUT/compose-up.log" 2>&1 || { tail -20 "$OUT/compose-up.log"; return 1; }
   # Sin demo de calentamiento: los servicios no quedan sanos (readiness) hasta terminar su warm-up, asi que el primer
   # retiro despues de un arranque en frio tiene que aprobarse (spec preparacion-m4, W3).
@@ -523,7 +540,7 @@ while [[ ${#pendientes[@]} -gt 0 || $corriendo -gt 0 ]]; do
     lista "$e"; estado=$?
     if [[ $estado -eq 2 ]]; then
       RESULTADO[$e]=OMITIDA; DURACION[$e]=0; paso "$e  OMITIDA (fallo una etapa de la que depende)"
-    elif [[ $estado -eq 0 ]] && (( corriendo == 0 || usado + ${PESO[$e]:-1} <= PRESUPUESTO )); then
+    elif [[ $estado -eq 0 ]] && (( corriendo == 0 || usado + ${PESO[$e]:-1} <= PRESUPUESTO )) && ! choca_cpu "$e"; then
       T0[$e]=$SECONDS
       usado=$(( usado + ${PESO[$e]:-1} ))
       printf '    [%s] arranca %s\n' "$(date +%H:%M:%S)" "$e"

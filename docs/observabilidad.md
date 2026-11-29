@@ -102,7 +102,8 @@ trazas. **Nunca** PAN ni token, ni en métricas ni en trazas.
   Variables: entorno, servicio, RRN, trace.id.
 - `observability/prometheus/alerts.yml`: latencia p99, caída de aprobación, picos de MAC inválido, abuso de
   destokenización, 94, emisor/vault caídos, outbox trabado, lag del router, servicio caído, SAF con reversos en
-  memoria, reintentos sostenidos, reversos en la DLT y picos de reversos antes de la original.
+  memoria, reintentos sostenidos, reversos en la DLT, picos de reversos antes de la original y, en la wallet, el rate
+  limiting por instancia (Valkey caído) y los picos de 429 (ADR 0034).
 - Loki: configurar un *derived field* `trace.id` → Tempo para saltar de un log a su traza.
 
 ## Variables de entorno

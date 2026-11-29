@@ -31,9 +31,12 @@ public final class InvariantChecker {
     public static final Set<String> MONEY_EXCEPTIONS = Set.of("DEBITO_SIN_DISPENSADO", "DISPENSADO_SIN_DEBITO");
 
     private final JdbcClient issuer;
+    private final JdbcLedgerReader ledger;
 
-    public InvariantChecker(JdbcClient issuer) {
-        this.issuer = issuer;
+    /** {@code issuer}: la base del emisor; la cadena se verifica sobre una foto consistente (REPEATABLE READ). */
+    public InvariantChecker(javax.sql.DataSource issuer) {
+        this.issuer = JdbcClient.create(issuer);
+        this.ledger = new JdbcLedgerReader(issuer);
     }
 
     /** I1, I2 e I3: todo lo que se puede verificar solo con el ledger del emisor. */
@@ -57,7 +60,10 @@ public final class InvariantChecker {
      * coincide con las cabezas guardadas.
      */
     public List<Violation> chain() {
-        JdbcLedgerReader reader = new JdbcLedgerReader(issuer);
+        return ledger.consistent(() -> chainNow(ledger));
+    }
+
+    private static List<Violation> chainNow(JdbcLedgerReader reader) {
         ShardedChainVerifier v = new ShardedChainVerifier();
         long after = 0;
         try {

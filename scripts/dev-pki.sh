@@ -6,6 +6,8 @@
 #   <servicio>/db/<rol>/{cert,key}.pem                     certificado de base de datos por rol (etapa 3): CN == rol
 #                                                          (Postgres: clientcert=verify-full), SAN = svc/<servicio>
 #   crl/crl.pem                                            CRL de las dos CA (lo montan todos los que verifican clientes)
+#   wallet-app/{key,cert}.pem, keycloak/wallet-client.env  la app de la wallet de prueba (ADR 0019): su clave firma las
+#                                                          aserciones private_key_jwt; Keycloak la conoce por el cert
 # Identidad en el SAN URI: spiffe://mini-switch.local/svc/<servicio> o .../terminal/<id>. Vigencia corta (servicios
 # 30 dias, terminales 90) y reemision automatica si al certificado le quedan menos de 7 dias. Las CA no se regeneran
 # si existen (regenerarlas invalida todos los certificados emitidos). El CRL se re-firma en cada corrida (vale 7 dias)
@@ -16,7 +18,7 @@ cd "$(dirname "$0")/.."
 out=deploy/compose/pki
 domain=mini-switch.local
 services=(token-vault issuer-authorizer switch-router acquirer-gateway qr-service clearing-recon demo-provisioner ops
-  kafka kafka-admin postgres-issuer postgres-vault postgres-qr postgres-recon postgres-router)
+  kafka kafka-admin postgres-issuer postgres-vault postgres-qr postgres-recon postgres-router keycloak valkey)
 terminals=(ATM00001 ATM00002)
 # Terminales de la carga (spec M4): CARGA_TERMINALES=n agrega CARGA001..CARGAnnn (tools/load-generator, LoadCards).
 for ((n = 1; n <= ${CARGA_TERMINALES:-0}; n++)); do terminals+=("$(printf 'CARGA%03d' "$n")"); done
@@ -119,5 +121,17 @@ for t in "${terminals[@]}"; do leaf "$t" terminals-ca "terminal/$t" 90 "$t" loca
 for s in "${!db_roles[@]}"; do
   for role in ${db_roles[$s]}; do leaf "$s/db/$role" services-ca "svc/$s" 30 "$role" localhost; done
 done
+# Cliente OAuth de la wallet (ADR 0019): private_key_jwt con una clave propia; el certificado es autofirmado (no lo emite
+# ninguna CA del switch: solo transporta la clave publica que el realm usa para verificar). Keycloak lo recibe por
+# WALLET_CLIENT_CERT (DER en base64) desde keycloak/wallet-client.env.
+if [[ ! -f "$out/wallet-app/cert.pem" ]]; then
+  mkdir -p "$out/wallet-app"
+  new_key "$out/wallet-app/key.pem"
+  openssl req -x509 -new -key "$out/wallet-app/key.pem" -sha256 -days 365 -subj "/CN=wallet-app"     -out "$out/wallet-app/cert.pem"
+  chmod 0644 "$out/wallet-app"/*.pem
+  echo "cliente OAuth: wallet-app"
+fi
+echo "WALLET_CLIENT_CERT=$(grep -v -- ----- "$out/wallet-app/cert.pem" | tr -d '\r\n')" > "$out/keycloak/wallet-client.env"
+chmod 0644 "$out/keycloak/wallet-client.env"
 crl
 echo "$out listo. Las claves de las CA quedan en $out/ca (solo para emitir; ningun contenedor las monta)."

@@ -17,6 +17,18 @@ spring:
   kafka:
     # Solo se lee terminal.status (ADR 0030); TLS + SCRAM los agrega switch-tls (SWITCH_KAFKA_PASSWORD).
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+  data:
+    redis:
+      # Valkey (ADR 0034): rate limiting y jti de DPoP. TLS 1.3 con el certificado del servicio (switch-tls) y
+      # usuario ACL propio. Timeouts cortos: sin Valkey se sigue con los limites locales.
+      host: ${VALKEY_HOST:localhost}
+      port: ${VALKEY_PORT:6379}
+      ssl:
+        enabled: ${VALKEY_TLS:true}
+      username: ${VALKEY_USER:qr-service}
+      password: ${VALKEY_PASSWORD:}
+      timeout: 250ms
+      connect-timeout: 500ms
   flyway:
     locations: classpath:db/migration/qr
     enabled: ${QR_FLYWAY_ENABLED:false}
@@ -41,8 +53,24 @@ qr:
   # ADR 0030: una terminal en cuarentena o revocada no opera. false SOLO en tests sin Kafka (deja un WARN).
   terminal-status-enabled: ${QR_TERMINAL_STATUS_ENABLED:true}
 
+  # Wallet (ADR 0019): access tokens del realm ligados por DPoP. issuer = el iss publico del realm (lo que ve la
+  # wallet); jwk-set-uri = las claves por la red interna. Rate limiting por IP y por usuario (ADR 0034).
+  wallet:
+    issuer: ${WALLET_ISSUER:}
+    jwk-set-uri: ${WALLET_JWKS_URI:}
+    audience: qr-service
+    ip-per-minute: ${QR_WALLET_IP_PER_MINUTE:60}
+    create-per-minute: 10
+    read-per-minute: 60
+
+# Valkey no es de consistencia (ADR 0034): caido, qr-service sigue con limites locales y no deja de estar listo.
+management:
+  health:
+    redis:
+      enabled: false
+
 # mTLS (ADR 0018): HTTPS de negocio. Servicios y terminales presentan certificado y cada endpoint decide por la
-# identidad; "want" porque la API de wallet todavia no usa certificado de cliente (OAuth 2.1/FAPI pendiente).
+# identidad; "want" porque la wallet no usa certificado de cliente: su identidad es el token DPoP (ADR 0019).
 switch:
   tls:
     http:

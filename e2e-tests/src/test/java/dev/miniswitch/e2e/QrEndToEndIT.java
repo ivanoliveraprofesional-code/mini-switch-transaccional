@@ -111,6 +111,7 @@ class QrEndToEndIT {
         qp.put("qr.expire-every", "1h");
         // Este E2E no tiene Kafka: sin feed de terminal.status (ADR 0030). Con Kafka lo cubre ClearingEndToEndIT.
         qp.put("qr.terminal-status-enabled", "false");
+        qp.putAll(E2eTls.walletProperties());
         qr = start(QrServiceApplication.class, qp);
         qrOwner.sql("INSERT INTO wallet_card (wallet_id, pan_token) VALUES (:w, :t)").param("w", WALLET)
                 .param("t", token).update();
@@ -149,7 +150,7 @@ class QrEndToEndIT {
     }
 
     /**
-     * Cada ruta con la identidad que la usaria en produccion (ADR 0018): la wallet sin certificado de cliente, cada
+     * Cada ruta con la identidad que la usaria en produccion (ADR 0018): la wallet con su token DPoP (ADR 0019), cada
      * terminal con el suyo y la API interna como svc/clearing-recon.
      */
     private RestClient as(String path) {
@@ -164,6 +165,10 @@ class QrEndToEndIT {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> post(String path, Object body) {
+        if (path.startsWith("/v1/wallets/")) {
+            // la wallet se identifica con su token DPoP (ADR 0019)
+            return E2eTls.walletPost(E2eTls.WALLET_TOKENS.wallet(WALLET), qrBase, path, body);
+        }
         return as(path).post().uri(path).body(body).retrieve().body(Map.class);
     }
 

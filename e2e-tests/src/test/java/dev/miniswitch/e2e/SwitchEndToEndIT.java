@@ -205,9 +205,10 @@ class SwitchEndToEndIT {
         root.addAppender(logs);
     }
 
+    /** Sin base (gateway, router sin acumulado) y, como todo servicio que no es qr-service, sin Spring Security. */
     static final String NO_DATABASE = String.join(",",
             "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
-            "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration");
+            "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration", E2eTls.NO_SECURITY);
 
     private ConfigurableApplicationContext start(Class<?> app, Map<String, String> props) {
         Map<String, Object> all = new HashMap<>(props);

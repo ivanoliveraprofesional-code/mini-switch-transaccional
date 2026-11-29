@@ -19,7 +19,9 @@ carpeta **Mini Switch**. Ahí están las métricas (Prometheus), los logs (Loki,
 |---|---|---|
 | acquirer-gateway | edge, cde, app, obs | `127.0.0.1:8583` (ISO 8583 de terminales) |
 | token-vault | cde, pin, obs | `127.0.0.1:18091` (solo para `demo.sh`) |
-| qr-service | public, app, qr, obs | `127.0.0.1:8092` (API de wallet y terminales, M3) |
+| qr-service | public, app, qr, obs | `127.0.0.1:8092` (API de wallet con token DPoP y de terminales, M3) |
+| keycloak | public | `127.0.0.1:8443` (realm `mini-switch` de la wallet, ADR 0019; sin consola de admin) |
+| valkey | qr | — (rate limiting y jti de DPoP de qr-service, ADR 0034) |
 | clearing-recon | app, recon, obs | `127.0.0.1:8093` (journals de terminal y corrida manual, M5) |
 | issuer-authorizer | app, pin, obs | — |
 | switch-router | app, obs | — |

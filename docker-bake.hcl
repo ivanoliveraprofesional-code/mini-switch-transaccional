@@ -8,7 +8,7 @@ variable "APK_SEMANA" { default = "" }   // scripts/pipeline.sh: anio + semana I
 
 group "default" {
   targets = ["acquirer-gateway", "token-vault", "switch-router", "issuer-authorizer", "qr-service", "clearing-recon",
-             "kafka"]
+             "kafka", "keycloak"]
 }
 
 target "_base" {
@@ -60,4 +60,13 @@ target "kafka" {
   attest     = ["type=provenance,mode=max", "type=sbom"]
   args       = { APK_SEMANA = APK_SEMANA }
   tags       = ["${REGISTRY}/kafka:${VERSION}"]
+}
+
+// Emisor de identidad de la wallet (ADR 0019): Keycloak con el build hecho en la imagen (arranca --optimized).
+target "keycloak" {
+  context    = "."
+  dockerfile = "docker/keycloak.Dockerfile"
+  platforms  = ["linux/amd64"]
+  attest     = ["type=provenance,mode=max", "type=sbom"]
+  tags       = ["${REGISTRY}/keycloak:${VERSION}"]
 }

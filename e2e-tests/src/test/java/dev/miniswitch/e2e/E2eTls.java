@@ -41,8 +41,25 @@ final class E2eTls {
     static Map<String, String> service(String name) {
         Map<String, String> p = new HashMap<>(PKI.service(name).springProperties());
         p.put("switch.kafka.password", dev.miniswitch.tls.testing.TlsContainers.Kafka.password(name));
+        if (!"qr-service".equals(name)) {
+            p.put("spring.autoconfigure.exclude", NO_SECURITY);
+        }
         return p;
     }
+
+    /**
+     * Los E2E corren todos los servicios con un solo classpath, que trae Spring Security por qr-service (ADR 0019).
+     * Los demas servicios no lo tienen en produccion (su identidad es el mTLS): se excluye su autoconfiguracion.
+     */
+    static final String NO_SECURITY = String.join(",",
+            "org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.actuate.web.servlet.ManagementWebSecurityAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterAutoConfiguration",
+            "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
+            "org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerAutoConfiguration",
+            "org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.OAuth2ResourceServerWebSecurityAutoConfiguration",
+            "org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration");
 
     /** {@code switch.tls.*} de un servicio con HTTPS de negocio (vault, qr-service, clearing-recon). */
     static Map<String, String> httpsService(String name, String clientAuth, String trust) {
@@ -89,5 +106,32 @@ final class E2eTls {
 
     static String https(int port) {
         return "https://localhost:" + port;
+    }
+
+    // ------------------------------------------------------------------------- wallet (ADR 0019, ADR 0034)
+
+    /** Emisor de identidad de prueba: los E2E no dependen de Keycloak (el realm se prueba aparte). */
+    static final dev.miniswitch.tls.testing.WalletTokens WALLET_TOKENS = dev.miniswitch.tls.testing.WalletTokens.start();
+    static final String VALKEY_PASSWORD = "valkey-qr-e2e";
+    private static org.testcontainers.containers.GenericContainer<?> valkey;
+
+    /** {@code qr.wallet.*} y Valkey con TLS (el mismo del Compose) para qr-service; Valkey se levanta una vez. */
+    static synchronized Map<String, String> walletProperties() {
+        if (valkey == null) {
+            valkey = dev.miniswitch.tls.testing.TlsContainers.valkey(PKI, VALKEY_PASSWORD);
+            valkey.start();
+        }
+        Map<String, String> p = new HashMap<>(WALLET_TOKENS.springProperties());
+        p.putAll(dev.miniswitch.tls.testing.TlsContainers.valkeySpringProperties(valkey, VALKEY_PASSWORD));
+        p.put("management.health.redis.enabled", "false");
+        return p;
+    }
+
+    /** POST de la wallet como lo hace la app: token DPoP y un proof nuevo para esta URL. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> walletPost(dev.miniswitch.tls.testing.WalletTokens.Wallet w, String base, String path,
+                                          Object body) {
+        return client(null, base).post().uri(path).headers(h -> w.headers("POST", base + path).forEach(h::set))
+                .body(body).retrieve().body(Map.class);
     }
 }

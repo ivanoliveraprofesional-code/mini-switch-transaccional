@@ -24,6 +24,7 @@ public final class TlsContainers {
 
     public static final String KAFKA_IMAGE = "apache/kafka:4.3.0";
     public static final String POSTGRES_IMAGE = "postgres:17-alpine";
+    public static final String VALKEY_IMAGE = "valkey/valkey:9.2.1-alpine";
 
     private TlsContainers() {
     }
@@ -72,6 +73,40 @@ public final class TlsContainers {
 
     private static String slash(Path p) {
         return p.toAbsolutePath().toString().replace(java.io.File.separatorChar, '/');
+    }
+
+    // ------------------------------------------------------------------------------------------------- Valkey
+
+    /**
+     * Valkey de qr-service (ADR 0034) con el {@code valkey.conf} y el entrypoint del Compose: solo TLS 1.3 con
+     * certificado de cliente de la CA de servicios y el usuario ACL {@code qr-service} con {@code password}.
+     * Certificado del servidor: svc/valkey. Puerto TLS: 6379.
+     */
+    @SuppressWarnings("resource")
+    public static GenericContainer<?> valkey(TestPki pki, String password) {
+        TestPki.Material m = pki.service("valkey");
+        Path dir = repoFile("deploy/compose/valkey");
+        return new GenericContainer<>(VALKEY_IMAGE).withExposedPorts(6379)
+                .withEnv("VALKEY_QR_PASSWORD", password)
+                .withCopyFileToContainer(MountableFile.forHostPath(m.cert(), 0644), "/run/secrets/tls/cert.pem")
+                .withCopyFileToContainer(MountableFile.forHostPath(m.key(), 0644), "/run/secrets/tls/key.pem")
+                .withCopyFileToContainer(MountableFile.forHostPath(m.ca(), 0644), "/run/secrets/tls/ca.pem")
+                .withCopyFileToContainer(MountableFile.forHostPath(dir.resolve("valkey.conf")),
+                        "/etc/mini-switch/valkey/valkey.conf")
+                .withCopyFileToContainer(MountableFile.forHostPath(dir.resolve("entrypoint.sh"), 0755),
+                        "/etc/mini-switch/valkey/entrypoint.sh")
+                .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("/etc/mini-switch/valkey/entrypoint.sh"))
+                .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1))
+                .withStartupTimeout(Duration.ofMinutes(1));
+    }
+
+    /** Propiedades de Spring Data Redis para hablar con {@link #valkey} como qr-service. */
+    public static Map<String, String> valkeySpringProperties(GenericContainer<?> valkey, String password) {
+        return Map.of("spring.data.redis.host", "localhost",
+                "spring.data.redis.port", Integer.toString(valkey.getMappedPort(6379)),
+                "spring.data.redis.ssl.enabled", "true",
+                "spring.data.redis.username", "qr-service",
+                "spring.data.redis.password", password);
     }
 
     // ------------------------------------------------------------------------------------------------- Kafka

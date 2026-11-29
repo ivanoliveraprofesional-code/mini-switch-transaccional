@@ -39,6 +39,16 @@
       <artifactId>spring-boot-starter-webmvc</artifactId>
     </dependency>
     <dependency>
+      <!-- OAuth 2.1 / FAPI 2.0 de la wallet (ADR 0019): JWT del emisor de identidad ligado al cliente con DPoP -->
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+    </dependency>
+    <dependency>
+      <!-- rate limiting de la wallet (ADR 0034): token bucket en Valkey -->
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-redis</artifactId>
+    </dependency>
+    <dependency>
       <!-- OpenAPI en el puerto de management (ADR 0028): ZAP importa la definicion y ataca todos los endpoints. -->
       <groupId>org.springdoc</groupId>
       <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>

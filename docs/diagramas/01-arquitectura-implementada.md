@@ -24,7 +24,10 @@ flowchart LR
     IS -- "PIN (HTTPS, red pin)" --> TV
     IS --> IDB[("Postgres issuer<br/>ledger encadenado, holds,<br/>processed_message, outbox")]
     IS -. "OutboxRelay" .-> EV["Kafka ledger.events"]
-    WAL["wallet"] -- "HTTPS (sin certificado:<br/>OAuth/FAPI pendiente)" --> QR["qr-service<br/>QR de un solo uso (M3)"]
+    WAL["wallet"] -- "FAPI 2.0: PAR, PKCE,<br/>private_key_jwt, DPoP" --> KC["Keycloak<br/>realm mini-switch"]
+    WAL -- "HTTPS + token DPoP<br/>(ADR 0019)" --> QR["qr-service<br/>QR de un solo uso (M3)"]
+    QR -. "JWKS (HTTPS)" .-> KC
+    QR -- "rate limiting, jti DPoP<br/>(TLS + ACL, ADR 0034)" --> VK[("Valkey")]
     TERM -- "HTTPS mTLS /v1/terminals" --> QR
     QR -- "gRPC Authorize / Reverse / Credit" --> IS
     QR --> QDB[("Postgres qr")]
@@ -55,7 +58,9 @@ flowchart LR
 | router → Postgres router | TLS 1.3 `verify-full`, certificado de base por rol + contraseña | — | `RouterStipIT` |
 | issuer → vault (PIN) | HTTPS mTLS (`svc/issuer-authorizer`), red `pin` | — | probado (`PinStipPartialTest`, E2E) |
 | issuer → Kafka | outbox + relay | — | probado de punta a punta |
-| wallet / terminal → qr-service | HTTPS; terminales con mTLS y estado ACTIVE; wallet sin certificado (pendiente OAuth/FAPI) | — | `QrServiceIT`, `QrEndToEndIT` |
+| wallet / terminal → qr-service | HTTPS; terminales con mTLS y estado ACTIVE; wallet con access token DPoP del realm (wallet_id + scope), rate limiting por IP y por usuario | — | `QrServiceIT` (W1–W12), `QrEndToEndIT` |
+| wallet → Keycloak | FAPI 2.0 + DPoP (PAR, PKCE S256, private_key_jwt), token de 5 min | — | `KeycloakRealmIT` (K1–K6) |
+| qr-service → Valkey | TLS 1.3 + certificado + usuario ACL | — | `QrServiceIT` |
 | clearing-recon → issuer / qr | gRPC `Capture` y HTTPS `/internal` con mTLS (`svc/clearing-recon`) | — | `ClearingReconIT`, `ClearingEndToEndIT` |
 | estado de terminales | Kafka `terminal.status` compactado, leído entero antes de aceptar terminales | — | `TerminalAislamientoEndToEndIT` |
 | revocación | CRL de las dos CA en todo servidor que verifica clientes, recargado sin reiniciar | 30 s | `RevocacionTlsTest`, `HttpsMtlsTest`, `TlsDatosIT` |

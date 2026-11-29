@@ -8,7 +8,8 @@ set -a; source deploy/compose/.env; set +a
 pki=deploy/compose/pki
 # tls <identidad>: variables SWITCH_TLS_* de esa identidad (para el provisionador y el simulador)
 tls() { echo "SWITCH_TLS_CERT=$pki/$1/cert.pem SWITCH_TLS_KEY=$pki/$1/key.pem SWITCH_TLS_CA=$pki/$1/ca.pem"; }
-# curl como <identidad> (o "wallet": sin certificado de cliente, OAuth pendiente). Corre en un contenedor dentro de la
+# curl como <identidad> (o "wallet": sin certificado ni token, para mostrar el 401; la wallet real es
+# tools/wallet-client). Corre en un contenedor dentro de la
 # red del Compose: habla con los servicios por su nombre DNS (el de su certificado) y usa OpenSSL en cualquier SO (el
 # curl de Windows usa Schannel, que no acepta certificados de cliente PEM).
 pki_dir=$(cd "$pki" && (pwd -W 2>/dev/null || pwd))
@@ -21,7 +22,7 @@ curl_as() {
 }
 
 # DEMO_SIN_BUILD=1 (pipeline): ya los instalo la etapa compilar; no recompilar mientras otra etapa usa el mismo target/.
-[[ "${DEMO_SIN_BUILD:-0}" == 1 ]] ||   ./mvnw -q -B -pl tools/demo-provisioner,services/terminal-simulator -am install -DskipTests -Djacoco.skip=true
+[[ "${DEMO_SIN_BUILD:-0}" == 1 ]] ||   ./mvnw -q -B -pl tools/demo-provisioner,services/terminal-simulator,tools/wallet-client -am install -DskipTests -Djacoco.skip=true
 # Las bases solo aceptan TLS con certificado de cliente del rol + contrasena (ADR 0018 etapa 3): el provisionador
 # presenta su certificado de base para cada owner y verifica el del servidor contra la CA de servicios.
 db_tls() {
@@ -42,8 +43,15 @@ env $(tls ATM00001) ./mvnw -q -B -pl services/terminal-simulator exec:java \
 echo "--- QR (M3): la wallet W-DEMO-1 pide 50,00 ARS, la terminal ATM00001 escanea y dispensa"
 qr_api=https://qr-service:8092
 field() { sed -E "s/.*\"$1\":\"?([^\",}]*)\"?.*/\1/"; }
-created=$(curl_as wallet -sf -X POST "$qr_api/v1/wallets/W-DEMO-1/qr/withdrawals" -H 'Content-Type: application/json' \
-  -d '{"amountMinor":5000,"currency":"032"}')
+# La wallet (tools/wallet-client, ADR 0019): login FAPI 2.0 en el realm (PAR, PKCE, private_key_jwt, DPoP) como
+# wallet-demo-1 y el pedido con su token DPoP. Corre en el host: el realm y qr-service estan publicados en 127.0.0.1.
+echo -n "sin token -> HTTP "
+curl_as wallet -s -o /dev/null -w '%{http_code}\n' -X POST "$qr_api/v1/wallets/W-DEMO-1/qr/withdrawals" \
+  -H 'Content-Type: application/json' -d '{"amountMinor":5000,"currency":"032"}'
+created=$(WALLET_USER=wallet-demo-1 WALLET_PASSWORD="$WALLET_DEMO_PASSWORD" WALLET_CA="$pki/ca/services-ca.crt" \
+  WALLET_CLIENT_KEY="$pki/wallet-app/key.pem" WALLET_CLIENT_CERT="$pki/wallet-app/cert.pem" \
+  ./mvnw -q -B -o -pl tools/wallet-client exec:java -Dexec.mainClass=dev.miniswitch.wallet.WalletClient \
+  -Dexec.args="https://localhost:8443/realms/mini-switch https://localhost:8092 W-DEMO-1 withdrawal 5000" | tail -1)
 session=$(echo "$created" | field sessionId)
 qr=$(echo "$created" | field qr)
 echo "sesion $session"

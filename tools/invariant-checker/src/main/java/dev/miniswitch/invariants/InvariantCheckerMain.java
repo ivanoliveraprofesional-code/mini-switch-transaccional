@@ -24,8 +24,8 @@ public final class InvariantCheckerMain {
 
     public static void main(String[] args) throws Exception {
         List<InvariantChecker.Violation> violations = check(
-                JdbcClient.create(singleConnection(System.getenv("ISSUER_DB_URL"),
-                        System.getenv("ISSUER_DB_USER"), System.getenv("ISSUER_DB_PASSWORD"))),
+                singleConnection(System.getenv("ISSUER_DB_URL"),
+                        System.getenv("ISSUER_DB_USER"), System.getenv("ISSUER_DB_PASSWORD")),
                 args.length > 0 ? Path.of(args[0]) : null,
                 java.util.Arrays.stream(args).skip(1).map(Path::of).toList());
         violations.forEach(v -> System.out.println("VIOLACION " + v));
@@ -37,10 +37,11 @@ public final class InvariantCheckerMain {
     }
 
     /** {@code loadReports}: los reportes de cada fase de la carga (los RRN con 91 de todas cuentan para I4). */
-    static List<InvariantChecker.Violation> check(JdbcClient issuer, Path reconDay, List<Path> loadReports)
+    static List<InvariantChecker.Violation> check(javax.sql.DataSource issuerDs, Path reconDay, List<Path> loadReports)
             throws Exception {
+        JdbcClient issuer = JdbcClient.create(issuerDs);
         ObjectMapper json = new ObjectMapper();
-        InvariantChecker checker = new InvariantChecker(issuer);
+        InvariantChecker checker = new InvariantChecker(issuerDs);
         List<InvariantChecker.Violation> out = new ArrayList<>(checker.ledger());
         List<String> rrns = new ArrayList<>();
         for (Path report : loadReports) {
