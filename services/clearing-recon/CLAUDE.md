@@ -24,5 +24,7 @@ Clearing diario y conciliación tripartita. Fuera del CDE: solo tokens. Spec: `d
   cada corrida; `ReconTerminalGuard` publica en `terminal.status` validando con `TerminalStatus.next`. API de
   operaciones (solo `svc/ops`): `GET/POST /internal/v1/terminals/{id}[/quarantine|/release]` (409 si la transicion no
   existe, 503 si Kafka no acepto: la accion no se da por hecha).
-- Pendiente: archivo a S3
-  con object lock; contracargos de `DEBITO_SIN_DISPENSADO` fuera del switch.
+- Archivo: con `recon.clearing.s3-bucket`, `adapter/S3FileSink` (M6, ADR 0035) a `clearing/<nombre>` con checksum
+  SHA-256; la retencion la pone el bucket (Object Lock COMPLIANCE). `verify()` al crear el bean: sin versionado y
+  COMPLIANCE el servicio **no arranca**. Sin bucket, `DirectoryFileSink`. Tests: `S3FileSinkIT` (A4-A6).
+- Contracargos de `DEBITO_SIN_DISPENSADO`: fuera del switch.

@@ -175,7 +175,12 @@ Solo los servicios que se usan. Tests aprobados sobre totales en v1.0.607:
 | CloudWatch / Logs / X-Ray | 90 % / 85 % / 90 % | OK |
 | Cloud Map | 114/119 (96 %) | Requiere `AWS_DISABLE_HOST_PREFIX_INJECTION=true` |
 
-**Fuera del diseño por no estar soportado:** evaluación de IAM y de políticas, bloqueo por security groups, NACLs,
+**Corrección (v1.0.826, M6, ADR 0035):** el emulador **sí evalúa** las políticas de clave de KMS y las de IAM de los
+roles: los smoke tests de `scripts/aws.sh` prueban mínimo privilegio (sin el rol del vault no se cifra; con otro
+contexto de cifrado tampoco; el rol de la conciliación escribe el archivo pero no lo lee). Los bucket policies y el
+resto de lo que sigue no se probaron.
+
+**Fuera del diseño por no estar soportado:** bloqueo por security groups, NACLs,
 WAF, CloudFront, Shield, GuardDuty, Security Hub, Config, Inspector, CloudTrail como control, CloudFormation,
 multi-AZ, multi-región y multi-cuenta.
 Los roles IAM y los security groups se declaran igual en Terraform, porque ECS los necesita para funcionar, pero

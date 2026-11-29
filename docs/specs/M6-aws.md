@@ -1,6 +1,6 @@
 # M6 — Adaptadores AWS y Terraform en aws-emulator
 
-> Estado: **en curso** (2026-11-29), pendiente de aceptación humana. Pedido humano: "hacé el a)", y el Terraform
+> Estado: **implementada** (2026-11-29), pendiente de aceptación humana. A1-A11 con tests. Pedido humano: "hacé el a)", y el Terraform
 > también lo escribe el agente (antes lo armaba el humano). El pentest y Renovate/Dependabot quedan fuera de esta
 > tanda. Diseño: `arquitectura-punta-a-punta.md` §3, §5 y §11; ADR 0035.
 

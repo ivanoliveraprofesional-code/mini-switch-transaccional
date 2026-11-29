@@ -26,7 +26,7 @@ agentes bajo diseño y revisión humana.
 | Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13; broker Kafka 4.3.0 endurecido |
 | M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo, limitado por el `fsync` del disco |
 | Wallet | **OAuth 2.1 / FAPI 2.0** con Keycloak (PAR, PKCE, `private_key_jwt`), access token de 5 min **ligado por DPoP**, una wallet por token y scope por operación (ADR 0019); **rate limiting** por IP y por usuario en Valkey con respaldo local (ADR 0034) |
-| M6 | No empezado: Terraform en aws-emulator, pentest y write-up. Ver [Qué falta](#qué-falta) |
+| M6 | **Adaptadores AWS** (ADR 0035) contra aws-emulator: KEK del vault en **KMS**, archivo de clearing en **S3 con Object Lock COMPLIANCE** (sin él no arranca), certificados de **ACM Private CA**, `X-Forwarded-*` solo desde el ALB, Keycloak con Postgres; **Terraform** de esos recursos y etapa `aws` (apply, plan sin cambios, smoke con los roles de las tareas, destroy). Falta M6b (ECS, RDS, MSK, ALB) |
 
 Todas las specs y los 17 ADRs están **aceptados por el humano**.
 Operación local, demo y pipeline: [docs/operacion-local.md](docs/operacion-local.md).
@@ -192,8 +192,8 @@ hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba e
 
 En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
 
-1. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
-   certificados y S3 con object lock para el archivo de clearing; pentest final desde ARTEX y write-up.
+1. **M6b**: el resto del despliegue en el mismo Terraform (ECS, RDS, MSK, ElastiCache, ALB/NLB, Cloud Map). Después
+   (decisión del humano): pentest desde ARTEX y write-up.
 2. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
    por SHA.
 
