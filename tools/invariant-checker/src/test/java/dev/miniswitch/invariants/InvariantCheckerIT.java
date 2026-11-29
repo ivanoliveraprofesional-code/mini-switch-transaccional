@@ -120,6 +120,36 @@ class InvariantCheckerIT {
     }
 
     @Test
+    void detectaUnJournalCorruptoYUnaCabezaDeCadenaGuardadaDistinta() {
+        engine.authorize(withdrawal(1, 10_000));
+        assertThat(checker.chain()).isEmpty();
+        // cabeza guardada de la cadena en uso cambiada (ADR 0033): la recalculada ya no coincide
+        su.sql("UPDATE ledger_chain_shard SET head_hash = repeat('a', 64) WHERE seq > 0 AND chain = "
+                + "(SELECT chain FROM ledger_journal WHERE chain IS NOT NULL ORDER BY seq DESC LIMIT 1)").update();
+        assertThat(checker.chain()).extracting(InvariantChecker.Violation::detail).anyMatch(d -> d.contains("cabeza"));
+        // un asiento borrado: el journal ya no se puede ni reconstruir (desbalanceado)
+        sinTriggers("DELETE FROM ledger_entry WHERE line_no = 2 AND journal_id = "
+                + "(SELECT journal_id FROM ledger_journal ORDER BY seq DESC LIMIT 1)");
+        assertThat(checker.chain()).extracting(InvariantChecker.Violation::invariant).containsExactly("I2");
+    }
+
+    /** La linea de comandos de la etapa carga: reporte de carga (RRN con 91) + conciliacion del dia. */
+    @Test
+    void laLineaDeComandosJuntaLedgerRrnCon91OutboxYConciliacion(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        engine.authorize(withdrawal(21, 1_000)); // aprobado: tiene hold
+        java.nio.file.Path carga = dir.resolve("carga.json");
+        java.nio.file.Files.writeString(carga, "{\"resumen\": {\"rrnsWith91\": [\"" + String.format("%012d", 21) + "\"]}}");
+        java.nio.file.Path recon = dir.resolve("conciliacion.json");
+        java.nio.file.Files.writeString(recon, "{\"run\": {\"chainValid\": true}, \"exceptions\": []}");
+
+        var v = InvariantCheckerMain.check(su, carga, recon);
+        assertThat(v).extracting(InvariantChecker.Violation::invariant).contains("I4", "I5"); // 91 con hold; outbox sin publicar
+        su.sql("UPDATE outbox_event SET published_at = now()").update();
+        assertThat(InvariantCheckerMain.check(su, dir.resolve("no-existe.json"), null)).isEmpty();
+    }
+
+    @Test
     void detectaUnDobleHoldYUnaRetencionQueNoCuadra() {
         engine.authorize(withdrawal(1, 10_000));
         sinTriggers("""
