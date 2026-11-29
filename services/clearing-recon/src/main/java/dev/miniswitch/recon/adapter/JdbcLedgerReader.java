@@ -30,9 +30,26 @@ public class JdbcLedgerReader implements Ports.LedgerReader {
             h.stand_in, j.seq AS capture_seq""";
 
     private final JdbcClient db;
+    private final org.springframework.transaction.support.TransactionTemplate snapshot;
 
     public JdbcLedgerReader(JdbcClient db) {
         this.db = db;
+        this.snapshot = null;
+    }
+
+    /** Con foto consistente: {@link #consistent} corre en una transaccion REPEATABLE READ de solo lectura. */
+    public JdbcLedgerReader(javax.sql.DataSource ds) {
+        this.db = JdbcClient.create(ds);
+        var t = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+        t.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        t.setReadOnly(true);
+        this.snapshot = t;
+    }
+
+    @Override
+    public <T> T consistent(java.util.function.Supplier<T> work) {
+        return snapshot == null ? work.get() : snapshot.execute(s -> work.get());
     }
 
     @Override

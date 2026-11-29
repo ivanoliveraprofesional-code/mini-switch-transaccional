@@ -77,7 +77,7 @@ public class ReconConfiguration {
 
     @Bean
     Ports.LedgerReader ledgerReader(HikariDataSource ledgerDataSource) {
-        return new JdbcLedgerReader(JdbcClient.create(ledgerDataSource));
+        return new JdbcLedgerReader(ledgerDataSource);   // con foto consistente para verificar la cadena
     }
 
     // ------------------------------------------------------------------ servicios

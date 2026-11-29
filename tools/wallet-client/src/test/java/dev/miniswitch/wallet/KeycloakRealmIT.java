@@ -93,6 +93,11 @@ class KeycloakRealmIT {
         return Files.readString(certPem).replaceAll("-----[A-Z ]+-----", "").replaceAll("\\s", "");
     }
 
+    static String requestUri(String parResponse) {
+        return tools.jackson.databind.json.JsonMapper.builder().build().readTree(parResponse).path("request_uri")
+                .asString();
+    }
+
     /** PAR correcto para pasos sueltos: devuelve request_uri, verifier y state. */
     record Pushed(String requestUri, String verifier, String state) {
     }
@@ -103,7 +108,7 @@ class KeycloakRealmIT {
         var par = wallet.par(Map.of("code_challenge", Fapi.challenge(verifier), "code_challenge_method", "S256",
                 "state", state, "dpop_jkt", Fapi.thumbprint(dpop)), WalletClient.ClientAuth.PRIVATE_KEY_JWT);
         assertThat(par.status()).as(par.body()).isEqualTo(201);
-        String uri = par.body().replaceAll(".*\"request_uri\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+        String uri = requestUri(par.body());
         return new Pushed(uri, verifier, state);
     }
 
@@ -191,7 +196,7 @@ class KeycloakRealmIT {
             var par = browser.par(Map.of("code_challenge", Fapi.challenge(Fapi.random(48)),
                     "code_challenge_method", "S256", "state", state, "dpop_jkt", Fapi.thumbprint(dpop)),
                     WalletClient.ClientAuth.PRIVATE_KEY_JWT);
-            String uri = par.body().replaceAll(".*\"request_uri\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+            String uri = requestUri(par.body());
             assertThatThrownBy(() -> browser.authorize(Map.of("client_id", WalletClient.CLIENT_ID,
                     "request_uri", uri), USER, "incorrecta-" + UUID.randomUUID()))
                     .hasMessageContaining("login rechazado");

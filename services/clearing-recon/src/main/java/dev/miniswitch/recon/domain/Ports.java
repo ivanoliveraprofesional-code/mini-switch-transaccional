@@ -43,6 +43,15 @@ public final class Ports {
 
         /** Cabezas guardadas de la cadena v1 y de las 16 cadenas v2 (ADR 0033). */
         Model.ChainHeads heads();
+
+        /**
+         * {@code work} sobre UNA foto del ledger (todas sus lecturas ven el mismo estado). La verificacion de la cadena
+         * lee cabezas y journals por separado mientras el emisor sigue operando: sin foto, un journal que entra en el
+         * medio se ve como una cabeza que no coincide (falso LEDGER_INVALIDO).
+         */
+        default <T> T consistent(java.util.function.Supplier<T> work) {
+            return work.get();
+        }
     }
 
     /** Sesiones QR (qr-service, endpoints internos). */

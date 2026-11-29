@@ -82,7 +82,7 @@ class InvariantCheckerIT {
                 .update();
         su.sql("INSERT INTO card (pan_token, account_id) VALUES ('4111110000001112', 'ACC-1')").update();
         new FundingService(store, tx, Clock.systemUTC()).fund("ACC-1", 50_000, "alta");
-        checker = new InvariantChecker(su);
+        checker = new InvariantChecker(ds);
     }
 
     static AuthorizationRequest withdrawal(int stan, long amount) {
@@ -133,6 +133,29 @@ class InvariantCheckerIT {
         assertThat(checker.chain()).extracting(InvariantChecker.Violation::invariant).containsExactly("I2");
     }
 
+    /**
+     * La cadena se verifica sobre una foto: un journal que entra mientras se lee (el switch sigue operando) no se ve a
+     * medias. Sin la foto, la cabeza guardada leida despues de los journals no coincidia (falso I2 del caos).
+     */
+    @Test
+    void laVerificacionDeLaCadenaLeeUnaFotoAunqueElEmisorSigaOperando() {
+        var reader = new dev.miniswitch.recon.adapter.JdbcLedgerReader(ds);
+        long[] seen = reader.consistent(() -> {
+            long before = su.sql("SELECT count(*) FROM ledger_journal").query(Long.class).single();
+            reader.heads();
+            // el emisor, en otro hilo (otra conexion), commitea en el medio de la lectura
+            try {
+                java.util.concurrent.CompletableFuture.runAsync(() -> engine.authorize(withdrawal(31, 1_000))).get();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            long after = reader.journalsAfter(0, 100_000).size();
+            return new long[] {before, after};
+        });
+        assertThat(seen[1]).as("la foto no ve el journal nuevo").isEqualTo(seen[0]);
+        assertThat(checker.chain()).isEmpty();
+    }
+
     /** La linea de comandos de la etapa carga: reporte de carga (RRN con 91) + conciliacion del dia. */
     @Test
     void laLineaDeComandosJuntaLedgerRrnCon91OutboxYConciliacion(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
@@ -143,10 +166,10 @@ class InvariantCheckerIT {
         java.nio.file.Path recon = dir.resolve("conciliacion.json");
         java.nio.file.Files.writeString(recon, "{\"run\": {\"chainValid\": true}, \"exceptions\": []}");
 
-        var v = InvariantCheckerMain.check(su, recon, List.of(carga));
+        var v = InvariantCheckerMain.check(ds, recon, List.of(carga));
         assertThat(v).extracting(InvariantChecker.Violation::invariant).contains("I4", "I5"); // 91 con hold; outbox sin publicar
         su.sql("UPDATE outbox_event SET published_at = now()").update();
-        assertThat(InvariantCheckerMain.check(su, null, List.of(dir.resolve("no-existe.json")))).isEmpty();
+        assertThat(InvariantCheckerMain.check(ds, null, List.of(dir.resolve("no-existe.json")))).isEmpty();
     }
 
     @Test

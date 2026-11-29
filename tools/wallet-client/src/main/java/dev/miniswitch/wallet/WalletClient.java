@@ -118,8 +118,9 @@ public final class WalletClient {
      */
     public URI authorize(Map<String, String> params, String user, String password) {
         Reply page = follow(get(endpoint("authorization_endpoint") + "?" + Fapi.form(params)));
-        if (page.location().isPresent()) {
-            return URI.create(page.location().get());   // salio del realm: a la redirect URI (con code o error)
+        Optional<String> left = page.location();
+        if (left.isPresent()) {
+            return URI.create(left.get());   // salio del realm: a la redirect URI (con code o error)
         }
         if (page.status() != 200) {
             throw new IllegalStateException("autorizacion rechazada: " + page.status());
@@ -132,8 +133,12 @@ public final class WalletClient {
     /** Sigue las redirecciones dentro del realm (como el navegador) hasta una pagina o una salida del realm. */
     private Reply follow(Reply r) {
         String origin = URI.create(issuer).resolve("/").toString();
-        for (int hops = 0; hops < 10 && r.location().isPresent(); hops++) {
-            URI next = URI.create(origin).resolve(r.location().get());
+        for (int hops = 0; hops < 10; hops++) {
+            Optional<String> location = r.location();
+            if (location.isEmpty()) {
+                return r;
+            }
+            URI next = URI.create(origin).resolve(location.get());
             if (!next.toString().startsWith(origin)) {
                 return new Reply(r.status(), r.body(), Optional.of(next.toString()));
             }

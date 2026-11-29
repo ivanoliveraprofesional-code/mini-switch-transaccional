@@ -59,8 +59,14 @@ public class WalletSecurityConfiguration {
                 new ProofReplayGuard.Valkey(redis), new ProofReplayGuard.Local(clock), clock, meters);
     }
 
+    /*
+     * CSRF (java:S4502): solo aplica a credenciales que el navegador manda solo (cookies, sesion). La wallet se
+     * autentica con un header Authorization DPoP + un proof firmado por pedido (un sitio ajeno no puede fabricarlo) y
+     * la cadena es STATELESS, sin cookies. Las demas rutas son de terminales (ATM, no navegadores) y servicios por mTLS.
+     */
     @Bean
     @Order(1)
+    @SuppressWarnings("java:S4502")
     SecurityFilterChain walletChain(HttpSecurity http, JwtDecoder walletJwtDecoder, WalletSecurityProperties p,
                                     ResilientStores stores, MeterRegistry meters) throws Exception {
         http.securityMatcher("/v1/wallets/**")
@@ -99,6 +105,7 @@ public class WalletSecurityConfiguration {
     /** Terminales, interna, errores: sin cambios (mTLS, ADR 0018); Spring Security no decide nada aca. */
     @Bean
     @Order(2)
+    @SuppressWarnings("java:S4502")   // ver walletChain: sin cookies ni sesion
     SecurityFilterChain restChain(HttpSecurity http) throws Exception {
         http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

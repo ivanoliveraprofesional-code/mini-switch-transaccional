@@ -109,6 +109,10 @@ public final class DailyClearing {
      * una cadena reescrita entera con hashes recalculados, que (1) solo no ve).
      */
     ChainCheck verifyChain() {
+        return ledger.consistent(this::verifyChainNow);
+    }
+
+    private ChainCheck verifyChainNow() {
         Model.ChainHeads heads = ledger.heads();
         Anchor summary = new Anchor(heads.latestSeq(), heads.v1().entryHash());
         List<Anchor> anchors = store.anchors();

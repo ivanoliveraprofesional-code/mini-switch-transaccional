@@ -65,10 +65,10 @@ public final class ChaosRunner {
     final Proxy gatewayIso;
     int stan = (int) (System.currentTimeMillis() / 1000 % 500_000) + 1;
 
-    ChaosRunner(Path pki, JdbcClient db) throws IOException {
+    ChaosRunner(Path pki, javax.sql.DataSource issuerDs) throws IOException {
         this.pki = pki;
-        this.db = db;
-        this.checker = new InvariantChecker(db);
+        this.db = JdbcClient.create(issuerDs);
+        this.checker = new InvariantChecker(issuerDs);
         this.issuerGrpc = toxi.getProxy("issuer-grpc");
         this.issuerPostgres = toxi.getProxy("issuer-postgres");
         this.vault = toxi.getProxy("vault");
@@ -103,9 +103,8 @@ public final class ChaosRunner {
     public static void main(String[] args) throws Exception {
         Path pki = Path.of(args.length > 0 ? args[0] : "deploy/compose/pki");
         Path out = Path.of(args.length > 1 ? args[1] : "target/pipeline/caos.json");
-        JdbcClient db = JdbcClient.create(singleConnection(System.getenv("ISSUER_DB_URL"),
+        ChaosRunner r = new ChaosRunner(pki, singleConnection(System.getenv("ISSUER_DB_URL"),
                 System.getenv("ISSUER_DB_USER"), System.getenv("ISSUER_DB_PASSWORD")));
-        ChaosRunner r = new ChaosRunner(pki, db);
         List<Outcome> outcomes = new ArrayList<>();
         outcomes.add(r.scenario("C1 emisor lento", r::c1));
         outcomes.add(r.scenario("C2 respuesta perdida", r::c2));

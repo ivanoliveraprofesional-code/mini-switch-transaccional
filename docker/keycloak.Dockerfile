@@ -25,6 +25,7 @@ RUN --mount=type=cache,target=/root/.m2,sharing=locked \
       -DoutputDirectory=/out && mv /out/guava-${GUAVA}.jar /out/guava.jar
 
 FROM ${KEYCLOAK_IMAGE} AS build
+USER 1000
 COPY --link --chmod=0644 --from=parches /out/guava.jar /opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar
 ENV KC_DB=dev-file \
     KC_CACHE=local \
@@ -35,6 +36,8 @@ RUN /opt/keycloak/bin/kc.sh build
 
 FROM ${KEYCLOAK_IMAGE}
 COPY --link --from=build /opt/keycloak/ /opt/keycloak/
+# El usuario sin privilegios de la imagen oficial (uid 1000), explicito: nunca root.
+USER 1000
 # Opcion de runtime: el management (9000, red interna) en HTTP para el HEALTHCHECK; el de negocio sigue solo HTTPS.
 ENV KC_HTTP_MANAGEMENT_SCHEME=http
 # Readiness por el puerto de management: sin curl en la imagen, un GET con /dev/tcp de bash.

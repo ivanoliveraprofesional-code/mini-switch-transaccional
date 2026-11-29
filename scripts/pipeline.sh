@@ -58,6 +58,19 @@ declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar test
 declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" [caos]="compilar" )
 # RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
 declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=9 [faraday]=2 [carga]=11 [caos]=9 )
+# CPU: las etapas que miden contra el reloj (la demo de dast, los escenarios de caos, la carga) no comparten la maquina
+# con las que la saturan (tests, sonar, Jazzer). Con Keycloak y Valkey en el Compose, superpuestas daban 91 por
+# lentitud y no por un defecto. Solo se bloquea el arranque (nunca una espera circular).
+CRONOMETRADAS=" dast caos carga "
+PESADAS_CPU=" tests sonar fuzz "
+choca_cpu() {   # choca_cpu <etapa>: 0 si arrancarla ahora la pondria junto a una del otro grupo
+  local e=$1 r
+  for r in "${!PID[@]}"; do
+    [[ $CRONOMETRADAS == *" $e "* && $PESADAS_CPU == *" $r "* ]] && return 0
+    [[ $PESADAS_CPU == *" $e "* && $CRONOMETRADAS == *" $r "* ]] && return 0
+  done
+  return 1
+}
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -527,7 +540,7 @@ while [[ ${#pendientes[@]} -gt 0 || $corriendo -gt 0 ]]; do
     lista "$e"; estado=$?
     if [[ $estado -eq 2 ]]; then
       RESULTADO[$e]=OMITIDA; DURACION[$e]=0; paso "$e  OMITIDA (fallo una etapa de la que depende)"
-    elif [[ $estado -eq 0 ]] && (( corriendo == 0 || usado + ${PESO[$e]:-1} <= PRESUPUESTO )); then
+    elif [[ $estado -eq 0 ]] && (( corriendo == 0 || usado + ${PESO[$e]:-1} <= PRESUPUESTO )) && ! choca_cpu "$e"; then
       T0[$e]=$SECONDS
       usado=$(( usado + ${PESO[$e]:-1} ))
       printf '    [%s] arranca %s\n' "$(date +%H:%M:%S)" "$e"

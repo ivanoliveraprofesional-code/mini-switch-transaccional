@@ -36,8 +36,7 @@ final class Fapi {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Base64.Encoder B64URL = Base64.getUrlEncoder().withoutPadding();
-    private static final Pattern LOGIN_FORM =
-            Pattern.compile("<form[^>]*id=\"kc-form-login\"[^>]*action=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ACTION = Pattern.compile("action=\"([^\"]{1,4096})\"");
 
     private Fapi() {
     }
@@ -112,9 +111,16 @@ final class Fapi {
 
     /** La URL del formulario de login del realm (el {@code action} viene con entidades HTML). */
     static String loginAction(String html) {
-        Matcher m = LOGIN_FORM.matcher(html);
-        if (!m.find()) {
+        // sin regex sobre todo el HTML (backtracking): el tag <form ...> que tiene id="kc-form-login" y su action
+        int id = html.indexOf("id=\"kc-form-login\"");
+        int start = id < 0 ? -1 : html.lastIndexOf("<form", id);
+        int end = start < 0 ? -1 : html.indexOf('>', id);
+        if (end < 0) {
             throw new IllegalStateException("la pagina de autorizacion no trae el formulario de login");
+        }
+        Matcher m = ACTION.matcher(html.substring(start, end));
+        if (!m.find()) {
+            throw new IllegalStateException("el formulario de login no trae action");
         }
         return m.group(1).replace("&amp;", "&");
     }
