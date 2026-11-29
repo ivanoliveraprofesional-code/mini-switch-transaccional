@@ -17,7 +17,8 @@ erDiagram
     ledger_journal ||--o| hold : "origina"
     ledger_journal ||--o| hold : "captura (M5)"
     processed_message |o--o| hold : "original aprobada (M2)"
-    ledger_chain_head ||--|| ledger_journal : "apunta a la cabeza"
+    ledger_chain_head ||--|| ledger_journal : "cabeza v1 (congelada)"
+    ledger_chain_shard ||--o| ledger_journal : "cabeza de cada cadena v2 (ADR 0033)"
 
     account {
         text account_id PK "SYS-* = cuenta de sistema (SYS-HOLDS, SYS-ATM-CASH)"
@@ -40,7 +41,9 @@ erDiagram
     }
     ledger_journal {
         uuid journal_id PK
-        bigint seq UK
+        bigint seq UK "global (secuencia ledger_seq)"
+        smallint chain "0-15 (v2); null = cadena v1"
+        bigint chain_seq "posicion en su cadena"
         text kind "FUNDING HOLD HOLD_RELEASE CAPTURE DEPOSIT"
         date business_date
         char prev_hash
@@ -53,8 +56,13 @@ erDiagram
         bigint amount_minor "distinto de 0"
     }
     ledger_chain_head {
-        smallint id PK "siempre 1"
+        smallint id PK "siempre 1: cabeza v1"
         bigint seq
+        char head_hash
+    }
+    ledger_chain_shard {
+        smallint chain PK "0-15"
+        bigint seq "ultimo chain_seq"
         char head_hash
     }
     hold {

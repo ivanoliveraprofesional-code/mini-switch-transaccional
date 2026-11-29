@@ -13,6 +13,7 @@
   contra el ancla externa. Teorema 6 en Lean (hash modelado como inyectivo).
 
 ## Consecuencias
+- **Resuelto por ADR 0033** (M4 midió 6 TPS por este lock): 16 cadenas v2 con raíz Merkle; esta cadena quedó como v1.
 - Throughput limitado por el lock de la cabeza: medir a 500 TPS (M4); si no alcanza, particionar por shard y anclar
   una raíz Merkle (ya previsto en el diseño).
 - `JdbcIssuerStoreIT.c6` demuestra que una manipulación **balanceada** con superusuario no se ve en la suma pero sí

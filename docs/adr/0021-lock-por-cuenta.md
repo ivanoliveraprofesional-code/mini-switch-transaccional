@@ -23,4 +23,5 @@ mismo resultado sin aborts.
 - No requiere ningún privilegio sobre tablas. Una colisión de hash entre cuentas solo agrega serialización.
 - Probado: 40 retiros concurrentes sobre una cuenta aprueban exactamente lo que permiten el límite y el saldo
   (`JdbcIssuerStoreIT.c3`).
-- Orden de locks fijo (idempotencia → cuenta → cabeza) para evitar deadlocks.
+- Orden de locks fijo (idempotencia → cuenta → cabeza) para evitar deadlocks. Desde ADR 0033 la "cabeza" es la de la
+  cadena de la cuenta (16 cadenas): mismo lugar en el orden.

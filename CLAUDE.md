@@ -51,7 +51,9 @@ services/issuer-authorizer ledger encadenado por hash, holds, idempotencia, outb
 services/terminal-simulator ATM simulado
 services/qr-service     QR de un solo uso (M3): maquina de estados (teorema 4), saga con el emisor, outbox
 services/clearing-recon  clearing diario (M5): captura, cadena verificada y anclada, archivo, conciliacion tripartita
-libs/ledger-core       ledger de doble entrada + cadena de hash (formato v1): lo escribe el emisor, lo verifica el recon
+libs/ledger-core       ledger de doble entrada + cadena de hash (v1 congelada + 16 cadenas v2, raiz Merkle, ADR 0033)
+tools/invariant-checker  invariantes de dinero I1-I6 (caos, carga)
+tools/load-generator, tools/chaos-runner  carga ISO 8583 y escenarios de caos contra el Compose (ADR 0031)
 formal/                modelo Lean 4 + teoremas + ejecutable para tests basados en modelo
 e2e-tests/             tests de punta a punta (Kafka + 2 Postgres reales) y cobertura agregada
 observability/         dashboard Grafana (generado) y alertas Prometheus
@@ -71,6 +73,8 @@ scripts/pipeline.sh                              # todo, en paralelo salvo depen
                                                 #   config, imagenes, fuzz, dast (ZAP activo), faraday
 ./mvnw -DskipTests package && scripts/jars.sh && docker buildx bake   # imagenes: empaquetan el JAR, no compilan
 scripts/revoke-terminal.sh <id>                  # revocacion humana de una terminal (o --service <nombre>)
+scripts/pipeline.sh caos carga                   # M4 (aparte de la corrida completa): caos sobre el Compose con Toxiproxy
+                                                #   (C1-C7) y carga con invariantes; scripts/caos.sh y scripts/carga.sh
 ```
 Tests: `*Test`/`*Tests`/`*Properties` (surefire), `*IT` (failsafe, Testcontainers). `*FuzzTest` (Jazzer) corre su
 corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo queda en `src/test/resources/.../*Inputs`.

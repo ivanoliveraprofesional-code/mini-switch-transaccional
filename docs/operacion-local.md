@@ -62,6 +62,20 @@ docker compose -f deploy/pipeline/compose.yaml --env-file deploy/pipeline/.env u
 docker compose -f deploy/pipeline/compose.yaml --env-file deploy/pipeline/.env up -d faraday-server faraday-worker  # :5985
 ```
 
+## Caos y carga (M4, ADR 0031)
+
+Etapas aparte de la corrida completa (se piden por nombre; van después de `dast` porque usan el mismo Compose):
+
+```bash
+scripts/pipeline.sh caos      # Compose desde cero + deploy/compose/caos.yaml (Toxiproxy); C1-C7 con invariantes
+scripts/pipeline.sh carga     # 50 terminales CARGAnnn, 120 s; conciliacion e invariantes I1-I6
+CARGA_TERMINALES=100 CARGA_SEGUNDOS=300 scripts/carga.sh    # a mano, con el Compose levantado
+```
+
+Reportes: `target/pipeline/caos.json` y `carga.json` (TPS, p50/p95/p99, códigos, RRN con 91). La carga pasa si los
+invariantes se cumplen y los errores inesperados no superan el 0,1 %; TPS y p99 se reportan contra la meta (500 TPS,
+p99 < 300 ms). En esta máquina el techo lo pone el `fsync` del disco de Docker (61 ms): ver ADR 0033.
+
 ## Seguridad de datos y terminales (ADR 0018 etapa 3, ADR 0030)
 
 - **Kafka**: certificado + SCRAM del mismo servicio (`KAFKA_SCRAM_*` en `deploy/compose/.env`). El broker es
