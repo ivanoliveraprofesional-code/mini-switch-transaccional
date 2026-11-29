@@ -57,7 +57,7 @@ declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar test
                    [caos]="imagenes dast" [carga]="imagenes dast caos" )
 declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" [caos]="compilar" )
 # RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
-declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=8 [faraday]=2 [carga]=10 [caos]=8 )
+declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=9 [faraday]=2 [carga]=11 [caos]=9 )
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
@@ -270,7 +270,7 @@ trivy_imagen() {   # deja el rc en $OUT/trivy-imagen-<s>.rc (los trabajos en par
 }
 
 etapa_imagenes() {
-  local attest=(--provenance=false --sbom=false) objetivos=("${SERVICIOS[@]}" kafka) i
+  local attest=(--provenance=false --sbom=false) objetivos=("${SERVICIOS[@]}" kafka keycloak) i
   [[ "${PIPELINE_ATTEST:-0}" == 1 ]] && attest=()
   : > "$OUT/bake.log"
   # Builds reproducibles (project.build.outputTimestamp): un servicio sin cambios sale entero del cache.
@@ -280,13 +280,13 @@ etapa_imagenes() {
   done
   nota "$(grep -c ' CACHED' "$OUT/bake.log") pasos del build salieron del cache"
   local s rc=0
-  # La base de CVE se baja una vez; despues las 7 imagenes se escanean en paralelo (solo leen el cache).
+  # La base de CVE se baja una vez; despues las imagenes se escanean en paralelo (solo leen el cache).
   docker run --rm -v trivy-cache:/root/.cache "$TRIVY" image --download-db-only -q >/dev/null 2>&1
-  for s in "${SERVICIOS[@]}" kafka; do
+  for s in "${SERVICIOS[@]}" kafka keycloak; do
     en_paralelo "$TRIVY_PARALELO" trivy_imagen "$s"
   done
   wait
-  for s in "${SERVICIOS[@]}" kafka; do
+  for s in "${SERVICIOS[@]}" kafka keycloak; do
     [[ "$(cat "$OUT/trivy-imagen-$s.rc" 2>/dev/null)" == 0 ]] || { nota "$s: vulnerabilidades"; rc=1; }
     rm -f "$OUT/trivy-imagen-$s.rc"
   done

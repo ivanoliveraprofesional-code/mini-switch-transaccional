@@ -7,10 +7,25 @@
 # Base de datos: dev-file (H2 en tmpfs), solo desarrollo: el realm se importa en cada arranque y no hay datos que
 # conservar (los usuarios de prueba vienen del realm). En AWS (M6): Postgres administrado.
 #
+# Endurecimiento (Trivy de la etapa imagenes, ADR 0028), como en docker/kafka.Dockerfile: los JAR con CVE corregidos
+# aguas arriba se reemplazan por la version corregida con el MISMO nombre de archivo (el indice de Quarkus apunta al
+# archivo). Hoy: Guava.
+#
 #   docker buildx bake keycloak
+ARG JDK_IMAGE=eclipse-temurin:21-jdk-noble@sha256:dc333cdac241f073941f043792f2a2f9b790bfe7cd98ef2843c08880986708de
 ARG KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.8.2
 
+FROM ${JDK_IMAGE} AS parches
+WORKDIR /src
+COPY --link mvnw pom.xml ./
+COPY --link .mvn/wrapper/maven-wrapper.properties .mvn/wrapper/
+ARG GUAVA=33.7.2-jre
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    mkdir -p /out && sh ./mvnw -B -ntp -q -N dependency:copy -Dartifact=com.google.guava:guava:${GUAVA} \
+      -DoutputDirectory=/out && mv /out/guava-${GUAVA}.jar /out/guava.jar
+
 FROM ${KEYCLOAK_IMAGE} AS build
+COPY --link --chmod=0644 --from=parches /out/guava.jar /opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar
 ENV KC_DB=dev-file \
     KC_CACHE=local \
     KC_HEALTH_ENABLED=true \
@@ -22,8 +37,7 @@ FROM ${KEYCLOAK_IMAGE}
 COPY --link --from=build /opt/keycloak/ /opt/keycloak/
 # Opcion de runtime: el management (9000, red interna) en HTTP para el HEALTHCHECK; el de negocio sigue solo HTTPS.
 ENV KC_HTTP_MANAGEMENT_SCHEME=http
-# Readiness por el puerto de management (HTTP solo en la red interna; el de negocio es HTTPS): sin curl en la imagen,
-# un GET con /dev/tcp de bash.
+# Readiness por el puerto de management: sin curl en la imagen, un GET con /dev/tcp de bash.
 HEALTHCHECK --interval=5s --timeout=3s --start-period=180s --retries=30 \
   CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
 ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]

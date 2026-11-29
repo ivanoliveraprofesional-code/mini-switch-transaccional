@@ -131,8 +131,7 @@ if [[ ! -f "$out/wallet-app/cert.pem" ]]; then
   chmod 0644 "$out/wallet-app"/*.pem
   echo "cliente OAuth: wallet-app"
 fi
-echo "WALLET_CLIENT_CERT=$(grep -v -- ----- "$out/wallet-app/cert.pem" | tr -d '
-')" > "$out/keycloak/wallet-client.env"
+echo "WALLET_CLIENT_CERT=$(grep -v -- ----- "$out/wallet-app/cert.pem" | tr -d '\r\n')" > "$out/keycloak/wallet-client.env"
 chmod 0644 "$out/keycloak/wallet-client.env"
 crl
 echo "$out listo. Las claves de las CA quedan en $out/ca (solo para emitir; ningun contenedor las monta)."
