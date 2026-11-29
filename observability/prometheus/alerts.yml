@@ -136,6 +136,21 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "El vault no responde: el gateway opera con la cache de tokens (solo tarjetas recientes sin PIN)"
+      - alert: WalletRateLimitLocal
+        # ADR 0034: Valkey no responde y qr-service limita por instancia (con varias instancias, el limite efectivo se
+        # multiplica). El jti de DPoP tambien queda por instancia.
+        expr: min(switch_qr_rate_limit_backend) < 1
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Valkey no responde: rate limiting y jti de DPoP de la wallet por instancia"
+      - alert: WalletRateLimitedSpike
+        # ADR 0034: muchas wallets o IP topando el limite: flooding o credential stuffing contra la API publica.
+        expr: sum(rate(switch_qr_rate_limited_total[5m])) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Muchos 429 en la API de la wallet: posible abuso (ver scope ip / create / read)"
       - alert: ReversalFingerprintMismatch
         # spec preparacion-m4: un 0420 que referencia una original aprobada con otros datos (importe, tarjeta) no tiene
         # efecto; posible fraude o terminal defectuosa. El terminal_id esta en el log WARN y en la traza del reverso.

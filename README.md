@@ -22,9 +22,10 @@ agentes bajo diseño y revisión humana.
 | M5 | **Clearing** (captura), verificación independiente y anclaje de la cadena, archivo, **conciliación tripartita**, purga de idempotencia |
 | Seguridad | **mTLS** en todo el tráfico (ADR 0018): identidad SPIFFE por CA (servicios y terminales), allowlist por operación; **Kafka** con certificado + SCRAM del mismo servicio y ACL; **Postgres** con certificado por rol + contraseña, `verify-full`; **CRL** recargado sin reiniciar. **Terminal comprometida** (ADR 0030): detector D1–D6, cuarentena automática compartida por Kafka, revocación humana |
 | Lean | **54 teoremas** (26 principales auditados con `#print axioms`), ninguno con `sorryAx`; Java == Lean por tests basados en modelo (emisor, QR y estado de terminales) |
-| Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (31 paneles) y 22 alertas |
+| Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (31 paneles) y 26 alertas |
 | Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13; broker Kafka 4.3.0 endurecido |
 | M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo, limitado por el `fsync` del disco |
+| Wallet | **OAuth 2.1 / FAPI 2.0** con Keycloak (PAR, PKCE, `private_key_jwt`), access token de 5 min **ligado por DPoP**, una wallet por token y scope por operación (ADR 0019); **rate limiting** por IP y por usuario en Valkey con respaldo local (ADR 0034) |
 | M6 | No empezado: Terraform en aws-emulator, pentest y write-up. Ver [Qué falta](#qué-falta) |
 
 Todas las specs y los 17 ADRs están **aceptados por el humano**.
@@ -57,7 +58,7 @@ flowchart LR
     IS -- "PIN (HTTPS, red pin)" --> TV
     IS --> IDB[("Postgres issuer<br/>ledger encadenado, holds,<br/>processed_message, outbox")]
     IS -. "OutboxRelay" .-> EV["Kafka ledger.events"]
-    WAL["wallet"] -- "HTTPS (sin certificado:<br/>OAuth/FAPI pendiente)" --> QR["qr-service<br/>QR de un solo uso (M3)"]
+    WAL["wallet"] -- "FAPI 2.0 + DPoP<br/>(Keycloak, ADR 0019)" --> QR["qr-service<br/>QR de un solo uso (M3)"]
     TERM -- "HTTPS mTLS /v1/terminals" --> QR
     QR -- "gRPC Authorize / Reverse / Credit" --> IS
     QR --> QDB[("Postgres qr")]
@@ -148,7 +149,7 @@ Detalle en [`docs/observabilidad.md`](docs/observabilidad.md) y [ADR 0022](docs/
 - **Trazas OpenTelemetry**: la traza de una transacción atraviesa TCP, HTTP, Kafka y gRPC; el RRN viaja como baggage.
 - **Métricas de negocio**: aprobación por código, latencias p50/p95/p99, volumen aprobado, MAC inválidos,
   destokenizaciones, reversos por origen y efecto, SAF pendiente, outbox, lag de Kafka, JVM y pool de Postgres.
-- **Dashboard** Grafana (31 paneles) y 22 **alertas** Prometheus en [`observability/`](observability).
+- **Dashboard** Grafana (31 paneles) y 26 **alertas** Prometheus en [`observability/`](observability).
 
 ## Detalles de implementación relevantes
 
@@ -191,13 +192,11 @@ hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba e
 
 En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
 
-1. **Seguridad de la wallet**, antes del pentest: OAuth 2.1 / FAPI 2.0 (hoy la única superficie sin autenticación
-   fuerte) y rate limiting por usuario.
-2. **Reverso parcial de una extracción QR**, antes de M6 (decisión del humano). Contracargos y devoluciones de
+1. **Reverso parcial de una extracción QR**, antes de M6 (decisión del humano). Contracargos y devoluciones de
    `DEBITO_SIN_DISPENSADO` quedan fuera del switch.
-3. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
+2. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
    certificados y S3 con object lock para el archivo de clearing; pentest final desde ARTEX y write-up.
-4. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
+3. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
    por SHA.
 
 ## Requisitos y build

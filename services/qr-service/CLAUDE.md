@@ -19,9 +19,19 @@ Spec: `docs/specs/M3-qr.md`; ADR 0026.
 - Tests: `QrServiceTest` (Q1–Q12, en memoria), `QrLeanModelProperties` (Java == Lean), `EmvQrTokenTest`,
   `QrServiceIT` (Postgres con rol `qr_app`, gRPC falso), `e2e-tests/QrEndToEndIT` (emisor real).
 - mTLS (ADR 0018): HTTPS con `client-auth: want`; `/v1/terminals/{id}/**` exige el certificado de esa terminal,
-  `/internal/**` exige `svc/clearing-recon`, la wallet todavia va sin certificado. Al emisor va como `svc/qr-service`.
+  `/internal/**` exige `svc/clearing-recon`. Al emisor va como `svc/qr-service`.
+- Wallet (ADR 0019, `config/WalletSecurityConfiguration`): `/v1/wallets/**` es la unica cadena de Spring Security;
+  access token del realm (JWKS por HTTPS, `iss` exacto, `aud` qr-service, `cnf.jkt`) + proof DPoP (Spring Security
+  `dPoP`, mas el `jti` de un solo uso en Valkey), `wallet_id` == `{walletId}` y scope por operacion. `Bearer`: 401.
+  Las demas rutas van por una segunda cadena que permite todo: su identidad es el certificado y la decide el
+  controlador (no mover esa decision a Spring Security sin un ADR).
+- Rate limiting (ADR 0034, `adapter/ratelimit`): por IP antes del token y por usuario (crear / consultar) despues; token
+  bucket en Valkey (Lua) con respaldo local si no responde. Valkey no es de consistencia: nada de dinero ni de estado
+  del QR ahi. Su health no cuenta para readiness.
+- Tests: `QrServiceIT` W1-W12 con `WalletTokens` (emisor de prueba de `switch-tls-testing`) y Valkey con TLS; el realm
+  real en `tools/wallet-client/KeycloakRealmIT` (K1-K6).
 - ADR 0030: `/v1/terminals/{id}/**` tambien exige que la terminal este ACTIVE (`TerminalStatusBoard`, feed de
   `terminal.status`): en cuarentena 403 sin efecto, estado todavia desconocido 503. `qr.terminal-status-enabled=false`
   solo en tests sin Kafka (deja un WARN).
 - OpenAPI solo en el puerto de management (`/actuator/openapi`, ADR 0028); en el de negocio, 404.
-- Pendiente: OAuth 2.1/FAPI de la wallet, rate limiting por usuario, reverso parcial de una extracción.
+- Pendiente: reverso parcial de una extracción. `X-Forwarded-For` de confianza y el `htu` publico detras del ALB (M6).

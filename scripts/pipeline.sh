@@ -354,6 +354,10 @@ etapa_dast() {
   bash scripts/dev-pki.sh >/dev/null && bash scripts/dev-secrets.sh >/dev/null
   # Entorno desde cero: lo que se prueba es exactamente lo que levanta el Compose.
   "${SWITCH_COMPOSE[@]}" down -v >/dev/null 2>&1
+  # ZAP ataca la API de la wallet sin token desde UNA IP: con el limite por IP real (ADR 0034, probado por W10 en
+  # QrServiceIT) las respuestas alternan 401/429 y la regla de inyeccion booleana de ZAP lo lee como SQL injection.
+  # Solo para este Compose se sube ese limite; el resto (token DPoP, limite por usuario) queda como en produccion.
+  QR_WALLET_IP_PER_MINUTE=1000000 \
   "${SWITCH_COMPOSE[@]}" up -d --wait > "$OUT/compose-up.log" 2>&1 || { tail -20 "$OUT/compose-up.log"; return 1; }
   # Sin demo de calentamiento: los servicios no quedan sanos (readiness) hasta terminar su warm-up, asi que el primer
   # retiro despues de un arranque en frio tiene que aprobarse (spec preparacion-m4, W3).

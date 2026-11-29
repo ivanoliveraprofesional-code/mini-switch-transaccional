@@ -40,7 +40,7 @@ public final class WalletFilters {
 
     static void tooMany(HttpServletResponse res, RateLimiter.Decision d, MeterRegistry meters, String scope)
             throws IOException {
-        meters.counter("qr_rate_limited_total", "scope", scope).increment();
+        meters.counter("switch.qr.rate_limited", "scope", scope).increment();
         res.setStatus(429);
         res.setHeader("Retry-After", Long.toString(Math.max(1, (d.retryAfter().toMillis() + 999) / 1000)));
         json(res, "rate_limited");

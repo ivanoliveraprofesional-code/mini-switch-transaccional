@@ -504,7 +504,7 @@ class QrServiceIT {
                 assertThat(status("POST", CREATE, w.headers("POST", url(CREATE)))).isEqualTo(201);
             }
             assertThat(status("POST", CREATE, w.headers("POST", url(CREATE)))).isEqualTo(429);
-            assertThat(meters.get("qr_rate_limit_backend").gauge().value()).isZero();
+            assertThat(meters.get("switch.qr.rate_limit.backend").gauge().value()).isZero();
         } finally {
             docker.unpauseContainerCmd(VALKEY.getContainerId()).exec();
         }
@@ -524,7 +524,7 @@ class QrServiceIT {
             }
         }
         assertThat(limited).as("el bucket por IP se agota antes de 201 pedidos").isPositive();
-        assertThat(meters.get("qr_rate_limited_total").tag("scope", "ip").counter().count()).isPositive();
+        assertThat(meters.get("switch.qr.rate_limited").tag("scope", "ip").counter().count()).isPositive();
     }
 
     /** Error HTTP comparable por codigo (para las aserciones). */

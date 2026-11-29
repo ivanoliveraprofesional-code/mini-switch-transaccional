@@ -308,6 +308,7 @@ services:
       # Rate limiting y jti de DPoP (ADR 0034): Valkey con TLS y el usuario ACL de qr-service.
       VALKEY_HOST: valkey
       VALKEY_PASSWORD: ${VALKEY_QR_PASSWORD:?}
+      QR_WALLET_IP_PER_MINUTE: ${QR_WALLET_IP_PER_MINUTE:-60}   # la etapa dast lo sube (ver scripts/pipeline.sh)
     volumes: ["./pki/qr-service:/run/secrets/tls:ro", "./pki/crl:/run/secrets/crl:ro"]
     ports: ["127.0.0.1:8092:8092"]   # API de wallet (token DPoP) y terminales (HTTPS con su certificado)
     depends_on:

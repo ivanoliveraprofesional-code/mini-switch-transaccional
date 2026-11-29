@@ -59,7 +59,7 @@ qr:
     issuer: ${WALLET_ISSUER:}
     jwk-set-uri: ${WALLET_JWKS_URI:}
     audience: qr-service
-    ip-per-minute: 60
+    ip-per-minute: ${QR_WALLET_IP_PER_MINUTE:60}
     create-per-minute: 10
     read-per-minute: 60
 

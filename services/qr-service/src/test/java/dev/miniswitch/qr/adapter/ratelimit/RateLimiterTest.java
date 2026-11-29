@@ -111,7 +111,7 @@ class RateLimiterTest {
         }
         assertThat(s.limiter().acquire("u", tresPorMinuto).allowed()).as("el local sigue limitando").isFalse();
         assertThat(calls).as("Valkey se probo una vez y despues no").hasValue(1);
-        assertThat(meters.get("qr_rate_limit_backend").gauge().value()).isZero();
+        assertThat(meters.get("switch.qr.rate_limit.backend").gauge().value()).isZero();
         assertThat(s.replay().firstUse("j", Duration.ofMinutes(2))).isTrue();
         assertThat(s.replay().firstUse("j", Duration.ofMinutes(2))).isFalse();
 
@@ -119,7 +119,7 @@ class RateLimiterTest {
         clock.ms += ResilientStores.RETRY_AFTER.toMillis();
         assertThat(s.limiter().acquire("u", tresPorMinuto).allowed()).as("Valkey otra vez").isTrue();
         assertThat(calls).hasValue(2);
-        assertThat(meters.get("qr_rate_limit_backend").gauge().value()).isEqualTo(1);
+        assertThat(meters.get("switch.qr.rate_limit.backend").gauge().value()).isEqualTo(1);
         assertThat(s.replay().firstUse("j", Duration.ofMinutes(2))).isTrue();
     }
 }

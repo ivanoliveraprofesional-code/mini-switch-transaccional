@@ -63,7 +63,8 @@ RUN mkdir -p /tmp/jrecheck \
 
 # 6) Layout final + entrenamiento de AppCDS con la misma JRE y las mismas rutas que en runtime.
 #    spring.context.exit=onRefresh: levanta el contexto y sale sin abrir puertos ni conectar a Kafka/Postgres.
-#    Las claves de VAULT_* y QR_TOKEN_KEY son aleatorias y solo viven en este RUN (no quedan en la imagen).
+#    Las claves de VAULT_* y QR_TOKEN_KEY son aleatorias y solo viven en este RUN (no quedan en la imagen); WALLET_*
+#    (ADR 0019) apunta a un dominio .invalid: el JWKS se baja recien con el primer token, nunca en el entrenamiento.
 #    switch.tls.enabled=false SOLO en este RUN: el entrenamiento no abre puertos ni tiene certificados (ADR 0018). En
 #    runtime el valor por defecto es true y sin material el servicio no arranca (falla cerrada).
 RUN mkdir -p /app \
@@ -71,6 +72,7 @@ RUN mkdir -p /app \
 WORKDIR /app
 RUN VAULT_KEK="$(head -c 32 /dev/urandom | base64)" VAULT_INDEX_KEY="$(head -c 32 /dev/urandom | base64)" \
     QR_TOKEN_KEY="$(head -c 32 /dev/urandom | base64)" \
+    WALLET_ISSUER=https://entrenamiento.invalid/realms/x WALLET_JWKS_URI=https://entrenamiento.invalid/jwks \
     /jre/bin/java -XX:ArchiveClassesAtExit=/app/app.jsa -XX:+UseZGC -XX:+ZGenerational \
                   -Dspring.context.exit=onRefresh -Dswitch.tls.enabled=false \
                   -Dspring.main.banner-mode=off -Dlogging.level.root=WARN -jar /app/app.jar \

@@ -27,7 +27,8 @@ Nada de código, configuraciones, nombres internos ni especificaciones de ningú
    `libs/kafka-spiffe-principal`), ACL por servicio. Postgres: certificado de base por rol (CN == rol) + contrasena,
    `verify-full`, solo TLS 1.3 (JDBC con `PemSslSocketFactory`). CRL de las CA en todo servidor que verifica clientes,
    recargado sin reiniciar. Si se reemplaza la request factory de un `RestClient`, usar `SwitchTls.httpRequestFactory`
-   o se pierde el mTLS.
+   o se pierde el mTLS. La wallet (sin certificado) se identifica con un access token del realm **ligado por DPoP**
+   (ADR 0019): nunca aceptar un `Bearer` ni confiar en el `walletId` de la URL sin el `wallet_id` del token.
 10. **Una terminal no ACTIVE no mueve dinero** (ADR 0030, teorema 9): en cuarentena (automatica, la levanta solo
    `svc/ops`) o revocada (humano, CRL, absorbente) el gateway corta y no rutea, y qr-service responde 403. El estado
    viaja por `terminal.status` (compactado) y se lee entero antes de aceptar terminales.
@@ -54,6 +55,7 @@ services/clearing-recon  clearing diario (M5): captura, cadena verificada y ancl
 libs/ledger-core       ledger de doble entrada + cadena de hash (v1 congelada + 16 cadenas v2, raiz Merkle, ADR 0033)
 tools/invariant-checker  invariantes de dinero I1-I6 (caos, carga)
 tools/load-generator, tools/chaos-runner  carga ISO 8583 y escenarios de caos contra el Compose (ADR 0031)
+tools/wallet-client    la wallet de prueba: FAPI 2.0 (PAR, PKCE, private_key_jwt, DPoP) contra Keycloak (ADR 0019)
 formal/                modelo Lean 4 + teoremas + ejecutable para tests basados en modelo
 e2e-tests/             tests de punta a punta (Kafka + 2 Postgres reales) y cobertura agregada
 observability/         dashboard Grafana (generado) y alertas Prometheus
@@ -92,5 +94,5 @@ corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo 
   el servicio no queda listo (readiness, HEALTHCHECK) hasta hacer sus primeros handshakes (spec preparacion-m4).
 
 ## Fuera de alcance por ahora
-Terraform y Helm: los arma el humano. OAuth/FAPI de la wallet,
-reverso parcial de una extraccion QR, contracargos (fuera del switch) y M6 (Terraform en aws-emulator + pentest).
+Terraform y Helm: los arma el humano. Reverso parcial de una extraccion QR, contracargos (fuera del switch) y M6
+(Terraform en aws-emulator + pentest).

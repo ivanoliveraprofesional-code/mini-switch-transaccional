@@ -58,7 +58,7 @@ crea el realm), proxies delante de `qr-service` (`X-Forwarded-For` de confianza:
 
 ## Rate limiting (ADR 0034)
 - Token bucket atómico en Valkey (script Lua): `ip` 60/min en `/v1/wallets/**`; `usuario` 10 creaciones/min y 60
-  consultas/min. Configurable (`qr.rate-limit.*`).
-- Respuesta 429 `{"error":"rate_limited"}` con `Retry-After`; métrica `qr_rate_limited_total{scope}` y alerta.
+  consultas/min. Configurable (`qr.wallet.*`).
+- Respuesta 429 `{"error":"rate_limited"}` con `Retry-After`; métrica `switch_qr_rate_limited_total{scope}` y alerta.
 - Valkey con TLS 1.3 y certificado de cliente (ADR 0018), usuario ACL propio de `qr-service` limitado a los
   comandos que usa.

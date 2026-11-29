@@ -15,10 +15,10 @@ memoria se multiplica por la cantidad de instancias.
    operación). Valkey es el fork de Redis con licencia BSD (Redis dejó de ser open source desde 7.4), mismo protocolo
    y mismo cliente.
 2. Dos niveles: **por IP** sobre todo `/v1/wallets/**`, antes de validar el token (lo barato primero); **por usuario**
-   (`sub` del token), después, con buckets separados para crear QR y para consultar. Valores en `qr.rate-limit.*`.
-3. Excedido: **429** `{"error":"rate_limited"}` con `Retry-After`, sin efecto; métrica `qr_rate_limited_total{scope}`.
+   (`sub` del token), después, con buckets separados para crear QR y para consultar. Valores en `qr.wallet.*` (`ip-per-minute`, `create-per-minute`, `read-per-minute`).
+3. Excedido: **429** `{"error":"rate_limited"}` con `Retry-After`, sin efecto; métrica `switch_qr_rate_limited_total{scope}`.
 4. **Valkey caído: buckets locales por instancia** (los límites siguen, menos estrictos con varias instancias),
-   métrica `qr_rate_limit_backend{state}` y alerta. No es un componente de consistencia: nunca bloquea dinero ni
+   métrica `switch_qr_rate_limit_backend` (1 = Valkey, 0 = local) y alerta. No es un componente de consistencia: nunca bloquea dinero ni
    decide un QR (eso sigue en Postgres, compare-and-set). Lo mismo para el `jti` de los proofs DPoP (ADR 0019).
 5. Valkey con **TLS 1.3 y certificado de cliente** de la PKI local (ADR 0018), usuario ACL `qr-service` con
    contraseña y solo los comandos que usa; sin persistencia (todo es de vida corta).

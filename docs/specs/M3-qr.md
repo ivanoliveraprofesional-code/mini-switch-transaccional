@@ -10,7 +10,8 @@
   `PENDING_VERIFICATION` y **no hay efecto en el ledger** hasta que la conciliación verifica el conteo (M5). Recién
   entonces el emisor acredita (0220).
 - Fuera de alcance: OAuth 2.1/FAPI de la wallet y mTLS de terminales (ADR 0018), rate limiting por usuario (Redis),
-  reverso parcial de una extracción QR.
+  reverso parcial de una extracción QR. Después: mTLS de terminales (ADR 0018); la wallet con FAPI 2.0 + DPoP y el
+  rate limiting en Valkey (spec `wallet-fapi-rate-limit.md`, ADR 0019 y 0034).
 
 ## Token y QR
 - Token = `base64url(session_id[16] ‖ expira_epoch_s[8] ‖ tag[16])`, donde
