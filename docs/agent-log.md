@@ -461,4 +461,4 @@ rumbo lo fijaba el diseño (§7.8: FAPI 2.0, PKCE, tokens de 5 min con DPoP, Key
   cambiarlo una vez fijado.
 - `ClearingEndToEndIT` con el emisor real: dos parciales (una por la terminal, otra por el journal) terminan con el
   cliente debitado solo por lo entregado y el archivo de clearing con 3.000 y 2.500.
-- Resultado (pipeline completo): RESULTADO_PENDIENTE
+- Resultado (pipeline completo): corrida 20261129-090258 (91 min), todas las etapas OK: 667 tests sin fallas, Sonar 89,8 % de cobertura sin hallazgos, Lean 55 teoremas (27 auditados), ZAP sin alertas de riesgo medio o alto, caos C1-C7 OK, carga 13,9 TPS y saturacion 24,2 TPS con 0 inesperados e invariantes I1-I6 OK.
