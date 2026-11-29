@@ -6,7 +6,9 @@ Probado de punta a punta en `SwitchEndToEndIT` (órdenes 9 y 10) y formalmente e
 - El SAF del gateway es durable (`gateway.saf-dir`: journal con fsync, recuperado al arrancar). SAF lleno o journal no
   escribible ⇒ 96: sin persistencia no se acusa.
 - **Reverso parcial** (campo 95, ADR 0025): el importe dispensado debe ser menor al autorizado; el emisor reduce el
-  hold (un trigger impide que crezca) en lugar de liberarlo entero.
+  hold (un trigger impide que crezca) en lugar de liberarlo entero. En una extraccion QR lo origina qr-service desde su
+  outbox cuando la terminal (o la conciliacion) informa menos que lo autorizado, antes de la captura
+  ([`qr-reverso-parcial.md`](../specs/qr-reverso-parcial.md)).
 - **Terminal no ACTIVE** (ADR 0030): sus 0420 se descartan, porque un reverso de una terminal comprometida podría
   liberar el hold de billetes que sí salieron. Los reversos que el gateway ya tenía en su SAF siguen su curso; lo
   abierto lo resuelve la conciliación del día (`DEBITO_SIN_DISPENSADO`).

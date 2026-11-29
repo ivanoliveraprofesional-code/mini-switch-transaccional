@@ -96,7 +96,7 @@ public final class QrService {
         String panToken = store.walletCard(walletId).orElseThrow(NotFoundException::new);
         Instant now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         QrSession s = new QrSession(UUID.randomUUID(), kind, walletId, panToken, amountMinor, currency, State.CREATED,
-                now, now.plus(settings.ttl()), null, null, null, null, null, null, null, null, null, null);
+                now, now.plus(settings.ttl()), null, null, null, null, null, null, null, null, null, null, null);
         tx.inTransaction(() -> {
             store.create(s);
             return null;
@@ -193,14 +193,20 @@ public final class QrService {
         };
     }
 
-    /** La terminal confirma si dispenso. Repetir la misma confirmacion es idempotente. */
+    /** La terminal confirma si dispenso (todo). Repetir la misma confirmacion es idempotente. */
     public QrSession dispense(String terminalId, UUID id, boolean dispensed) {
+        return dispense(terminalId, id, dispensed, null);
+    }
+
+    /**
+     * La terminal confirma cuanto dispenso (spec qr-reverso-parcial). {@code dispensedMinor} null = todo si
+     * {@code dispensed}; 0 = nada (reverso total); {@code 0 < d < importe} = en parte: la sesion cierra DISPENSED y se
+     * encola el reverso de la diferencia (campo 95 = d). Repetir la misma confirmacion es idempotente; otra distinta
+     * despues de cerrar es un conflicto.
+     */
+    public QrSession dispense(String terminalId, UUID id, boolean dispensed, Long dispensedMinor) {
         QrSession s = owned(terminalId, id);
-        State target = dispensed ? State.DISPENSED : State.REVERSED;
-        if (s.state() == target) {
-            return s;
-        }
-        return close(s, dispensed ? Event.DISPENSED : Event.NOT_DISPENSED);
+        return closeWithdrawal(s, dispensedAmount(s, dispensed, dispensedMinor));
     }
 
     /** La terminal informa el conteo de billetes del deposito. No hay efecto en el ledger hasta verificarlo. */
@@ -214,7 +220,8 @@ public final class QrService {
         }
         QrSession next = new QrSession(s.id(), s.kind(), s.walletId(), s.panToken(), s.amountMinor(), s.currency(),
                 State.PENDING_VERIFICATION, s.createdAt(), s.expiresAt(), s.terminalId(), s.stan(), s.localDate(),
-                s.localTime(), s.transmissionDateTime(), s.rrn(), s.authorizationId(), countedMinor, null, null);
+                s.localTime(), s.transmissionDateTime(), s.rrn(), s.authorizationId(), countedMinor, null, null,
+                null);
         apply(s, Event.COUNT, next, clock.instant(), null);
         return next;
     }
@@ -223,10 +230,21 @@ public final class QrService {
 
     /** Decision con evidencia (journal y arqueo de la terminal) sobre una sesion abierta. */
     public QrSession reconcile(UUID id, ReconciliationOutcome outcome, Long verifiedMinor) {
+        return reconcile(id, outcome, verifiedMinor, null);
+    }
+
+    /**
+     * Como {@link #reconcile(UUID, ReconciliationOutcome, Long)}; con DISPENSED, {@code dispensedMinor} es lo que el
+     * journal de la terminal dice que entrego (null = todo): con menos que lo autorizado se reversa la diferencia.
+     */
+    public QrSession reconcile(UUID id, ReconciliationOutcome outcome, Long verifiedMinor, Long dispensedMinor) {
         QrSession s = store.find(id).orElseThrow(NotFoundException::new);
+        if (dispensedMinor != null && (outcome != ReconciliationOutcome.DISPENSED || dispensedMinor <= 0)) {
+            throw new IllegalArgumentException("importe dispensado invalido");
+        }
         return switch (outcome) {
-            case DISPENSED -> s.state() == State.DISPENSED ? s : close(s, Event.DISPENSED);
-            case NOT_DISPENSED -> s.state() == State.REVERSED ? s : close(s, Event.NOT_DISPENSED);
+            case DISPENSED -> closeWithdrawal(s, dispensedAmount(s, true, dispensedMinor));
+            case NOT_DISPENSED -> closeWithdrawal(s, 0);
             case REJECTED -> s.state() == State.REJECTED ? s : close(s, Event.REJECT);
             case VERIFIED -> {
                 if (verifiedMinor == null || verifiedMinor <= 0) {
@@ -238,7 +256,7 @@ public final class QrService {
                 QrSession next = new QrSession(s.id(), s.kind(), s.walletId(), s.panToken(), s.amountMinor(),
                         s.currency(), State.CREDITED, s.createdAt(), s.expiresAt(), s.terminalId(), s.stan(),
                         s.localDate(), s.localTime(), s.transmissionDateTime(), s.rrn(), s.authorizationId(),
-                        s.countedMinor(), verifiedMinor, null);
+                        s.countedMinor(), verifiedMinor, null, null);
                 if (s.countedMinor() != null && !verifiedMinor.equals(s.countedMinor())) {
                     log.warn("deposito {}: verificado {} distinto del conteo de la terminal {}", s.id(), verifiedMinor,
                             s.countedMinor());
@@ -275,8 +293,47 @@ public final class QrService {
         State target = QrStateMachine.next(s.kind(), s.state(), event)
                 .orElseThrow(() -> new ConflictException("transicion no permitida desde " + s.state()));
         QrSession next = withState(s, target);
-        IssuerCommand.Type command = event == Event.NOT_DISPENSED ? IssuerCommand.Type.REVERSE : null;
+        apply(s, event, next, clock.instant(), null);
+        return next;
+    }
+
+    /** Lo que entrego la terminal, validado contra lo autorizado: 0 = nada, el importe = todo. */
+    private static long dispensedAmount(QrSession s, boolean dispensed, Long dispensedMinor) {
+        if (dispensedMinor == null) {
+            return dispensed ? s.amountMinor() : 0;
+        }
+        if (dispensedMinor < 0 || dispensedMinor > s.amountMinor() || (!dispensed && dispensedMinor > 0)) {
+            throw new IllegalArgumentException("importe dispensado invalido");
+        }
+        return dispensedMinor;
+    }
+
+    /**
+     * Cierra una extraccion autorizada con lo que entrego la terminal. Nada: REVERSED y reverso total. En parte:
+     * DISPENSED con {@code dispensedMinor} y reverso de la diferencia. Todo: DISPENSED. El reverso se encola en la
+     * misma transaccion que la transicion (el relay lo entrega; el hold no es capturable hasta el acuse).
+     */
+    private QrSession closeWithdrawal(QrSession s, long dispensed) {
+        Long partial = dispensed > 0 && dispensed < s.amountMinor() ? dispensed : null;
+        Event event;
+        if (dispensed == 0) {
+            event = Event.NOT_DISPENSED;
+        } else {
+            event = partial == null ? Event.DISPENSED : Event.PARTIALLY_DISPENSED;
+        }
+        State target = dispensed == 0 ? State.REVERSED : State.DISPENSED;
+        if (s.state() == target && java.util.Objects.equals(partial, s.dispensedMinor())) {
+            return s; // la misma confirmacion repetida
+        }
+        State to = QrStateMachine.next(s.kind(), s.state(), event)
+                .orElseThrow(() -> new ConflictException("transicion no permitida desde " + s.state()));
+        QrSession next = withDispensed(withState(s, to), partial);
+        IssuerCommand.Type command = event == Event.DISPENSED ? null : IssuerCommand.Type.REVERSE;
         apply(s, event, next, clock.instant(), command);
+        if (partial != null) {
+            log.info("sesion {} dispensada en parte ({} de {}): se encola el reverso de la diferencia", s.id(),
+                    partial, s.amountMinor());
+        }
         return next;
     }
 
@@ -304,7 +361,7 @@ public final class QrService {
         for (IssuerCommand c : due) {
             QrSession s = store.find(c.sessionId()).orElseThrow();
             IssuerPort.Outcome outcome = switch (c.type()) {
-                case REVERSE -> issuer.reverse(original(s).asReversal());
+                case REVERSE -> issuer.reverse(reversal(s));
                 case CREDIT -> issuer.credit(credit(s));
             };
             switch (outcome) {
@@ -352,6 +409,15 @@ public final class QrService {
         return new AuthorizationRequest("0200", "011000", new PanToken(s.panToken()),
                 Money.of(s.amountMinor(), s.currency()), s.transmissionDateTime(), s.stan(), s.localTime(),
                 s.localDate(), s.rrn(), settings.acquirerTerminal(), s.terminalId(), null);
+    }
+
+    /**
+     * 0420 de la extraccion. Dispensada en parte: con campo 95 = lo entregado, y el emisor libera solo la diferencia
+     * (spec M2, regla 3b). Mismo STAN y misma huella que la original: un reintento no libera dos veces.
+     */
+    AuthorizationRequest reversal(QrSession s) {
+        AuthorizationRequest r = original(s).asReversal();
+        return s.dispensedMinor() == null ? r : r.withReplacementAmount(s.dispensedMinor());
     }
 
     /** 0220 del deposito: por el importe verificado, no el declarado ni el contado. */
@@ -405,13 +471,21 @@ public final class QrService {
     private static QrSession with(QrSession s, State state, String terminal, String stan, String date, String time,
                                   String tdt, String rrn) {
         return new QrSession(s.id(), s.kind(), s.walletId(), s.panToken(), s.amountMinor(), s.currency(), state,
-                s.createdAt(), s.expiresAt(), terminal, stan, date, time, tdt, rrn, null, null, null, null);
+                s.createdAt(), s.expiresAt(), terminal, stan, date, time, tdt, rrn, null, null, null, null, null);
     }
 
     private static QrSession withAuth(QrSession s, State state, String authId, String code) {
         return new QrSession(s.id(), s.kind(), s.walletId(), s.panToken(), s.amountMinor(), s.currency(), state,
                 s.createdAt(), s.expiresAt(), s.terminalId(), s.stan(), s.localDate(), s.localTime(),
-                s.transmissionDateTime(), s.rrn(), authId, s.countedMinor(), s.verifiedMinor(), code);
+                s.transmissionDateTime(), s.rrn(), authId, s.countedMinor(), s.verifiedMinor(), code,
+                s.dispensedMinor());
+    }
+
+    private static QrSession withDispensed(QrSession s, Long dispensedMinor) {
+        return new QrSession(s.id(), s.kind(), s.walletId(), s.panToken(), s.amountMinor(), s.currency(), s.state(),
+                s.createdAt(), s.expiresAt(), s.terminalId(), s.stan(), s.localDate(), s.localTime(),
+                s.transmissionDateTime(), s.rrn(), s.authorizationId(), s.countedMinor(), s.verifiedMinor(),
+                s.responseCode(), dispensedMinor);
     }
 
     private static QrSession withState(QrSession s, State state) {

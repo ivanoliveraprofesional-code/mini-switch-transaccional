@@ -84,6 +84,7 @@ public final class Clients {
             Map<String, Object> body = new HashMap<>();
             body.put("outcome", d.outcome());
             body.put("verifiedMinor", d.verifiedMinor());
+            body.put("dispensedMinor", d.dispensedMinor());
             http.post().uri("/internal/v1/qr/sessions/{id}/reconciliation", d.sessionId())
                     .contentType(MediaType.APPLICATION_JSON).body(body).retrieve().toBodilessEntity();
         }

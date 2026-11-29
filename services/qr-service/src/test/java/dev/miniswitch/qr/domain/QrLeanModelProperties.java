@@ -56,7 +56,7 @@ class QrLeanModelProperties {
         Arbitrary<Event> any = Arbitraries.of(Event.values());
         // Sesgo hacia caminos validos: sin esto casi nunca se llega a DISPENSED o CREDITED.
         Arbitrary<Event> withdrawalPath = Arbitraries.of(Event.SCAN, Event.SCAN, Event.APPROVE, Event.DECLINE,
-                Event.UNKNOWN, Event.DISPENSED, Event.NOT_DISPENSED, Event.EXPIRE);
+                Event.UNKNOWN, Event.DISPENSED, Event.NOT_DISPENSED, Event.PARTIALLY_DISPENSED, Event.EXPIRE);
         Arbitrary<Event> depositPath = Arbitraries.of(Event.SCAN, Event.SCAN, Event.COUNT, Event.VERIFY,
                 Event.REJECT, Event.EXPIRE);
         Arbitrary<Scenario> withdrawal = Arbitraries.frequencyOf(Tuple.of(3, withdrawalPath), Tuple.of(1, any))
@@ -75,6 +75,10 @@ class QrLeanModelProperties {
             new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE)),
             new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE, Event.DISPENSED)),
             new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE, Event.NOT_DISPENSED)),
+            new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE, Event.PARTIALLY_DISPENSED)),
+            new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.APPROVE, Event.PARTIALLY_DISPENSED,
+                    Event.NOT_DISPENSED)),
+            new Scenario(Kind.DEPOSIT, List.of(Event.SCAN, Event.COUNT, Event.PARTIALLY_DISPENSED)),
             new Scenario(Kind.WITHDRAWAL, List.of(Event.SCAN, Event.DECLINE)),
             new Scenario(Kind.DEPOSIT, List.of(Event.SCAN, Event.COUNT)),
             new Scenario(Kind.DEPOSIT, List.of(Event.SCAN, Event.COUNT, Event.VERIFY)),
@@ -121,6 +125,7 @@ class QrLeanModelProperties {
             case UNKNOWN -> "unknown";
             case DISPENSED -> "dispensed";
             case NOT_DISPENSED -> "notDispensed";
+            case PARTIALLY_DISPENSED -> "partialDispensed";
             case COUNT -> "count";
             case VERIFY -> "verify";
             case REJECT -> "reject";

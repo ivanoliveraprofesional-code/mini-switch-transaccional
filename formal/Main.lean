@@ -27,7 +27,8 @@ def request (t stan fp a : Nat) (amt : Int) (mac pinOk : Bool) (keep : Int) : Re
 
 def parseQrEv : String → Option Qr.Ev
   | "scan" => some .scan | "approve" => some .approve | "decline" => some .decline | "unknown" => some .unknown
-  | "dispensed" => some .dispensed | "notDispensed" => some .notDispensed | "count" => some .count
+  | "dispensed" => some .dispensed | "notDispensed" => some .notDispensed | "partialDispensed" => some .partialDispensed
+  | "count" => some .count
   | "verify" => some .verify | "reject" => some .reject | "expire" => some .expire
   | _ => none
 

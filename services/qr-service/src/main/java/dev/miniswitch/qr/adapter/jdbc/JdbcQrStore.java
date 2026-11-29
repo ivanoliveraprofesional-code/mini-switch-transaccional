@@ -24,7 +24,7 @@ public class JdbcQrStore implements QrStore {
     private static final String COLUMNS = """
             id, kind, wallet_id, pan_token, amount_minor, currency, state, created_at, expires_at, terminal_id, stan,
             local_date, local_time, transmission_dt, rrn, authorization_id, counted_minor, verified_minor,
-            response_code""";
+            response_code, dispensed_minor""";
 
     private final JdbcClient db;
 
@@ -68,13 +68,14 @@ public class JdbcQrStore implements QrStore {
                         UPDATE qr_session SET state = :to, terminal_id = :terminal, stan = :stan, local_date = :date,
                                local_time = :time, transmission_dt = :tdt, rrn = :rrn, authorization_id = :auth,
                                counted_minor = :counted, verified_minor = :verified, response_code = :code,
-                               updated_at = :now
+                               dispensed_minor = :dispensed, updated_at = :now
                         WHERE id = :id AND state = :from
                           AND (CAST(:notExpired AS timestamptz) IS NULL OR expires_at > CAST(:notExpired AS timestamptz))""")
                 .param("to", u.state().name()).param("terminal", u.terminalId()).param("stan", u.stan())
                 .param("date", u.localDate()).param("time", u.localTime()).param("tdt", u.transmissionDateTime())
                 .param("rrn", u.rrn()).param("auth", u.authorizationId()).param("counted", u.countedMinor())
-                .param("verified", u.verifiedMinor()).param("code", u.responseCode()).param("now", ts(now))
+                .param("verified", u.verifiedMinor()).param("code", u.responseCode())
+                .param("dispensed", u.dispensedMinor()).param("now", ts(now))
                 .param("id", u.id()).param("from", from.name())
                 .param("notExpired", notExpiredAt == null ? null : ts(notExpiredAt)).update();
         if (rows == 1) {
@@ -156,7 +157,8 @@ public class JdbcQrStore implements QrStore {
                 instant(rs, "expires_at"), rs.getString("terminal_id"), rs.getString("stan"),
                 rs.getString("local_date"), rs.getString("local_time"), rs.getString("transmission_dt"),
                 rs.getString("rrn"), rs.getString("authorization_id"), rs.getObject("counted_minor", Long.class),
-                rs.getObject("verified_minor", Long.class), rs.getString("response_code"));
+                rs.getObject("verified_minor", Long.class), rs.getString("response_code"),
+                rs.getObject("dispensed_minor", Long.class));
     }
 
     private static Instant instant(ResultSet rs, String col) throws SQLException {

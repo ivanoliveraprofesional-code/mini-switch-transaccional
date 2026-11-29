@@ -80,8 +80,15 @@ public final class Model {
                                  Long amountMinor, String detail) {
     }
 
-    /** Decision sobre una sesion QR abierta, con la evidencia del reporte de la terminal. */
-    public record QrDecision(UUID sessionId, String outcome, Long verifiedMinor) {
+    /**
+     * Decision sobre una sesion QR abierta, con la evidencia del reporte de la terminal. {@code dispensedMinor}: una
+     * extraccion DISPENSED en parte (qr-service reversa la diferencia, spec qr-reverso-parcial); null = todo.
+     */
+    public record QrDecision(UUID sessionId, String outcome, Long verifiedMinor, Long dispensedMinor) {
+
+        public QrDecision(UUID sessionId, String outcome, Long verifiedMinor) {
+            this(sessionId, outcome, verifiedMinor, null);
+        }
     }
 
     /** Resultado del clearing del emisor. */

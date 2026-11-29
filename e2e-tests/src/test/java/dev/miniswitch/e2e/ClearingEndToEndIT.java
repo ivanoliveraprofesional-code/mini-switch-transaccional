@@ -255,10 +255,25 @@ class ClearingEndToEndIT {
                 Map.of("countedMinor", 30_000));
         assertThat(balance(ACCOUNT)).isEqualTo(100_000 - 10_000 - 5_000 - 7_000);
 
-        // 3) journal electronico de la terminal: dispenso el retiro y la primera QR; el deposito arqueado en 29.500
+        // 2b) reverso parcial (spec qr-reverso-parcial): una extraccion de 8.000 de la que la terminal informa que
+        // entrego 3.000 (P1), y otra de 6.000 que la terminal no confirmo y su journal dice 2.500 (P8)
+        var partialAtm = E2eTls.walletPost(w, qrBase, "/v1/wallets/" + WALLET + "/qr/withdrawals",
+                Map.of("amountMinor", 8_000, "currency", "032"));
+        var partialRecon = E2eTls.walletPost(w, qrBase, "/v1/wallets/" + WALLET + "/qr/withdrawals",
+                Map.of("amountMinor", 6_000, "currency", "032"));
+        for (var s : List.of(partialAtm, partialRecon)) {
+            post(qrAtm, "/v1/terminals/" + ATM + "/qr/scan", Map.of("qr", s.get("qr")));
+        }
+        post(qrAtm, "/v1/terminals/" + ATM + "/qr/sessions/" + partialAtm.get("sessionId") + "/dispense",
+                Map.of("dispensed", true, "dispensedMinor", 3_000));
+
+        // 3) journal electronico de la terminal: dispenso el retiro y la primera QR; el deposito arqueado en 29.500;
+        // las dos parciales con lo que entrego
         var lines = List.of(
                 Map.of("kind", "WITHDRAWAL", "stan", "000001", "amountMinor", 10_000),
                 Map.of("kind", "QR_WITHDRAWAL", "qrSession", dispensed.get("sessionId"), "amountMinor", 5_000),
+                Map.of("kind", "QR_WITHDRAWAL", "qrSession", partialAtm.get("sessionId"), "amountMinor", 3_000),
+                Map.of("kind", "QR_WITHDRAWAL", "qrSession", partialRecon.get("sessionId"), "amountMinor", 2_500),
                 Map.of("kind", "QR_DEPOSIT", "qrSession", deposit.get("sessionId"), "amountMinor", 29_500));
         reconAtm.put().uri("/v1/terminals/" + ATM + "/journal/" + today).body(Map.of("lines", lines)).retrieve()
                 .toBodilessEntity();
@@ -267,17 +282,18 @@ class ClearingEndToEndIT {
         JdbcClient reconDbClient = JdbcClient.create(new DriverManagerDataSource(E2eTls.jdbc(reconDb, "clearing-recon", "recon_owner"),
                 reconDb.getUsername(), reconDb.getPassword()));
         await().atMost(Duration.ofSeconds(60)).until(() -> reconDbClient
-                .sql("SELECT count(*) FROM event_store WHERE event_type = 'HoldPlaced'").query(Long.class).single() == 3);
+                .sql("SELECT count(*) FROM event_store WHERE event_type = 'HoldPlaced'").query(Long.class).single() == 5);
 
         // 5) corrida de clearing y conciliacion
         Map<?, ?> run = reconOps.post().uri("/internal/v1/clearing/" + today + "/run").retrieve().body(Map.class);
         assertThat(run.get("chainValid")).isEqualTo(true);
-        assertThat(run.get("qrDecisions")).isEqualTo(3);
+        assertThat(run.get("qrDecisions")).isEqualTo(4);
 
-        // la QR no dispensada se reverso ANTES de capturar: el cliente recupera esos 7.000
-        assertThat(((Map<?, ?>) run.get("capture")).get("captured")).isEqualTo(2);
-        assertThat(balance(ACCOUNT)).isEqualTo(100_000 - 10_000 - 5_000 + 29_500);
-        assertThat(balance("SYS-SETTLEMENT")).isEqualTo(15_000);
+        // la QR no dispensada se reverso ANTES de capturar: el cliente recupera esos 7.000; de las parciales, la
+        // diferencia (5.000 y 3.500): se captura solo lo entregado (P9)
+        assertThat(((Map<?, ?>) run.get("capture")).get("captured")).isEqualTo(4);
+        assertThat(balance(ACCOUNT)).isEqualTo(100_000 - 10_000 - 5_000 - 3_000 - 2_500 + 29_500);
+        assertThat(balance("SYS-SETTLEMENT")).isEqualTo(20_500);
         assertThat(balance("SYS-ATM-CASH")).isEqualTo(-29_500);
         assertThat(balance("SYS-HOLDS")).isZero();
         assertThat(ledger.sql("SELECT coalesce(sum(amount_minor), 0) FROM ledger_entry").query(Long.class).single())
@@ -285,15 +301,16 @@ class ClearingEndToEndIT {
 
         String file = Files.readString(clearingDir.resolve("clearing-" + today.toString().replace("-", "") + ".csv"));
         assertThat(file).contains("," + ATM + ",000001,CLR000000001," + token + ",", ",QRSRV001,")
-                .contains("TRAILER,count=2,total_minor=15000").doesNotContain("SIN_EVENTO");
+                .contains(",3000\n", ",2500\n")
+                .contains("TRAILER,count=4,total_minor=20500").doesNotContain("SIN_EVENTO");
 
         Map<?, ?> day = reconOps.get().uri("/internal/v1/clearing/" + today).retrieve().body(Map.class);
         assertThat((List<?>) day.get("exceptions")).isEmpty();
 
         // repetir no mueve plata
         reconOps.post().uri("/internal/v1/clearing/" + today + "/run").retrieve().body(Map.class);
-        assertThat(balance(ACCOUNT)).isEqualTo(114_500);
-        assertThat(balance("SYS-SETTLEMENT")).isEqualTo(15_000);
+        assertThat(balance(ACCOUNT)).isEqualTo(109_000);
+        assertThat(balance("SYS-SETTLEMENT")).isEqualTo(20_500);
     }
 
     private static int freePort() throws IOException {

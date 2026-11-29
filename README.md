@@ -18,10 +18,10 @@ agentes bajo diseño y revisión humana.
 | M0 | Repo, `CLAUDE.md`, imágenes endurecidas, **Compose completo** con observabilidad, **pipeline de verificación** de un comando, en paralelo y adaptativo a la máquina (`scripts/pipeline.sh`, ADR 0028) |
 | M1 | 0200/0210 + ledger + idempotencia + **PIN verificado en el CDE** (ADR 0024) |
 | M2 | Reversos 0420 totales y **parciales** (campo 95), SAF **durable** en el gateway, reverso antes que la original, **STIP** sin PIN con advices 0120 (ADR 0025) y acumulado compartido entre routers (ADR 0027) |
-| M3 | **QR** de un solo uso (EMVCo + HMAC), máquina de estados (teorema 4), saga con el emisor, depósitos verificados (ADR 0026) |
+| M3 | **QR** de un solo uso (EMVCo + HMAC), máquina de estados (teorema 4), saga con el emisor, depósitos verificados (ADR 0026), **reverso parcial** de una extracción dispensada en parte (campo 95, antes de la captura) |
 | M5 | **Clearing** (captura), verificación independiente y anclaje de la cadena, archivo, **conciliación tripartita**, purga de idempotencia |
 | Seguridad | **mTLS** en todo el tráfico (ADR 0018): identidad SPIFFE por CA (servicios y terminales), allowlist por operación; **Kafka** con certificado + SCRAM del mismo servicio y ACL; **Postgres** con certificado por rol + contraseña, `verify-full`; **CRL** recargado sin reiniciar. **Terminal comprometida** (ADR 0030): detector D1–D6, cuarentena automática compartida por Kafka, revocación humana |
-| Lean | **54 teoremas** (26 principales auditados con `#print axioms`), ninguno con `sorryAx`; Java == Lean por tests basados en modelo (emisor, QR y estado de terminales) |
+| Lean | **55 teoremas** (27 principales auditados con `#print axioms`), ninguno con `sorryAx`; Java == Lean por tests basados en modelo (emisor, QR y estado de terminales) |
 | Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (31 paneles) y 26 alertas |
 | Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13; broker Kafka 4.3.0 endurecido |
 | M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo, limitado por el `fsync` del disco |
@@ -131,7 +131,7 @@ flowchart LR
 | captura | La captura no cambia saldos de clientes; un reverso sin hold no mueve dinero |
 | 9 Terminal | REVOKED es absorbente; una terminal revocada no mueve dinero nunca más; en cuarentena no lo mueve hasta el release |
 
-`#print axioms` de los 26 principales: ninguno depende de `sorryAx`.
+`#print axioms` de los 27 principales: ninguno depende de `sorryAx`.
 
 ### Contenedores
 Un `Dockerfile` multi-etapa para los servicios y otro para el broker Kafka (`docker buildx bake` construye los 7).
@@ -192,12 +192,12 @@ hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba e
 
 En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
 
-1. **Reverso parcial de una extracción QR**, antes de M6 (decisión del humano). Contracargos y devoluciones de
-   `DEBITO_SIN_DISPENSADO` quedan fuera del switch.
-2. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
+1. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
    certificados y S3 con object lock para el archivo de clearing; pentest final desde ARTEX y write-up.
-3. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
+2. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
    por SHA.
+
+Contracargos y devoluciones de `DEBITO_SIN_DISPENSADO` quedan fuera del switch.
 
 ## Requisitos y build
 - JDK 21, Docker (Testcontainers). Maven no hace falta: `./mvnw` (o `mvnw.cmd` en Windows).

@@ -35,7 +35,9 @@
 | `LEDGER_INVALIDO` | la cadena de hash no verifica o un ancla cambió | manipulación retroactiva del ledger |
 
 Las sesiones QR AUTHORIZED se cierran como DISPENSED si el reporte las incluye y NOT_DISPENSED (reverso) si la
-terminal reportó y no están. Los depósitos PENDING_VERIFICATION se acreditan por el importe del arqueo del
+terminal reportó y no están. Si el reporte dice menos que lo autorizado, DISPENSED con `dispensedMinor`: qr-service
+reversa la diferencia antes de la captura (spec `qr-reverso-parcial.md`) y no queda `DISPENSADO_PARCIAL`; si dice más,
+`DISPENSADO_SIN_DEBITO` por el exceso. Los depósitos PENDING_VERIFICATION se acreditan por el importe del arqueo del
 reporte (VERIFIED) o se rechazan si la terminal reportó 0 o no los incluye.
 
 ## API (clearing-recon)
