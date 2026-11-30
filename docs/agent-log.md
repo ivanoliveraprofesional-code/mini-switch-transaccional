@@ -556,3 +556,21 @@ disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en 
   tests (725 tests sin fallas), sonar (quality gate OK, cobertura 88,9 %, 0 bugs, 0 vulnerabilidades, 0 code smells)
   y aws (S1-S9, destroy verificado en 7 min) (20261130-142804). Caos y carga no se corrieron en esta sesion (M6b no
   toca el Compose ni los servicios).
+
+## 2026-11-30 — Sesión 16: alcance final y auditoría antes de publicar
+
+**Pedido humano:** "la medida está bien, solo que quede bien claro que es por el disco i/o"; el pentest lo resuelve
+aparte; descartar la métrica de código agente vs. humano, Dependabot, AWS real, contracargos y demos grabadas; subir el
+repo a un remoto nuevo en GitHub, antes revisando que no haya nada comprometido en ningún commit. Rama
+`docs/alcance-final`.
+
+- Alcance y carga en `README.md`, `CLAUDE.md`, el diseño y la arquitectura: el techo de 22–26 TPS queda atribuido al
+  I/O del disco con la medición que lo sostiene (`fdatasync` de 61 ms en el HDD de Docker, ADR 0033).
+- Auditoría del historial completo (109 commits, 536 archivos que alguna vez estuvieron en git), sin confiar en las
+  excepciones previas: gitleaks sin `.gitleaksignore` y con `--ignore-gitleaks-allow` (5 hallazgos: dos nombres de
+  algoritmo de clave, dos claves fijas de test obvias y el alfabeto del campo 38: falsos positivos); búsqueda propia de
+  claves privadas, tokens de AWS/GitHub/Slack/OpenAI, emails, rutas personales, IPs públicas (solo rangos de
+  documentación RFC 5737 y una versión de snappy), PAN con Luhn válido (solo tarjetas de prueba públicas), nombres de
+  entidades del rubro y marcas de confidencialidad, y los mensajes de commit. Ningún `.env`, clave, estado de
+  Terraform ni configuración local entró nunca a git. **Ningún commit compromete nada; no hubo que borrar ninguno.**
+  El único dato personal expuesto es el email de autor de los commits (decisión del humano antes de publicar).
