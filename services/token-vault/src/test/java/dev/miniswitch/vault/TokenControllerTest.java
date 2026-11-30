@@ -37,13 +37,13 @@ class TokenControllerTest {
 
     /** Con una allowlist de destokenizacion de prueba, para ejercitar el resto de las reglas. */
     MockMvc mvc(int perSecond) {
-        return MockMvcBuilders.standaloneSetup(new TokenController(vault, new VaultProperties("k1", null, null, perSecond),
+        return MockMvcBuilders.standaloneSetup(new TokenController(vault, new VaultProperties("k1", null, null, null, perSecond),
                 meters, CALLERS, java.util.Set.of(dev.miniswitch.tls.PeerIdentity.service("acquirer-gateway")))).build();
     }
 
     /** La configuracion real: nadie puede destokenizar por HTTP. */
     MockMvc productionMvc() {
-        return MockMvcBuilders.standaloneSetup(new TokenController(vault, new VaultProperties("k1", null, null, 50),
+        return MockMvcBuilders.standaloneSetup(new TokenController(vault, new VaultProperties("k1", null, null, null, 50),
                 meters, CALLERS)).build();
     }
 

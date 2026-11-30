@@ -13,4 +13,9 @@ public interface KeyEncryptionService {
     byte[] wrap(byte[] dek);
 
     byte[] unwrap(String keyId, byte[] wrappedDek);
+
+    /** Si este servicio desenvuelve un registro con este {@code kek_id} (por defecto, solo el suyo). */
+    default boolean handles(String keyId) {
+        return keyId().equals(keyId);
+    }
 }

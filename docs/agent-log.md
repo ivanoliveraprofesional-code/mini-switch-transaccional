@@ -462,3 +462,50 @@ rumbo lo fijaba el diseño (§7.8: FAPI 2.0, PKCE, tokens de 5 min con DPoP, Key
 - `ClearingEndToEndIT` con el emisor real: dos parciales (una por la terminal, otra por el journal) terminan con el
   cliente debitado solo por lo entregado y el archivo de clearing con 3.000 y 2.500.
 - Resultado (pipeline completo): corrida 20261129-090258 (91 min), todas las etapas OK: 667 tests sin fallas, Sonar 89,8 % de cobertura sin hallazgos, Lean 55 teoremas (27 auditados), ZAP sin alertas de riesgo medio o alto, caos C1-C7 OK, carga 13,9 TPS y saturacion 24,2 TPS con 0 inesperados e invariantes I1-I6 OK.
+
+## 2026-11-29 — Sesión 14: M6a, adaptadores AWS y Terraform en aws-emulator
+
+**Pedido humano:** "hacé el a), pero ¿por qué no podés hacerlo con Terraform? Si necesitás instalarlo, siempre al
+disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en eso"). Rama `feat/m6-aws`. Spec
+`M6-aws.md` (A1–A11), ADR 0035 (propuesto).
+
+- Por qué no Terraform antes: solo por la regla de `CLAUDE.md` ("Terraform y Helm: los arma el humano"); con el OK
+  del humano el agente escribe el Terraform, y después aclaró que Helm también ("tanto terraform como helm son
+  tuyos"). El humano aceptó el ADR 0035 completo. Terraform 1.17.2 en `D:\terraform`
+  (checksum verificado), providers en `D:\terraform\plugin-cache`.
+- aws-emulator 1.0.826 (oficial de AWS, CC0) en Docker desde el RPM, con la telemetría apagada. Spike antes de la
+  spec: KMS, S3 Object Lock, ACM Private CA y Secrets Manager andan.
+- **KEK del vault en KMS** (contexto `purpose=token-vault-dek`, sin fallback local), migración por `kek_id`.
+  **Archivo de clearing en S3** con COMPLIANCE + SSE-KMS; sin el lock clearing-recon no arranca. **Certificados de
+  ACM Private CA** con las mismas identidades SPIFFE (la clave se genera en local). **`X-Forwarded-*` solo desde el
+  ALB** (CIDR de confianza) para el rate limiting y el `htu` de DPoP. **Keycloak con Postgres** por TLS con certificado.
+- **Terraform** (32 recursos) con secretos efímeros + write-only (no quedan en el estado). `scripts/aws.sh` / etapa
+  `aws`: apply, plan sin cambios, certificados, smoke S1–S4 asumiendo el rol de cada tarea, destroy.
+- Hallazgos (todos con su test):
+  - El emulador **evalúa las políticas de KMS y de IAM de los roles**, contra lo que decía el diseño (§5, corregido):
+    los smoke tests prueban mínimo privilegio real (sin el rol o con otro contexto, KMS niega; el rol de la
+    conciliación escribe pero no lee).
+  - S3 Control no llega al emulador y el provider ≥ 6.23 lee los tags por ahí: `skip_credentials_validation` +
+    `skip_requesting_account_id` solo en el emulador.
+  - ACM Private CA no escribe el CRL con el ACL por defecto en un bucket sin ACL: `BUCKET_OWNER_FULL_CONTROL` (igual
+    en AWS).
+  - pgjdbc (el de Keycloak) exige la clave del cliente en PKCS#8 DER y 0600 (o 0640 de root): un entrypoint la copia
+    a tmpfs.
+  - Ni Terraform con `force_destroy` borra un bucket con versiones en COMPLIANCE: `aws.sh` lo verifica.
+  - Trivy pidió CMK para S3: el archivo de clearing pasa a SSE-KMS; el CRL queda en SSE-S3 (es público por diseño,
+    con la excepción justificada en el código). Trivy 0.59.1 no entiende `ephemeral` y saltea `secrets.tf`.
+- Primera corrida completa (20261129-164929): 12 de 15 etapas OK (697 tests, aws OK, caos 7/7). Fallaron:
+  - **secretos**: falso positivo de gitleaks (el nombre del algoritmo de clave EC P-256 de la CA en Terraform), en
+    `.gitleaksignore` con su huella; en la segunda corrida, lo mismo con los comentarios que citaban esa linea.
+  - **sonar**: un `SecureRandom` por llamada (`AwsSmoke`), un directorio temporal en el tmp del sistema
+    (`AwsEmulator`, ahora bajo `target/`) y un record con `byte[]` (`TrustedProxyFilter.Cidr`, ahora `InetAddress`).
+  - **carga**: la conciliacion despues de la saturacion dio INTERNAL: un hold de la captura espero el lock de la
+    cabeza de su cadena mas que el timeout de la transaccion (5 s, disco cargado) y **un hold tiraba la corrida
+    entera**. `ClearingService` reintenta un hold ante una falla transitoria de la base (hasta 3 intentos; la
+    transaccion se deshizo y la captura es idempotente, 8a). Test: `CaptureTest` k9.
+- Resultado (pipeline completo, corrida 20261129-183050, 94 min): 14 de 15 etapas OK con el codigo final: 705 tests
+  sin fallas, Lean 55 teoremas, Sonar quality gate OK (cobertura 89,0 %, 0 bugs, 0 vulnerabilidades, 0 code smells),
+  Trivy y Semgrep sin hallazgos, ZAP sin alertas de riesgo medio o alto, **aws OK** (apply, plan sin cambios, S1-S4,
+  destroy), caos 7/7, carga 14,0 TPS y saturacion 24,8 TPS con 0 inesperados e I1-I6. La etapa secretos fallo por
+  los comentarios que citaban el falso positivo; corregido en el commit siguiente (solo docs y `.gitleaksignore`) y
+  re-corrida sola: OK.

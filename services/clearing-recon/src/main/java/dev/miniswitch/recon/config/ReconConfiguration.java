@@ -6,6 +6,7 @@ import dev.miniswitch.api.Topics;
 import dev.miniswitch.recon.adapter.Clients;
 import dev.miniswitch.recon.adapter.JdbcLedgerReader;
 import dev.miniswitch.recon.adapter.JdbcReconStore;
+import dev.miniswitch.recon.adapter.S3FileSink;
 import dev.miniswitch.recon.domain.DailyClearing;
 import dev.miniswitch.recon.domain.Ports;
 import dev.miniswitch.recon.domain.Reconciler;
@@ -95,9 +96,24 @@ public class ReconConfiguration {
         return new Clients.HttpQrClient(http.baseUrl(url).build());
     }
 
+    /**
+     * Destino del archivo: S3 con Object Lock si hay bucket (M6, ADR 0035; sin Object Lock COMPLIANCE no arranca),
+     * si no un directorio local.
+     */
     @Bean
-    Ports.FileSink fileSink(@Value("${recon.clearing.dir:/var/lib/mini-switch/clearing}") String dir) {
-        return new Clients.DirectoryFileSink(Path.of(dir));
+    public Ports.FileSink fileSink(@Value("${recon.clearing.dir:/var/lib/mini-switch/clearing}") String dir,
+                            @Value("${recon.clearing.s3-bucket:}") String bucket,
+                            @Value("${switch.aws.region:us-east-1}") String region,
+                            @Value("${switch.aws.endpoint:}") String endpoint,
+                            @Value("${switch.aws.ca-bundle:}") String caBundle) {
+        if (bucket.isBlank()) {
+            return new Clients.DirectoryFileSink(Path.of(dir));
+        }
+        var sink = new S3FileSink(dev.miniswitch.aws.AwsClients.of(region, endpoint, caBundle).s3(), bucket);
+        int days = sink.verify();
+        log.info("archivo de clearing en s3://{}/{} (Object Lock COMPLIANCE, {} dias)", bucket, S3FileSink.PREFIX,
+                days);
+        return sink;
     }
 
     @Bean

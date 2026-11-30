@@ -26,7 +26,7 @@ agentes bajo diseño y revisión humana.
 | Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13; broker Kafka 4.3.0 endurecido |
 | M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo, limitado por el `fsync` del disco |
 | Wallet | **OAuth 2.1 / FAPI 2.0** con Keycloak (PAR, PKCE, `private_key_jwt`), access token de 5 min **ligado por DPoP**, una wallet por token y scope por operación (ADR 0019); **rate limiting** por IP y por usuario en Valkey con respaldo local (ADR 0034) |
-| M6 | No empezado: Terraform en aws-emulator, pentest y write-up. Ver [Qué falta](#qué-falta) |
+| M6 | **Adaptadores AWS** (ADR 0035) contra aws-emulator: KEK del vault en **KMS**, archivo de clearing en **S3 con Object Lock COMPLIANCE** (sin él no arranca), certificados de **ACM Private CA**, `X-Forwarded-*` solo desde el ALB, Keycloak con Postgres; **Terraform** de esos recursos y etapa `aws` (apply, plan sin cambios, smoke con los roles de las tareas, destroy). Falta M6b (ECS, RDS, MSK, ALB) |
 
 Todas las specs y los 17 ADRs están **aceptados por el humano**.
 Operación local, demo y pipeline: [docs/operacion-local.md](docs/operacion-local.md).
@@ -171,19 +171,21 @@ Detalle en [`docs/observabilidad.md`](docs/observabilidad.md) y [ADR 0022](docs/
 
 ## Resultados de las pruebas
 
-Última corrida de `scripts/pipeline.sh` completo (2026-11-28, 65 min, las 12 etapas en verde):
+Última corrida de `scripts/pipeline.sh` completo (2026-11-29, 94 min, 15 etapas; secretos re-corrida aparte):
 
 | Etapa | Resultado |
 |---|---|
 | secretos (gitleaks) | sin secretos en el historial |
-| lean | 48 teoremas, ninguno con `sorryAx` |
-| tests (`mvnw verify`) | 539 tests, 0 fallas: unit, propiedades (jqwik), Java == Lean, Testcontainers, 5 suites E2E, corpus de fuzzing; piso de cobertura por módulo |
+| lean | 55 teoremas, ninguno con `sorryAx` |
+| tests (`mvnw verify`) | 705 tests, 0 fallas: unit, propiedades (jqwik), Java == Lean, Testcontainers (incluido aws-emulator), E2E, corpus de fuzzing; piso de cobertura por módulo |
 | sast (Semgrep) | 0 hallazgos (reglas públicas + invariantes propias) |
-| sonar | quality gate OK: cobertura 89,9 % (código nuevo 88,1 %), 0 bugs, 0 vulnerabilidades, 0 hotspots, duplicación 0,1 % |
-| dependencias, config, imagenes (Trivy) | 0 CVE altas o críticas con parche en POM, JAR, Dockerfile/Compose y las 7 imágenes |
+| sonar | quality gate OK: cobertura 89,0 %, 0 bugs, 0 vulnerabilidades, 0 hotspots, 0 code smells, duplicación 0,1 % |
+| dependencias, config, imagenes (Trivy) | 0 altas o críticas con parche en POM, JAR, Dockerfile/Compose, Terraform y las imágenes |
 | fuzz (Jazzer) | framing, parser 8583 y procesador del gateway sin hallazgos nuevos |
-| dast | Compose desde cero + demo (3 retiros aprobados, QR y clearing); ZAP baseline 67 PASS; ZAP activo sobre las 7 combinaciones API/identidad sin alertas de riesgo medio o alto |
-| faraday | 19 reportes consolidados en un workspace por corrida |
+| dast | Compose desde cero + demo; ZAP baseline 67 PASS; ZAP activo sobre las 7 combinaciones API/identidad sin alertas de riesgo medio o alto |
+| aws | aws-emulator limpio: `terraform apply` (32 recursos), plan sin cambios, smoke S1–S4 con los roles de las tareas, destroy |
+| caos, carga | C1–C7 OK; regresión 14,0 TPS y saturación 24,8 TPS con 0 inesperados e invariantes I1–I6 |
+| faraday | 20 reportes consolidados en un workspace por corrida |
 
 Hallazgos de las pruebas, con su test de regresión, en [`docs/agent-log.md`](docs/agent-log.md) (p. ej. el MAC en
 hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba el límite diario, un RRN con U+FFFF).
@@ -192,8 +194,8 @@ hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba e
 
 En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
 
-1. **M6**: Terraform en aws-emulator (a cargo del humano) con KMS para la KEK del vault, CA privada para los
-   certificados y S3 con object lock para el archivo de clearing; pentest final desde ARTEX y write-up.
+1. **M6b**: el resto del despliegue en el mismo Terraform (ECS, RDS, MSK, ElastiCache, ALB/NLB, Cloud Map) y Helm. Después
+   (decisión del humano): pentest desde ARTEX y write-up.
 2. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
    por SHA.
 

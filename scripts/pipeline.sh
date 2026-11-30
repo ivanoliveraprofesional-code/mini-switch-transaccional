@@ -36,6 +36,8 @@
 #   fuzz          Jazzer (guiado por cobertura) sobre el framing, el parser ISO 8583 y el procesador del gateway
 #   dast          entorno Compose desde cero, demo de humo, OWASP ZAP baseline (pasivo) y escaneo ACTIVO de todas las
 #                 APIs HTTP con su OpenAPI y el certificado de cliente de la identidad que cada una permite
+#   aws           M6 (ADR 0035): aws-emulator limpio, terraform apply + plan sin cambios, certificados de ACM Private
+#                 CA y smoke tests S1-S4 con los adaptadores de los servicios, terraform destroy (scripts/aws.sh)
 #   faraday       consolida los reportes de todas las etapas en un workspace de Faraday por corrida
 #
 # Etapas APARTE (spec M4, ADR 0031): no entran en la corrida completa; se piden por nombre, p. ej.
@@ -50,14 +52,16 @@ cd "$(dirname "$0")/.."
 # conversion de rutas del classpath.
 docker() { MSYS_NO_PATHCONV=1 command docker "$@"; }
 
-ETAPAS=(secretos lean compilar tests sast sonar dependencias config imagenes fuzz dast faraday)
+ETAPAS=(secretos lean compilar tests sast sonar dependencias config imagenes fuzz dast aws faraday)
 ETAPAS_APARTE=(caos carga)
 # Dependencias. ORDEN: solo esperar (no se pisan). DATO: necesita lo que produce (si fallo, se omite).
 declare -A ORDEN=( [tests]="lean compilar" [sonar]="tests" [fuzz]="compilar tests sonar" [faraday]="*"
                    [caos]="imagenes dast" [carga]="imagenes dast caos" )
-declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" [caos]="compilar" )
+declare -A DATO=( [imagenes]="compilar" [dast]="imagenes" [dependencias]="compilar" [carga]="compilar" [caos]="compilar"
+                  [aws]="compilar" )
 # RAM aproximada de cada etapa en GB (medida en esta maquina; las que no estan: 1).
-declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=9 [faraday]=2 [carga]=11 [caos]=9 )
+declare -A PESO=( [compilar]=2 [tests]=6 [sonar]=3 [imagenes]=4 [fuzz]=2 [dast]=9 [faraday]=2 [carga]=11 [caos]=9
+                  [aws]=2 )
 # CPU: las etapas que miden contra el reloj (la demo de dast, los escenarios de caos, la carga) no comparten la maquina
 # con las que la saturan (tests, sonar, Jazzer). Con Keycloak y Valkey en el Compose, superpuestas daban 91 por
 # lentitud y no por un defecto. Solo se bloquea el arranque (nunca una espera circular).
@@ -417,6 +421,15 @@ etapa_dast() {
   cat "$OUT"/zap/nota-*.txt
   for e in "$OUT"/zap/rc-*.txt; do [[ "$(cat "$e")" == 0 ]] || rc=1; done
   rm -f "$OUT"/zap/nota-*.txt "$OUT"/zap/rc-*.txt "$OUT"/zap/*.p12
+  return $rc
+}
+
+# M6 (ADR 0035): Terraform contra aws-emulator y smoke tests; el detalle en aws.log.
+etapa_aws() {
+  bash scripts/aws.sh > "$OUT/aws.log" 2>&1
+  local rc=$?
+  grep -E "^(aws-emulator|Apply complete|plan sin cambios|destroy:)|^    (OK|FALLA) |^(SMOKE|AWS) " "$OUT/aws.log"     | sed 's/^/    /'
+  [[ $rc -eq 0 ]] || tail -15 "$OUT/aws.log"
   return $rc
 }
 

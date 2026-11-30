@@ -37,4 +37,8 @@ Spec: `docs/specs/M3-qr.md`; ADR 0026.
 - Reverso parcial (spec `qr-reverso-parcial.md`): evento `PARTIALLY_DISPENSED` (AUTHORIZED → DISPENSED, sin estado
   nuevo) con `dispensed_minor`; el mismo comando `REVERSE` del outbox lleva el campo 95. El trigger ata
   `dispensed_minor` (rango, solo DISPENSED, no cambia). Tests P1-P11 en `QrServiceTest`/`QrServiceIT`.
-- Pendiente: `X-Forwarded-For` de confianza y el `htu` publico detras del ALB (M6).
+- Detras del ALB (M6, ADR 0035): `adapter/web/TrustedProxyFilter` (solo `/v1/wallets/**`, antes de Spring Security).
+  `X-Forwarded-For/Proto/Port` valen solo desde un CIDR de `qr.trusted-proxies` (vacio = ninguno): IP del rate limiting
+  = la primera desde la derecha que no es proxy; `htu` del proof = URL publica. No usar
+  `server.forward-headers-strategy` (Tomcat confia en todas las redes privadas). Tests: `TrustedProxyFilterTest` (A8),
+  `QrServiceIT` m6_a9.

@@ -99,6 +99,27 @@ la meta (500 TPS, p99 < 300 ms) (decisión del humano). En esta máquina el tech
   se cortan sus conexiones). Para que vuelva a operar: borrar `pki/ATM00002`, `scripts/dev-pki.sh` (certificado nuevo)
   y release. Un servicio: `scripts/revoke-terminal.sh --service <nombre>`.
 
+## AWS en el emulador (M6, ADR 0035)
+
+`scripts/aws.sh` (etapa `aws` del pipeline, ~2 min): aws-emulator 1.0.826 limpio en Docker
+(`deploy/aws-emulator/Dockerfile`, telemetría apagada, solo `127.0.0.1`), `terraform apply` de `deploy/terraform`
+(workspace `emulator`), un segundo `plan` que tiene que dar sin cambios, los certificados de ACM Private CA
+(`scripts/aws-pki.sh`, en `target/aws/pki`) y los smoke tests:
+
+| | Verifica |
+|---|---|
+| S1 | La KEK del vault envuelve y desenvuelve con el rol del vault; sin el rol, o con otro contexto de cifrado, KMS niega |
+| S2 | El archivo de clearing (como el rol de la conciliación) queda en COMPLIANCE, con SHA-256 y SSE-KMS; el rol no lo lee y nadie borra la versión |
+| S3 | Cada certificado tiene su identidad SPIFFE para `switch-tls` y el CRL de las dos CA es vigente |
+| S4 | Los secretos de Secrets Manager existen (escritos write-only: no están en el estado) |
+
+Al final `terraform destroy`: todo se borra salvo el bucket de clearing con versiones retenidas (COMPLIANCE), y eso
+también se verifica. Terraform >= 1.11 en el `PATH` (en esta máquina `D:\terraform`, con la caché de providers en
+`D:\terraform\plugin-cache`).
+
+Para usar los adaptadores sin el script: `AWS_ENDPOINT_URL`, `AWS_CA_BUNDLE` y las credenciales del emulador, más
+`VAULT_KMS_KEY_ALIAS` (token-vault), `RECON_CLEARING_BUCKET` (clearing-recon) y `QR_TRUSTED_PROXIES` (qr-service).
+
 ## CI
 
 `.github/workflows/ci.yml` (para cuando el repo tenga remoto) y `scripts/ci.sh` (subconjunto del pipeline):

@@ -122,7 +122,10 @@ public class IssuerConfiguration {
     @Bean
     dev.miniswitch.issuer.domain.ClearingService clearingService(IssuerStore store, AuthorizationEngine engine) {
         return new dev.miniswitch.issuer.domain.ClearingService(store, engine,
-                dev.miniswitch.issuer.domain.ClearingService.DEFAULT_PARALLELISM);
+                dev.miniswitch.issuer.domain.ClearingService.DEFAULT_PARALLELISM,
+                // lock no conseguido, timeout de la sentencia o de la transaccion, serializacion: se reintenta
+                e -> e instanceof org.springframework.dao.TransientDataAccessException
+                        || e instanceof org.springframework.transaction.TransactionTimedOutException);
     }
 
     /** Purga diaria de idempotencia (M5). La base solo acepta 300-360 dias: la clave usa MMDD y se repite cada anio. */

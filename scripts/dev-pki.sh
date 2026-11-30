@@ -17,22 +17,9 @@ export MSYS_NO_PATHCONV=1   # Git Bash en Windows: que no convierta "/CN=..." en
 cd "$(dirname "$0")/.."
 out=deploy/compose/pki
 domain=mini-switch.local
-services=(token-vault issuer-authorizer switch-router acquirer-gateway qr-service clearing-recon demo-provisioner ops
-  kafka kafka-admin postgres-issuer postgres-vault postgres-qr postgres-recon postgres-router keycloak valkey)
-terminals=(ATM00001 ATM00002)
-# Terminales de la carga (spec M4): CARGA_TERMINALES=n agrega CARGA001..CARGAnnn (tools/load-generator, LoadCards).
-for ((n = 1; n <= ${CARGA_TERMINALES:-0}; n++)); do terminals+=("$(printf 'CARGA%03d' "$n")"); done
-# Una terminal por escenario de caos (spec M4): CAOS0001..CAOS0007 (tools/chaos-runner).
-for n in 1 2 3 4 5 6 7; do terminals+=("CAOS000$n"); done
-# Roles de base de cada servicio (los mismos nombres que crean los scripts de deploy/compose/postgres y el Compose).
-declare -A db_roles=(
-  [issuer-authorizer]="issuer_app issuer_owner"
-  [clearing-recon]="recon_ro recon_app recon_owner"
-  [token-vault]="vault_owner"
-  [switch-router]="router_app router_owner"
-  [qr-service]="qr_app qr_owner"
-  [demo-provisioner]="issuer_owner qr_owner"
-)
+# Identidades (servicios, terminales, roles de base): las mismas que scripts/aws-pki.sh.
+# shellcheck source=scripts/pki-identities.sh
+source scripts/pki-identities.sh
 umask 077
 mkdir -p "$out/ca" "$out/crl"
 
@@ -70,6 +57,9 @@ leaf() {
     -days "$days" -out "$dir/cert.pem" -extfile "$dir/ext.cnf" 2>/dev/null
   rm -f "$dir/req.csr" "$dir/ext.cnf"
   cat "$dir/key.pem" "$dir/cert.pem" > "$dir/bundle.pem"   # Kafka (keystore PEM): clave + cadena en un archivo
+  # pgjdbc sin PemSslSocketFactory (Keycloak) lee la clave del cliente en PKCS#8 DER
+  openssl pkcs8 -topk8 -nocrypt -outform DER -in "$dir/key.pem" -out "$dir/key.pk8"
+  chmod 0644 "$dir/key.pk8"
   cp "$out/ca/services-ca.crt" "$dir/ca.pem"
   cp "$out/ca/terminals-ca.crt" "$dir/terminal-ca.pem"
   # Los contenedores corren como nonroot (65532): el material se monta de solo lectura.
