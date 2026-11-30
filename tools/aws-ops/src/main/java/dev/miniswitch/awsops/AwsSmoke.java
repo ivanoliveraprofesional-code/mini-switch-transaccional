@@ -56,7 +56,7 @@ public final class AwsSmoke {
             smoke.run("S6 RDS: cifradas, TLS forzado, privadas, el vault en la CDE", () -> topo.databases(
                     json("SMOKE_DB_INSTANCES")));
             smoke.run("S7a RDS por TLS 1.3", () -> topo.rdsTls(json("SMOKE_DB_INSTANCES"),
-                    json("SMOKE_DB_MASTER_SECRETS")));
+                    json("SMOKE_DB_MASTER_SECRETS"), Path.of(env("AWS_CA_BUNDLE"))));
             smoke.run("S7b MSK por TLS", () -> topo.kafkaTls(env("SMOKE_KAFKA_BOOTSTRAP"),
                     Path.of(env("SMOKE_PKI_DIR"), "qr-service"), Path.of(env("AWS_CA_BUNDLE"))));
             smoke.run("S8 security groups: lo publico son solo los balanceadores", () -> topo.securityGroups(

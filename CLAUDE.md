@@ -57,8 +57,10 @@ libs/ledger-core       ledger de doble entrada + cadena de hash (v1 congelada + 
 tools/invariant-checker  invariantes de dinero I1-I6 (caos, carga)
 tools/load-generator, tools/chaos-runner  carga ISO 8583 y escenarios de caos contra el Compose (ADR 0031)
 tools/wallet-client    la wallet de prueba: FAPI 2.0 (PAR, PKCE, private_key_jwt, DPoP) contra Keycloak (ADR 0019)
-tools/aws-ops          M6: certificados de ACM Private CA (clave local, solo el CSR a la CA) y smoke tests S1-S4
-deploy/terraform       M6 (ADR 0035): KMS, S3 con Object Lock, CA privadas, roles y secretos, contra aws-emulator
+tools/aws-ops          M6: certificados de ACM Private CA (clave local, solo el CSR a la CA) y smoke tests S1-S9
+tools/pki-sync         M6b: sidecar de las tareas de ECS (certificado de la tarea + CRL de S3 a los archivos de switch-tls)
+deploy/helm/mini-switch  M6b (ADR 0036): el switch en Kubernetes, traduccion del Compose (HelmComposeDriftTest)
+deploy/terraform       M6 (ADR 0035/0036): toda la topologia AWS (red, SG por flujo, RDS, MSK, ECS, NLB/ALB), aws-emulator
 formal/                modelo Lean 4 + teoremas + ejecutable para tests basados en modelo
 e2e-tests/             tests de punta a punta (Kafka + 2 Postgres reales) y cobertura agregada
 observability/         dashboard Grafana (generado) y alertas Prometheus
@@ -80,6 +82,7 @@ scripts/pipeline.sh                              # todo, en paralelo salvo depen
 scripts/revoke-terminal.sh <id>                  # revocacion humana de una terminal (o --service <nombre>)
 scripts/aws.sh                                   # M6: aws-emulator limpio, terraform apply/plan/destroy y smoke
                                                 #   (etapa aws del pipeline; terraform >= 1.11, aca en D:\terraform)
+scripts/k8s.sh                                   # M6b: el switch en kind con Helm, demo y NetworkPolicy (etapa k8s)
 scripts/pipeline.sh caos carga                   # M4 (aparte de la corrida completa): caos sobre el Compose con Toxiproxy
                                                 #   (C1-C7) y carga con invariantes; scripts/caos.sh y scripts/carga.sh
 ```
@@ -99,6 +102,5 @@ corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo 
   el servicio no queda listo (readiness, HEALTHCHECK) hasta hacer sus primeros handshakes (spec preparacion-m4).
 
 ## Fuera de alcance por ahora
-Contracargos (fuera del switch). Terraform y Helm los escribe el agente (decisión del humano, 2026-11-29): M6b
-(ECS, RDS, MSK, ALB/NLB en el Terraform, y Helm) es la próxima tanda. El pentest desde ARTEX y Renovate/Dependabot:
-después, por decisión del humano.
+Contracargos (fuera del switch). Terraform y Helm los escribe el agente (decisión del humano, 2026-11-29). El
+pentest desde ARTEX y Renovate/Dependabot: después, por decisión del humano.

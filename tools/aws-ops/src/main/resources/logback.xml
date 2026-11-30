@@ -1,0 +1,9 @@
+<configuration>
+  <!-- Herramientas de linea de comandos (scripts/aws.sh): el resultado lo imprimen ellas; de las librerias, solo
+       advertencias (el cliente de Kafka imprime su configuracion entera en INFO). -->
+  <appender name="err" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder><pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} -- %msg%n</pattern></encoder>
+  </appender>
+  <root level="WARN"><appender-ref ref="err"/></root>
+</configuration>

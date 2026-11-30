@@ -120,6 +120,16 @@ también se verifica. Terraform >= 1.11 en el `PATH` (en esta máquina `D:\terra
 Para usar los adaptadores sin el script: `AWS_ENDPOINT_URL`, `AWS_CA_BUNDLE` y las credenciales del emulador, más
 `VAULT_KMS_KEY_ALIAS` (token-vault), `RECON_CLEARING_BUCKET` (clearing-recon) y `QR_TRUSTED_PROXIES` (qr-service).
 
+## Kubernetes (M6b, ADR 0036)
+
+`scripts/k8s.sh` (etapa `k8s`, ~15 min): cluster kind limpio (`deploy/kind/cluster.yaml`: un nodo, Kubernetes 1.34
+fijado por digest), las imágenes del switch importadas al nodo, los Secrets y ConfigMaps desde los mismos archivos que
+el Compose (`deploy/compose/.env`, `pki/` sin las claves de las CA, `postgres/`, `kafka/`, `valkey/`, `keycloak/`),
+`helm install --wait` del chart `deploy/helm/mini-switch` en un namespace con Pod Security `restricted` forzado, la
+demo (`scripts/demo.sh` con `DEMO_K8S=1`) por los mismos puertos del Compose y la NetworkPolicy probada por la
+negativa. Baja el Compose (usa sus puertos) y borra el cluster al final (`K8S_CONSERVAR=1` lo deja para mirarlo).
+kind en `D:\kind`, Helm en `D:\Program Files\Helm`, kubectl el de Docker Desktop.
+
 ## CI
 
 `.github/workflows/ci.yml` (para cuando el repo tenga remoto) y `scripts/ci.sh` (subconjunto del pipeline):

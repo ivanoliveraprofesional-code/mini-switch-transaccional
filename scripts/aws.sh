@@ -90,6 +90,25 @@ SMOKE_KMS_ALIAS=$(tf output -raw vault_kms_key_alias) SMOKE_VAULT_ROLE=$(tf outp
 
 # Destroy: todo se borra salvo las versiones retenidas del archivo de clearing (COMPLIANCE): ni Terraform ni la cuenta
 # pueden borrarlas antes de que venza la retencion. Eso tambien se verifica.
+# Antes del destroy: servicios a 0 y tareas paradas. El emulador nunca libera las interfaces de red de las tareas de
+# ECS (ni deja borrarlas): sus security groups, subredes y la VPC fallarian con DependencyViolation hasta el timeout
+# del provider (el destroy pasaba la hora). AwsCleanup los informa (`retenido <id>`) y salen del estado: mueren con el
+# emulador. Todo lo demas se destruye y se verifica abajo. En AWS ECS libera las interfaces solo.
+CLEANUP_ECS_CLUSTER=$(tf output -raw ecs_cluster) CLEANUP_VPC=$(tf output -raw vpc_id) aws_ops AwsCleanup \
+  >"$work/cleanup.txt" 2>&1 || { echo "cleanup fallo:"; tail -20 "$work/cleanup.txt"; exit 1; }
+grep -E "^cleanup:" "$work/cleanup.txt"
+retained=$(sed -n 's/^retenido //p' "$work/cleanup.txt" | tr -d '\r')
+state_out=()
+if [[ -n "$retained" ]]; then
+  while read -r addr; do
+    id=$(tf state show -no-color "$addr" | tr -d '\r' | sed -n 's/^ *id *= *"\(.*\)"$/\1/p' | head -1)
+    if grep -qxF "$id" <<<"$retained"; then state_out+=("$addr"); fi
+  done < <(tf state list | tr -d '\r' | grep -E '^aws_(security_group|subnet|vpc)\.')
+  [[ ${#state_out[@]} -eq $(wc -l <<<"$retained") ]] \
+    || { echo "retenidos sin recurso en el estado: $retained / ${state_out[*]}"; exit 1; }
+  tf state rm "${state_out[@]}" >/dev/null
+  echo "fuera del estado (retenidos por interfaces de ECS del emulador): ${state_out[*]}"
+fi
 if tf destroy -auto-approve -input=false -no-color >"$work/destroy.txt" 2>&1; then
   echo "destroy borro el bucket de clearing con versiones retenidas: Object Lock no protege"; exit 1
 fi

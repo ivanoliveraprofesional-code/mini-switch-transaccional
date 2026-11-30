@@ -89,29 +89,74 @@ final class TopologySmoke {
                 var params = rds.describeDBParameters(r -> r.dbParameterGroupName(group)).parameters();
                 require(params.stream().anyMatch(p -> p.parameterName().equals("rds.force_ssl")
                         && "1".equals(p.parameterValue())), e.getKey() + " sin TLS forzado");
+                require(params.stream().anyMatch(p -> p.parameterName().equals("ssl_min_protocol_version")
+                        && "TLSv1.3".equals(p.parameterValue())), e.getKey() + " sin TLS 1.3 como minimo");
                 boolean cde = db.dbSubnetGroup().dbSubnetGroupName().endsWith("-cde");
                 require(cde == e.getKey().equals("vault"), e.getKey() + (cde ? " en" : " fuera de") + " la CDE");
             }
-            return instances.size() + " bases cifradas, TLS forzado, privadas; vault en la CDE";
+            return instances.size() + " bases cifradas, TLS forzado (minimo 1.3), privadas; vault en la CDE";
         }
     }
 
-    /** B4: RDS acepta TLS 1.3 (con la contrasena que administra RDS en Secrets Manager). */
-    String rdsTls(Map<String, String> instances, Map<String, String> masterSecrets) throws Exception {
+    /**
+     * B4: cada base RDS negocia TLS 1.3 y rechaza menos. A nivel de protocolo (SSLRequest de Postgres + handshake): el
+     * Postgres del emulador es SQLite por detras y no acepta ni el {@code application_name} que manda pgjdbc al
+     * conectar, pero el TLS lo hace de verdad. La contrasena del owner existe en Secrets Manager (la administra RDS).
+     */
+    String rdsTls(Map<String, String> instances, Map<String, String> masterSecrets, Path caBundle) throws Exception {
         try (RdsClient rds = aws.configure(RdsClient.builder()).build();
              SecretsManagerClient sm = aws.configure(SecretsManagerClient.builder()).build()) {
-            String name = "issuer";
-            var db = rds.describeDBInstances(r -> r.dbInstanceIdentifier(instances.get(name))).dbInstances().getFirst();
-            var secret = JsonMapper.builder().build().readTree(sm.getSecretValue(r -> r.secretId(masterSecrets.get(name)))
-                    .secretString());
-            String url = "jdbc:postgresql://127.0.0.1:" + db.endpoint().port() + "/postgres?sslmode=require";
-            try (var c = java.sql.DriverManager.getConnection(url, secret.get("username").asString(),
-                    secret.get("password").asString()); var st = c.createStatement();
-                 var rs = st.executeQuery("select ssl, version from pg_stat_ssl where pid = pg_backend_pid()")) {
-                require(rs.next() && rs.getBoolean(1), "la conexion a RDS no es TLS");
-                require("TLSv1.3".equals(rs.getString(2)), "RDS no negocio TLS 1.3: " + rs.getString(2));
+            var ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+            var ks = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
+            ks.load(null, null);
+            int i = 0;
+            try (var in = Files.newInputStream(caBundle)) {
+                for (var c : java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+                    ks.setCertificateEntry("ca" + i++, c);
+                }
             }
-            return "RDS " + name + " por TLS 1.3 con la contrasena administrada por RDS";
+            var tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+            tmf.init(ks);
+            ctx.init(null, tmf.getTrustManagers(), null);
+            int accepts12 = 0;
+            for (var e : instances.entrySet()) {
+                var db = rds.describeDBInstances(r -> r.dbInstanceIdentifier(e.getValue())).dbInstances().getFirst();
+                var secret = JsonMapper.builder().build().readTree(sm.getSecretValue(r -> r.secretId(
+                        masterSecrets.get(e.getKey()))).secretString());
+                require(secret.get("password") != null && secret.get("password").asString().length() >= 16,
+                        "sin contrasena administrada para " + e.getKey());
+                require("TLSv1.3".equals(negotiate(ctx, db.endpoint().port(), "TLSv1.3")),
+                        e.getKey() + " no negocio TLS 1.3");
+                try {
+                    negotiate(ctx, db.endpoint().port(), "TLSv1.2");
+                    accepts12++;
+                } catch (javax.net.ssl.SSLException expected) {
+                    // solo 1.3 (ssl_min_protocol_version)
+                }
+            }
+            // aws-emulator 1.0.826 no aplica el parameter group (acepta 1.2 aunque diga TLSv1.3): se informa, no se
+            // esconde. En AWS lo aplica RDS; que el parameter group lo pida lo verifica S6.
+            return instances.size() + " bases RDS negocian TLS 1.3, contrasena del owner administrada por RDS"
+                    + (accepts12 == 0 ? "; 1.2 rechazado"
+                    : "; el emulador acepta 1.2 en " + accepts12 + " (no aplica ssl_min_protocol_version)");
+        }
+    }
+
+    /** SSLRequest de Postgres (8 bytes) y, si el servidor responde 'S', el handshake con solo {@code protocol}. */
+    static String negotiate(javax.net.ssl.SSLContext ctx, int port, String protocol) throws Exception {
+        try (var raw = new java.net.Socket("127.0.0.1", port)) {
+            raw.setSoTimeout(10_000);
+            var out = new java.io.DataOutputStream(raw.getOutputStream());
+            out.writeInt(8);
+            out.writeInt(80877103);
+            out.flush();
+            int answer = raw.getInputStream().read();
+            require(answer == 'S', "el servidor no ofrece TLS (respondio " + answer + ")");
+            try (var tls = (javax.net.ssl.SSLSocket) ctx.getSocketFactory().createSocket(raw, "127.0.0.1", port, false)) {
+                tls.setEnabledProtocols(new String[]{protocol});
+                tls.startHandshake();
+                return tls.getSession().getProtocol();
+            }
         }
     }
 

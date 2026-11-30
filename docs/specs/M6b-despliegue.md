@@ -1,6 +1,6 @@
 # M6b — Despliegue: topología AWS completa en Terraform y el switch en Kubernetes con Helm
 
-> Estado: **en curso** (2026-11-29). Pedido humano: "mergeá y en una nueva rama seguí con el resto de la
+> Estado: **implementada** (2026-11-30), pendiente de aceptación humana. B1-B8 con pruebas. Pedido humano: "mergeá y en una nueva rama seguí con el resto de la
 > implementación"; Terraform y Helm son del agente. Sigue a M6a (`M6-aws.md`, ADR 0035). ADR 0036.
 
 ## Problema

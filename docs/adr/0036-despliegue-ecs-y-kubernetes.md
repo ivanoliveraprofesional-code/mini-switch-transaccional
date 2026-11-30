@@ -53,6 +53,30 @@ plpgsql): el esquema del switch no puede correr ahí. MSK sí habla Kafka de ver
 - Devuelve la referencia de un SG como `<cuenta>/sg-…` y el puerto de su listener en vez del de Valkey: sin
   `ignore_changes` el plan nunca queda vacío. No oculta cambios reales (ver los comentarios en el código).
 - El listado de VPCs omite las creadas; por id aparecen.
+- No aplica el parameter group de RDS: negocia TLS 1.3 pero también acepta 1.2 aunque `ssl_min_protocol_version`
+  diga TLSv1.3 (S7a lo informa; S6 verifica que el parameter group lo pida). Su Postgres tampoco acepta el
+  `application_name` que manda pgjdbc al conectar: S7a prueba TLS a nivel de protocolo (SSLRequest + handshake).
+- Secrets Manager no puede usar una CMK propia (el emulador no le pasa `kms:ViaService` a la política): los secretos
+  usan la clave administrada.
+- `exec:java` de Maven pierde clases del SDK que se cargan tarde (`SdkDiagnostics`): las herramientas corren con
+  `java -cp` (`scripts/aws-ops-java.sh`).
+- Nunca libera las interfaces de red de las tareas de ECS (`requester=amazon-ecs`, `DeleteOnTermination=true`), ni
+  con las tareas paradas ni con el servicio borrado, y no deja desadjuntarlas ni borrarlas (como AWS: son
+  administradas). Sus security groups, subredes y la VPC fallan con DependencyViolation y el provider reintenta cada
+  uno hasta su timeout: el destroy pasaba la hora. `AwsCleanup` informa exactamente esos recursos y `aws.sh` los saca
+  del estado antes del destroy (mueren con el emulador); todo lo demás se destruye y se verifica. En AWS ECS libera
+  las interfaces solo y este paso no existe.
+
+## Hallazgos de kind (v0.33)
+- La imagen de nodo por defecto (Kubernetes 1.37) no levanta el control plane en este entorno (etcd se recrea y
+  kubeadm vence a los 90 s, también con `unsafe-no-fsync`); con 1.34 queda listo en 20 s: fijada por digest en
+  `deploy/kind/cluster.yaml`.
+- `kind load docker-image` importa con `--all-platforms` y las imágenes con atestaciones de buildx fallan ("content
+  digest not found"): `docker save | ctr import --platform linux/amd64`.
+- `kubectl port-forward` corta conexiones TLS a medio handshake (Postgres: "EOF detected"): los puertos del Compose
+  van por `extraPortMappings` + Services NodePort, que además no se saltean las NetworkPolicy.
+- Límites de memoria: Postgres con 192 Mi y Kafka con 768 Mi los mataba el OOM killer (el Compose no les pone límite):
+  512 Mi y 1 Gi.
 
 ## Consecuencias
 - Una imagen más (pki-sync, ~128 MB de memoria por tarea).
