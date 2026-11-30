@@ -44,6 +44,7 @@
     <module>tools/chaos-runner</module>
     <module>tools/wallet-client</module>
     <module>tools/aws-ops</module>
+    <module>tools/pki-sync</module>
     <module>e2e-tests</module>
   </modules>
 

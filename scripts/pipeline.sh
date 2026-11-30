@@ -78,7 +78,8 @@ choca_cpu() {   # choca_cpu <etapa>: 0 si arrancarla ahora la pondria junto a un
 OUT=target/pipeline
 RUN_ID=$(date +%Y%m%d-%H%M%S)
 ROOT=$(pwd -W 2>/dev/null || pwd)          # ruta que entiende Docker (tambien en Windows)
-SERVICIOS=(acquirer-gateway switch-router issuer-authorizer token-vault qr-service clearing-recon)
+# pki-sync: el sidecar de las tareas de ECS (M6b, ADR 0036); misma imagen base que los servicios
+SERVICIOS=(acquirer-gateway switch-router issuer-authorizer token-vault qr-service clearing-recon pki-sync)
 GITLEAKS=zricethezav/gitleaks:v8.24.0
 SEMGREP=semgrep/semgrep:1.110.0
 TRIVY=aquasec/trivy:0.59.1

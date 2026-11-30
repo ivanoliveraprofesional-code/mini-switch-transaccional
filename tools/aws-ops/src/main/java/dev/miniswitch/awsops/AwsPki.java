@@ -110,13 +110,7 @@ public final class AwsPki {
      * en DER en {@code crl/<id de la CA>.crl} del bucket de su configuracion de revocacion.
      */
     public String crlPem(String bucket, List<String> caArns) {
-        StringBuilder out = new StringBuilder();
-        for (String arn : caArns) {
-            String id = arn.substring(arn.lastIndexOf('/') + 1);
-            byte[] der = s3.getObjectAsBytes(r -> r.bucket(bucket).key("crl/" + id + ".crl")).asByteArray();
-            out.append(pem("X509 CRL", der));
-        }
-        return out.toString();
+        return new dev.miniswitch.aws.CrlFetcher(s3, bucket, caArns).pem();
     }
 
     /** Escribe el material como dev-pki.sh. Todo de solo lectura para el contenedor (nonroot). */

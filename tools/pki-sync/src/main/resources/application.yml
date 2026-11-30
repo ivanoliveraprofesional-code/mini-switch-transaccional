@@ -1,0 +1,38 @@
+# pki-sync (M6b, ADR 0036): sin puerto de negocio; solo el de management (8081) para el HEALTHCHECK de la imagen y el
+# dependsOn HEALTHY de ECS.
+server:
+  port: -1
+
+spring:
+  application:
+    name: pki-sync
+  main:
+    web-application-type: servlet
+  threads:
+    virtual:
+      enabled: true
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:8081}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,pki
+
+pki-sync:
+  tls-json: ${PKI_SYNC_TLS_JSON:}
+  tls-dir: ${PKI_SYNC_TLS_DIR:/run/secrets/tls}
+  crl-file: ${PKI_SYNC_CRL_FILE:/run/secrets/crl/crl.pem}
+  crl-bucket: ${PKI_SYNC_CRL_BUCKET:}
+  ca-arns: ${PKI_SYNC_CA_ARNS:}
+  crl-every: ${PKI_SYNC_CRL_EVERY:5m}
+
+switch:
+  aws:
+    region: ${AWS_REGION:us-east-1}
+    endpoint: ${AWS_ENDPOINT_URL:}
+    ca-bundle: ${AWS_CA_BUNDLE:}
