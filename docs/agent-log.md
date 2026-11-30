@@ -275,7 +275,7 @@ regresión y lo formal comprobado en Lean. Rama `feat/tls-datos-y-pipeline`.
 
 ## 2026-11-28 — Sesión 8: dos factores en los datos, revocación, terminal comprometida y pipeline ampliado
 
-**Pedido humano:** mergear `feat/tls-datos-y-pipeline` (hecho, 9d87d7e) y en una rama nueva: Kafka seguro por
+**Pedido humano:** mergear `feat/tls-datos-y-pipeline` (hecho, 3c9eeb6) y en una rama nueva: Kafka seguro por
 certificado y con su propia autenticación, Postgres con certificado, una terminal comprometida completamente aislada y
 revocada (y cómo se detecta: el humano eligió cuarentena automática + revocación humana), Sonar optimizado y apagado al
 terminar, ZAP activo con las APIs internas y OpenAPI, fuzzing del 8583 y lo que haga falta para gRPC. ADR 0018 y 0028
@@ -578,3 +578,8 @@ repo a un remoto nuevo en GitHub, antes revisando que no haya nada comprometido 
   noreply de GitHub (`git filter-branch --env-filter`; el árbol final es idéntico, solo cambian los hashes). Las
   huellas de `.gitleaksignore` y los hashes citados se actualizaron al historial nuevo. Respaldo del historial
   anterior en un bundle fuera del repo. Repo público nuevo en GitHub.
+- Pedido humano: sacar a Claude como co-autor ("borra anthropic"). Se reescribieron los mensajes quitando la línea
+  `Co-Authored-By` (perl en binario: un primer intento con Python en modo texto cambiaba LF por CRLF en 23 mensajes y
+  se descartó; verificado byte a byte que cada mensaje es el original sin esa línea). Hashes de `.gitleaksignore` y
+  del agent-log al historial nuevo; push forzado. ADR 0036 aceptado ("así como está es funcional, lo acepto tal
+  cual"); lo de una cuenta de AWS real pasa a fuera de alcance.
