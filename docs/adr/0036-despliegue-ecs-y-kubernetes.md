@@ -1,6 +1,6 @@
 # ADR 0036 — Despliegue: topología AWS completa (ECS Fargate) en Terraform y el switch en Kubernetes con Helm
 
-**Estado:** Propuesto (2026-11-29), pendiente de aceptación humana. Pedido humano: "seguí con el resto de la
+**Estado:** Aceptado (2026-11-30): "así como está es funcional, lo acepto tal cual". Propuesto el 2026-11-29. Pedido humano: "seguí con el resto de la
 implementación" después de M6a; Terraform y Helm son del agente. Spec: `docs/specs/M6b-despliegue.md`.
 
 ## Contexto
@@ -83,5 +83,6 @@ plpgsql): el esquema del switch no puede correr ahí. MSK sí habla Kafka de ver
 - Una imagen más (pki-sync, ~128 MB de memoria por tarea).
 - Dos etapas del pipeline: `aws` crece (≈300 recursos) y `k8s` (kind, ~8 GB) usa los puertos del Compose: va después
   de las etapas que lo usan.
-- Pendiente para una cuenta real: los topics y las ACL de MSK (en el Compose los crea `kafka-init`), el bundle de la
-  CA de RDS en el secreto de cada tarea (`rdsCa`, lo lee pki-sync) y un certificado público para el ALB.
+- Fuera de alcance (decisión del humano, 2026-11-30: no hay despliegue en una cuenta de AWS real): los topics y las ACL
+  de MSK (en el Compose los crea `kafka-init`), el bundle de la CA de RDS en el secreto de cada tarea y un certificado
+  público para el ALB, que solo harían falta ahí.
