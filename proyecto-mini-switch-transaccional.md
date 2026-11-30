@@ -196,7 +196,6 @@ Los tests de propiedades son lo que permite dejar trabajar al agente sin miedo:
 > Milestone: el modelo Lean del ledger entra en M1; reversos en M2; QR en M3.
 
 ### Qué medir (para el write-up)
-- % de código generado por agente vs. escrito a mano.
 - Cantidad de defectos atrapados por cada gate.
 - Tipos de error recurrentes del agente (y qué cambio en `CLAUDE.md`/specs los evitó).
 
@@ -209,7 +208,7 @@ Escenarios con Toxiproxy, cada uno con un test y un dashboard:
 - Corte de red a mitad de la respuesta → la terminal reintenta, el issuer no duplica.
 - Kafka caído → el outbox acumula y drena al volver, sin pérdida.
 - Reinicio del issuer en medio de un batch de clearing → el batch se reanuda sin duplicar.
-- Carga: 500 TPS sostenidos en local, p99 < 300 ms en autorización.
+- Carga: 500 TPS sostenidos en local, p99 < 300 ms en autorización. **Medido** (M4): 22–26 TPS de techo y p50 de 0,66 s, con los invariantes cumplidos. El techo es de I/O del disco, no del diseño: Docker vive en un disco mecánico (HDD) donde cada `fdatasync` de Postgres tarda 61 ms (~16 por segundo, medido; ADR 0033), y cada autorización confirma su asiento con un commit durable (`synchronous_commit` queda en `on`: con dinero no se acusa un commit que un corte de luz puede perder). Las 16 cadenas con group commit (ADR 0033) ya sacaron lo que el diseño puede sacarle a ese disco.
 
 ---
 
@@ -223,9 +222,9 @@ Escenarios con Toxiproxy, cada uno con un test y un dashboard:
 | M3 | QR extracción/depósito con máquina de estados y saga | 2 semanas |
 | M4 | Observabilidad completa + chaos tests | 1–2 semanas |
 | M5 | Clearing y conciliación | 1–2 semanas |
-| M6 | Despliegue Terraform en aws-emulator + pentest final desde ARTEX + write-up | 1–2 semanas |
+| M6 | Despliegue Terraform en aws-emulator + Kubernetes con Helm + write-up (el pentest lo resuelve el humano aparte) | 1–2 semanas |
 
-Cada milestone cierra con: ADRs al día y entrada en el agent-log. (Las demos grabadas se descartaron: decisión del humano, 2026-11-28.)
+Cada milestone cierra con: ADRs al día y entrada en el agent-log. (Las demos grabadas se descartaron: decisión del humano, 2026-11-28. También descartados, 2026-11-30: AWS real, Renovate/Dependabot, contracargos y la métrica de código agente vs. humano.)
 
 ---
 

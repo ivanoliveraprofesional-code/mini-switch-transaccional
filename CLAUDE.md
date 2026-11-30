@@ -102,5 +102,7 @@ corpus como regresion en `tests` y fuzzea en la etapa `fuzz`; un hallazgo nuevo 
   el servicio no queda listo (readiness, HEALTHCHECK) hasta hacer sus primeros handshakes (spec preparacion-m4).
 
 ## Fuera de alcance por ahora
-Contracargos (fuera del switch). Terraform y Helm los escribe el agente (decisión del humano, 2026-11-29). El
-pentest desde ARTEX y Renovate/Dependabot: después, por decisión del humano.
+Descartado (decisión del humano, 2026-11-30): contracargos (fuera del switch), AWS real (todo contra aws-emulator y
+kind), Renovate/Dependabot, demos grabadas y la métrica de código agente vs. humano. El pentest lo resuelve el humano
+aparte. Terraform y Helm los escribe el agente (decisión del humano, 2026-11-29). La carga (22–26 TPS) está limitada
+por I/O del disco (ADR 0033): no perseguir la meta de 500 TPS en esta máquina.

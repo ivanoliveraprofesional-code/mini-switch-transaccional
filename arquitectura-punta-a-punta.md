@@ -307,7 +307,7 @@ bajos. Alertas ante picos de rechazos por PIN, MAC inválidos y reversos fuera d
 |---|---|---|
 | 1. Estático | CI, en cada PR | checkov, Semgrep, gitleaks, SBOM + Trivy, test de PAN en logs, teoremas Lean (incluido el 7) |
 | 2. Dinámico | Compose, nightly | **Tests negativos de conectividad** (p. ej. desde qr-service no se llega a la base del vault), mTLS rechaza clientes sin certificado o con identidad no permitida, MAC inválido rechazado, replay rechazado, permisos de base (`UPDATE` del ledger falla), fuzzing Jazzer largo, ZAP |
-| 3. Pentest | Compose atacado desde el **ARTEX lab** | Ataques reales contra gateway, wallet, Kafka, bases y pipeline; hallazgos en `docs/security/pentest.md` con su remediación |
+| 3. Pentest | Compose atacado desde el **ARTEX lab** (lo resuelve el humano aparte, fuera de este repo) | Ataques reales contra gateway, wallet, Kafka, bases y pipeline |
 
 ### 7.13 Respuesta a incidentes
 Runbooks en `docs/runbooks/`: compromiso de claves (rotar y revocar certificados de terminales), fuga de PAN,
@@ -359,7 +359,7 @@ métricas.
 4. **Imágenes:** build reproducible → firma → push a ECR del emulador por digest.
 5. **Emulador:** levantar la versión fijada → `terraform apply` → smoke tests → `terraform destroy`.
 6. **Compose (nightly):** seguridad nivel 2, carga, chaos.
-7. **Pentest (por milestone):** desde el ARTEX lab.
+7. **Pentest:** desde el ARTEX lab, a cargo del humano y fuera de este repo.
 
 ---
 
@@ -427,7 +427,7 @@ Resultado en `docs/adr/0001-entorno-aws-emulado.md`. **Fijar la versión del emu
 | Fuga de PAN en logs o trazas | Incidente PCI | Filtro en el logger + test que falla el build + PAN de prueba |
 | Claves en claro en algún punto | Compromiso total | Operaciones por referencia; revisión en el modelo de amenazas |
 | Cuello de botella en la cadena de hash | No llegar a 500 TPS | Medir; particionar + raíz Merkle |
-| Alcance excesivo para una persona | No se termina | Milestones; el pentest se hace por milestone, no al final |
+| Alcance excesivo para una persona | No se termina | Milestones; lo que no aporta se descarta explícitamente (AWS real, Dependabot, contracargos, demos) y el pentest va aparte |
 
 ---
 

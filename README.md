@@ -24,7 +24,7 @@ agentes bajo diseño y revisión humana.
 | Lean | **55 teoremas** (27 principales auditados con `#print axioms`), ninguno con `sorryAx`; Java == Lean por tests basados en modelo (emisor, QR y estado de terminales) |
 | Transversal | Logs JSON con `trace.id`/`rrn`, trazas OpenTelemetry, métricas Prometheus, dashboard (31 paneles) y 26 alertas |
 | Plataforma | **Spring Boot 4.1** / Framework 7 / Jackson 3 (ADR 0029); runtime distroless debian13; broker Kafka 4.3.0 endurecido |
-| M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo, limitado por el `fsync` del disco |
+| M4 | **Caos** C1–C7 con Toxiproxy sobre el Compose y **carga** ISO 8583 propia (regresión + saturación) con invariantes de dinero I1–I6; cadena de hash en 16 cadenas con raíz Merkle (ADR 0033), caché de tokens (ADR 0032). En esta máquina: 22–26 TPS de techo por **I/O del disco** (HDD, `fdatasync` de 61 ms; ver Resultados) |
 | Wallet | **OAuth 2.1 / FAPI 2.0** con Keycloak (PAR, PKCE, `private_key_jwt`), access token de 5 min **ligado por DPoP**, una wallet por token y scope por operación (ADR 0019); **rate limiting** por IP y por usuario en Valkey con respaldo local (ADR 0034) |
 | M6 | **Adaptadores AWS** (ADR 0035) contra aws-emulator: KEK del vault en **KMS**, archivo de clearing en **S3 con Object Lock COMPLIANCE** (sin él no arranca), certificados de **ACM Private CA**, `X-Forwarded-*` solo desde el ALB, Keycloak con Postgres; **Terraform** de esos recursos y etapa `aws` (apply, plan sin cambios, smoke con los roles de las tareas, destroy). **M6b** (ADR 0036): la topología completa en Terraform (VPC de tres capas, SG por flujo, 6 RDS, MSK con mTLS, Valkey, ECS con el sidecar pki-sync, EFS, Cloud Map, NLB/ALB; ~290 recursos, smoke S5–S9 sobre lo desplegado) y **el switch en Kubernetes** con Helm (kind, Pod Security `restricted`, NetworkPolicy por red, demo de punta a punta; etapa `k8s`) |
 
@@ -171,35 +171,36 @@ Detalle en [`docs/observabilidad.md`](docs/observabilidad.md) y [ADR 0022](docs/
 
 ## Resultados de las pruebas
 
-Última corrida de `scripts/pipeline.sh` completo (2026-11-29, 94 min, 15 etapas; secretos re-corrida aparte):
+Última corrida de `scripts/pipeline.sh` completo (2026-11-30, 81 min; las etapas que fallaron, re-corridas con el código final; caos y carga de la corrida del 2026-11-29, M6b no los toca):
 
 | Etapa | Resultado |
 |---|---|
 | secretos (gitleaks) | sin secretos en el historial |
-| lean | 55 teoremas, ninguno con `sorryAx` |
-| tests (`mvnw verify`) | 705 tests, 0 fallas: unit, propiedades (jqwik), Java == Lean, Testcontainers (incluido aws-emulator), E2E, corpus de fuzzing; piso de cobertura por módulo |
+| lean | 56 teoremas, ninguno con `sorryAx` |
+| tests (`mvnw verify`) | 725 tests, 0 fallas: unit, propiedades (jqwik), Java == Lean, Testcontainers (incluido aws-emulator), E2E, corpus de fuzzing; piso de cobertura por módulo |
 | sast (Semgrep) | 0 hallazgos (reglas públicas + invariantes propias) |
-| sonar | quality gate OK: cobertura 89,0 %, 0 bugs, 0 vulnerabilidades, 0 hotspots, 0 code smells, duplicación 0,1 % |
+| sonar | quality gate OK: cobertura 88,9 %, 0 bugs, 0 vulnerabilidades, 0 hotspots, 0 code smells, duplicación 0,1 % |
 | dependencias, config, imagenes (Trivy) | 0 altas o críticas con parche en POM, JAR, Dockerfile/Compose, Terraform y las imágenes |
 | fuzz (Jazzer) | framing, parser 8583 y procesador del gateway sin hallazgos nuevos |
 | dast | Compose desde cero + demo; ZAP baseline 67 PASS; ZAP activo sobre las 7 combinaciones API/identidad sin alertas de riesgo medio o alto |
-| aws | aws-emulator limpio: `terraform apply` (32 recursos), plan sin cambios, smoke S1–S4 con los roles de las tareas, destroy |
-| caos, carga | C1–C7 OK; regresión 14,0 TPS y saturación 24,8 TPS con 0 inesperados e invariantes I1–I6 |
+| aws | aws-emulator limpio: `terraform apply` (291 recursos), plan sin cambios, smoke S1–S9 (roles de las tareas, RDS por TLS 1.3, MSK por mTLS, security groups), destroy verificado |
+| k8s | kind + Helm: 15 pods con Pod Security `restricted`, demo de punta a punta y NetworkPolicy probada por la negativa |
+| caos, carga | C1–C7 OK; regresión 14,0 TPS y saturación 24,8 TPS con 0 inesperados e invariantes I1–I6 (techo por I/O del disco, abajo) |
 | faraday | 20 reportes consolidados en un workspace por corrida |
+
+**Carga: el límite es el disco.** La meta del diseño es 500 TPS con p99 < 300 ms; en esta máquina la saturación da 22–26 TPS (p50 de 0,66 s en la regresión), sin errores inesperados y con los invariantes de dinero cumplidos. El techo es de I/O del disco, no del diseño: Docker vive en un disco mecánico (HDD) donde cada `fdatasync` de Postgres tarda 61 ms (~16 por segundo, medido; ADR 0033), y cada autorización confirma su asiento con un commit durable (`synchronous_commit` queda en `on`: con dinero no se acusa un commit que un corte de luz puede perder). Las 16 cadenas con group commit (ADR 0033) ya sacaron lo que el diseño puede sacarle a ese disco.
 
 Hallazgos de las pruebas, con su test de regresión, en [`docs/agent-log.md`](docs/agent-log.md) (p. ej. el MAC en
 hexadecimal minúsculo que verificaba igual, un importe máximo que desbordaba el límite diario, un RRN con U+FFFF).
 
 ## Qué falta
 
-En orden de prioridad (acordado con el humano, 2026-11-28; el detalle y el porqué en `docs/agent-log.md`, sesión 9):
+- **Write-up** del proyecto (diseño §1), con el material del agent-log.
+- **Pentest**: lo resuelve el humano aparte, fuera de este repo.
 
-1. Para una cuenta real (ADR 0036): topics y ACL de MSK, la CA de RDS en el secreto de cada tarea y un certificado
-   público para el ALB. Después (decisión del humano): pentest desde ARTEX y write-up.
-2. Cuando el repo tenga remoto (decisión del humano): Renovate o Dependabot para los digests y las actions fijadas
-   por SHA.
-
-Contracargos y devoluciones de `DEBITO_SIN_DISPENSADO` quedan fuera del switch.
+Descartado por decisión del humano (2026-11-30): despliegue en AWS real (todo corre contra aws-emulator y kind),
+Renovate/Dependabot, contracargos y devoluciones de `DEBITO_SIN_DISPENSADO` (fuera del switch), demos grabadas y la
+métrica de código escrito por agente vs. humano.
 
 ## Requisitos y build
 - JDK 21, Docker (Testcontainers). Maven no hace falta: `./mvnw` (o `mvnw.cmd` en Windows).
