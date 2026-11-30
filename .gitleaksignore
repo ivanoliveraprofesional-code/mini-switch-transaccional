@@ -1,17 +1,17 @@
-# Falsos positivos de gitleaks en el HISTORIAL (commit inicial 33a90ad), que no se reescribe. En los archivos actuales
+# Falsos positivos de gitleaks en el HISTORIAL (commit inicial 1d1ada4), que no se reescribe. En los archivos actuales
 # esas lineas ya llevan "gitleaks:allow". Cada entrada es la huella exacta del hallazgo: un secreto nuevo no queda cubierto.
 # Clave AES fija SOLO de test del E2E (vault.index-key-base64 de un contenedor efimero), no es un secreto real.
-33a90ad851d2ea4d9aefe0e540eb72ab710944c8:e2e-tests/src/test/java/dev/miniswitch/e2e/SwitchEndToEndIT.java:generic-api-key:136
+1d1ada4252c6843a0ef72de9297b4e0ca49fce7c:e2e-tests/src/test/java/dev/miniswitch/e2e/SwitchEndToEndIT.java:generic-api-key:136
 # Alfabeto de los codigos de autorizacion (campo 38), no es una clave.
-33a90ad851d2ea4d9aefe0e540eb72ab710944c8:services/issuer-authorizer/src/main/java/dev/miniswitch/issuer/domain/AuthorizationEngine.java:generic-api-key:42
+1d1ada4252c6843a0ef72de9297b4e0ca49fce7c:services/issuer-authorizer/src/main/java/dev/miniswitch/issuer/domain/AuthorizationEngine.java:generic-api-key:42
 # Clave de fabrica de SonarQube (admin:admin, documentada por el producto) que pipeline.sh reemplaza en el primer
-# arranque; el script ya no la escribe literal, pero queda en el commit a800718.
-a800718f5c19273f921f7eeb35d1451e5db3e7d4:scripts/pipeline.sh:curl-auth-user:109
-a800718f5c19273f921f7eeb35d1451e5db3e7d4:scripts/pipeline.sh:curl-auth-user:110
+# arranque; el script ya no la escribe literal, pero queda en el commit e356b4c.
+e356b4c0cf356571c11ec89efdc29a14279ed303:scripts/pipeline.sh:curl-auth-user:109
+e356b4c0cf356571c11ec89efdc29a14279ed303:scripts/pipeline.sh:curl-auth-user:110
 # Nombre del algoritmo de clave (EC P-256) de la CA privada en deploy/terraform (M6), no es una clave; el archivo
-# actual lleva "gitleaks:allow". Las dos de 2a5a2e6 son comentarios que citaban esa linea (ya no la citan).
-454b27e6813dfb59b75a233d7613578eb6d6c937:deploy/terraform/modules/private-ca/main.tf:generic-api-key:19
-2a5a2e6c4e9bef858bff6b0f11cd37cfffe4e5b3:.gitleaksignore:generic-api-key:11
-2a5a2e6c4e9bef858bff6b0f11cd37cfffe4e5b3:docs/agent-log.md:generic-api-key:498
-# Lo mismo en el certificado del ALB (M6b, commit da200c9); el archivo actual lleva "gitleaks:allow".
-da200c93ae6f5fb9d994c940f981d514a7c0926e:deploy/terraform/lb.tf:generic-api-key:56
+# actual lleva "gitleaks:allow". Las dos de b697d16 son comentarios que citaban esa linea (ya no la citan).
+fd2c537813807396ef9e979547981c64a87cd782:deploy/terraform/modules/private-ca/main.tf:generic-api-key:19
+b697d1630c822264f460539c484115894af10658:.gitleaksignore:generic-api-key:11
+b697d1630c822264f460539c484115894af10658:docs/agent-log.md:generic-api-key:498
+# Lo mismo en el certificado del ALB (M6b, commit 7c425d1); el archivo actual lleva "gitleaks:allow".
+7c425d1861eef0df1208e7fea3ecae2e822e6b40:deploy/terraform/lb.tf:generic-api-key:56
