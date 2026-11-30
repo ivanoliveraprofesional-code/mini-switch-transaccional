@@ -38,7 +38,7 @@ x-pg: &pg
   writable: [/var/lib/postgresql, /var/run/postgresql, /tmp]
   readOnlyRoot: true
   crl: true
-  memory: 192Mi
+  memory: 512Mi   # el Compose no les pone limite; con 192Mi el provisionador los tumbaba (OOM)
 
 components:
   # ---------------------------------------------------------------------------------------------- bases
@@ -93,6 +93,7 @@ components:
     pki: { identity: postgres-keycloak }
     config: [{ name: postgres, path: /etc/mini-switch/postgres }]
     env: { POSTGRES_DB: keycloak, POSTGRES_USER: keycloak_owner, PGDATA: /var/lib/postgresql/data/pgdata }
+    memory: 192Mi   # como en el Compose
     secretEnv: { POSTGRES_PASSWORD: KEYCLOAK_DB_PASSWORD }
     readiness: { exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U keycloak_owner -d keycloak"] } }
 
@@ -117,7 +118,7 @@ components:
     env:
       KAFKA_SCRAM_CREDENTIALS: "acquirer-gateway=$(S_GATEWAY) switch-router=$(S_ROUTER) issuer-authorizer=$(S_ISSUER) clearing-recon=$(S_RECON) qr-service=$(S_QR) kafka-admin=$(S_ADMIN)"
     readiness: { tcpSocket: { port: 9092 } }
-    memory: 768Mi
+    memory: 1Gi   # el Compose no le pone limite; con 768Mi lo mataba el OOM killer
   kafka-init:
     kind: Job
     image: mini-switch/kafka
@@ -146,6 +147,7 @@ components:
 
   # ---------------------------------------------------------------------------------------------- wallet
   keycloak:
+    exposed: 8443   # entrada publicada (como el puerto del Compose)
     image: mini-switch/keycloak
     uid: 1000
     gid: 0
@@ -234,6 +236,7 @@ components:
     readiness: *javaReady
     memory: 640Mi
   acquirer-gateway:
+    exposed: 8583   # entrada publicada (como el puerto del Compose)
     image: mini-switch/acquirer-gateway
     uid: 65532
     networks: [app, cde, edge]
@@ -251,6 +254,7 @@ components:
     readiness: *javaReady
     memory: 512Mi
   qr-service:
+    exposed: 8092   # entrada publicada (como el puerto del Compose)
     image: mini-switch/qr-service
     uid: 65532
     networks: [app, public, qr]
@@ -277,6 +281,7 @@ components:
     readiness: *javaReady
     memory: 512Mi
   clearing-recon:
+    exposed: 8093   # entrada publicada (como el puerto del Compose)
     image: mini-switch/clearing-recon
     uid: 65532
     networks: [app, recon]

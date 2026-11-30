@@ -3,7 +3,7 @@
 #   1. kind + las imagenes del switch cargadas (las construye la etapa imagenes; aca no se compila nada)
 #   2. Secrets y ConfigMaps desde los MISMOS archivos que el Compose (deploy/compose/.env, pki/, postgres/, kafka/...)
 #   3. helm install --wait (todos los pods listos, el Job de Kafka completo), Pod Security "restricted" forzado
-#   4. la demo (scripts/demo.sh) por port-forward a los mismos puertos del Compose: retiros, QR, clearing
+#   4. la demo (scripts/demo.sh) por los mismos puertos del Compose (NodePort del nodo kind): retiros, QR, clearing
 #   5. NetworkPolicy por la negativa: desde las redes de qr-service, la base del vault no responde (y la suya si)
 # El cluster se borra al final, pase lo que pase. Usa los puertos del Compose: lo baja antes.
 #
@@ -32,7 +32,7 @@ cleanup() {
 trap cleanup EXIT
 
 kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
-kind create cluster --name "$cluster" --wait 120s >/dev/null
+kind create cluster --name "$cluster" --config deploy/kind/cluster.yaml --wait 300s >/dev/null
 echo "kind $(kind version | awk '{print $2}'): cluster $cluster listo"
 
 images=(mini-switch/acquirer-gateway mini-switch/token-vault mini-switch/issuer-authorizer mini-switch/switch-router
@@ -42,7 +42,11 @@ for i in "${images[@]}"; do
 done
 third=(postgres:17-alpine valkey/valkey:9.2.1-alpine curlimages/curl:8.11.1)
 for i in "${third[@]}"; do docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i" >/dev/null; done
-kind load docker-image --name "$cluster" "${images[@]/%/:0.1.0-SNAPSHOT}" "${third[@]}" >/dev/null
+# No `kind load docker-image`: importa con --all-platforms y las imagenes con atestaciones (provenance/SBOM de buildx)
+# traen manifiestos que el containerd del nodo no encuentra ("content digest ... not found"). Solo linux/amd64.
+for i in "${images[@]/%/:0.1.0-SNAPSHOT}" "${third[@]}"; do
+  docker save "$i" | docker exec -i "$cluster-control-plane" ctr --namespace=k8s.io images import     --platform linux/amd64 --snapshotter=overlayfs - >/dev/null
+done
 echo "imagenes cargadas en el nodo"
 
 k() { kubectl -n "$ns" "$@"; }
@@ -62,14 +66,14 @@ for dir in "$pki"/*/; do
   [[ "$id" == ca || "$id" == crl ]] && continue
   files=()
   for f in "$dir"*; do [[ -f "$f" && "$f" != *.env ]] && files+=(--from-file="$f"); done
-  k create secret generic "pki-$id" "${files[@]}" >/dev/null
+  k create secret generic "pki-${id,,}" "${files[@]}" >/dev/null   # nombres de Kubernetes: minusculas
   n=$((n + 1))
   if [[ -d "$dir/db" ]]; then
     for role in "$dir"db/*/; do
       r=$(basename "$role")
-      k create secret generic "pki-$id-db-${r//_/-}" --from-file="$role/cert.pem" --from-file="$role/key.pem" \
+      k create secret generic "pki-${id,,}-db-${r//_/-}" --from-file="$role/cert.pem" --from-file="$role/key.pem" \
         --from-file="$role/key.pk8" >/dev/null 2>&1 \
-        || k create secret generic "pki-$id-db-${r//_/-}" --from-file="$role/cert.pem" --from-file="$role/key.pem" \
+        || k create secret generic "pki-${id,,}-db-${r//_/-}" --from-file="$role/cert.pem" --from-file="$role/key.pem" \
           --from-literal=key.pk8= >/dev/null
     done
   fi
@@ -117,23 +121,44 @@ spec:
       projected:
         defaultMode: 0440
         sources:
-          - secret: { name: pki-ATM00001, items: [{ key: cert.pem, path: ATM00001/cert.pem }, { key: key.pem, path: ATM00001/key.pem }] }
-          - secret: { name: pki-ATM00002, items: [{ key: cert.pem, path: ATM00002/cert.pem }, { key: key.pem, path: ATM00002/key.pem }] }
+          - secret: { name: pki-atm00001, items: [{ key: cert.pem, path: ATM00001/cert.pem }, { key: key.pem, path: ATM00001/key.pem }] }
+          - secret: { name: pki-atm00002, items: [{ key: cert.pem, path: ATM00002/cert.pem }, { key: key.pem, path: ATM00002/key.pem }] }
           - secret: { name: pki-ops, items: [{ key: cert.pem, path: ops/cert.pem }, { key: key.pem, path: ops/key.pem }, { key: ca.pem, path: ops/ca.pem }] }
 YAML
 k wait --for=condition=Ready pod/toolbox --timeout=120s >/dev/null
 
-# Los puertos del Compose en 127.0.0.1 (los usan el simulador, el provisionador y la wallet)
-for m in acquirer-gateway:8583:8583 token-vault:18091:8091 postgres-issuer:15432:5432 postgres-qr:15433:5432 \
-  keycloak:8443:8443 qr-service:8092:8092 clearing-recon:8093:8093; do
-  IFS=: read -r svc local remote <<<"$m"
-  kubectl -n "$ns" port-forward "svc/$svc" "$local:$remote" >"$work/pf-$svc.log" 2>&1 &
-  pf_pids+=($!)
+# Los puertos del Compose en 127.0.0.1 (los usan el simulador, el provisionador y la wallet): extraPortMappings del
+# nodo (deploy/kind/cluster.yaml) + un Service NodePort por puerto. Solo de esta prueba, no del chart.
+for m in acquirer-gateway:8583:30583 qr-service:8092:30092 clearing-recon:8093:30093 keycloak:8443:30443 \
+  token-vault:8091:30091 postgres-issuer:5432:30432 postgres-qr:5432:30433; do
+  IFS=: read -r svc port node <<<"$m"
+  k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Service
+metadata: { name: demo-$svc }
+spec:
+  type: NodePort
+  selector: { app.kubernetes.io/name: $svc, app.kubernetes.io/part-of: mini-switch }
+  ports: [{ port: $port, targetPort: $port, nodePort: $node }]
+YAML
 done
-sleep 5
+# El alta de tarjetas demo entra a dos bases y al vault (en el Compose, la red admin publicada en 127.0.0.1). Las
+# entradas de terminales y wallet ya las abre el chart (entrada-*).
+k apply -f - >/dev/null <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: demo-alta-de-tarjetas }
+spec:
+  podSelector:
+    matchExpressions: [{ key: app.kubernetes.io/name, operator: In, values: [postgres-issuer, postgres-qr, token-vault] }]
+  policyTypes: [Ingress]
+  ingress: [{ ports: [{ protocol: TCP, port: 5432 }, { protocol: TCP, port: 8091 }] }]
+YAML
 
 if ! DEMO_SIN_BUILD=1 DEMO_K8S=1 bash scripts/demo.sh >"$work/demo.log" 2>&1; then
-  echo "la demo fallo:"; tail -20 "$work/demo.log"; exit 1
+  echo "la demo fallo:"; tail -20 "$work/demo.log"
+  k get pods -o custom-columns=POD:.metadata.name,REINICIOS:.status.containerStatuses[0].restartCount,ULTIMO:.status.containerStatuses[0].lastState.terminated.reason     | sed 's/^/    /'
+  exit 1
 fi
 approved=$(grep -c "rc=00" "$work/demo.log" || true)
 if [[ "$approved" -lt 3 ]] || ! grep -q "dispensado -> DISPENSED" "$work/demo.log" \

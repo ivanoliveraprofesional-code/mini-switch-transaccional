@@ -9,6 +9,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
+# shellcheck source=scripts/aws-ops-java.sh
+source scripts/aws-ops-java.sh
 port=${AWS_EMULATOR_PORT:-9297}
 name=mini-switch-aws-emulator
 image=mini-switch/aws-emulator:local
@@ -71,7 +73,10 @@ if ! tf plan -detailed-exitcode -input=false -no-color >"$work/plan.txt" 2>&1; t
 fi
 echo "plan sin cambios despues del apply"
 
-scripts/aws-pki.sh "$work/pki" | tail -2
+if ! scripts/aws-pki.sh "$work/pki" >"$work/pki.log" 2>&1; then
+  echo "aws-pki fallo:"; grep -vE "^SLF4J" "$work/pki.log" | grep -E "ERROR|Caused|Exception|falta" | head -15; exit 1
+fi
+grep -E "certificados en|CRL:|secretos TLS" "$work/pki.log"
 
 out_json() { tf output -json "$1" | tr -d '\r\n'; }
 SMOKE_KMS_ALIAS=$(tf output -raw vault_kms_key_alias) SMOKE_VAULT_ROLE=$(tf output -raw token_vault_role_arn) \
@@ -81,7 +86,7 @@ SMOKE_KMS_ALIAS=$(tf output -raw vault_kms_key_alias) SMOKE_VAULT_ROLE=$(tf outp
   SMOKE_DB_MASTER_SECRETS=$(out_json db_master_secrets) SMOKE_KAFKA_BOOTSTRAP=$(tf output -raw kafka_bootstrap_tls) \
   SMOKE_VPC=$(tf output -raw vpc_id) SMOKE_PUBLIC_SGS=$(out_json public_security_groups | tr -d '[]" ') \
   SMOKE_EXECUTION_ROLES=$(out_json execution_role_arns) SMOKE_TLS_SECRETS=$(out_json tls_secret_arns) \
-  ./mvnw -q -B -o -pl tools/aws-ops exec:java -Dexec.mainClass=dev.miniswitch.awsops.AwsSmoke
+  aws_ops AwsSmoke
 
 # Destroy: todo se borra salvo las versiones retenidas del archivo de clearing (COMPLIANCE): ni Terraform ni la cuenta
 # pueden borrarlas antes de que venza la retencion. Eso tambien se verifica.

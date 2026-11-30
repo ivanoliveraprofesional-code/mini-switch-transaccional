@@ -127,13 +127,6 @@ resource "aws_iam_role_policy" "execution" {
         Effect   = "Allow"
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = distinct([for v in values(local.task_secrets[each.key]) : split(":password::", v)[0]])
-      },
-      {
-        Sid       = "DescifrarSusSecretos"
-        Effect    = "Allow"
-        Action    = ["kms:Decrypt"]
-        Resource  = [aws_kms_key.domain["data"].arn]
-        Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.${var.region}.amazonaws.com" } }
       }
     ]
   })

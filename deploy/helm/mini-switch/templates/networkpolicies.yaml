@@ -62,3 +62,24 @@ spec:
             matchLabels:
               net.mini-switch.dev/{{ . }}: "true"
 {{- end }}
+{{- /*
+Entradas: lo que el Compose publica hacia afuera (terminales, wallet, journal). Desde cualquier origen, solo a ese
+puerto: detras, cada servicio exige su mTLS o su token DPoP (como en el Compose y en el NLB/ALB de AWS).
+*/}}
+{{- range $name, $c := .Values.components }}
+{{- if and (not $c.disabled) $c.exposed }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: entrada-{{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: {{ $c.exposed }} }
+{{- end }}
+{{- end }}

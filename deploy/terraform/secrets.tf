@@ -27,9 +27,10 @@ ephemeral "random_password" "secret" {
 # clave se genera fuera de Terraform y nunca pasa por el estado). Solo el rol de ejecucion de esa tarea lo lee; lo
 # entrega a pki-sync, que lo deja en archivos para switch-tls.
 resource "aws_secretsmanager_secret" "tls" {
-  for_each                = local.services
-  name                    = "${var.name}/tls/${each.key}"
-  kms_key_id              = aws_kms_key.domain["data"].arn
+  for_each = local.services
+  name     = "${var.name}/tls/${each.key}"
+  # Clave administrada de Secrets Manager, como el resto de los secretos: con la CMK de datos, aws-emulator 1.0.826
+  # niega el uso de KMS a Secrets Manager (no le pasa kms:ViaService a la politica de la clave).
   recovery_window_in_days = var.emulator ? 0 : 30
 }
 

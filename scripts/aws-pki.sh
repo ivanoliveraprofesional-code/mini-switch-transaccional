@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 out=${1:-target/aws/pki}
 # shellcheck source=scripts/pki-identities.sh
 source scripts/pki-identities.sh
+# shellcheck source=scripts/aws-ops-java.sh
+source scripts/aws-ops-java.sh
 
 tf() { terraform -chdir=deploy/terraform output -raw "$1"; }
 export AWS_PKI_OUT="$out" AWS_PKI_SERVICES_CA="$(tf services_ca_arn)" AWS_PKI_TERMINALS_CA="$(tf terminals_ca_arn)" \
@@ -34,4 +36,4 @@ identities() {
   done
 }
 
-identities | ./mvnw -q -B -o -pl tools/aws-ops exec:java -Dexec.mainClass=dev.miniswitch.awsops.AwsPki
+identities | aws_ops AwsPki

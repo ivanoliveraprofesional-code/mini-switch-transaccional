@@ -11,7 +11,7 @@ locals {
     Resource = "*"
   }
   kms_via = {
-    data = ["rds", "kafka", "elasticache", "ecr", "secretsmanager"]
+    data = ["rds", "kafka", "elasticache", "ecr", "elasticfilesystem"]
     cde  = ["rds"]
   }
 }
