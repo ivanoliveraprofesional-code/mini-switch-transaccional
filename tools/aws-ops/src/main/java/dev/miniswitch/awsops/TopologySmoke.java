@@ -106,18 +106,7 @@ final class TopologySmoke {
     String rdsTls(Map<String, String> instances, Map<String, String> masterSecrets, Path caBundle) throws Exception {
         try (RdsClient rds = aws.configure(RdsClient.builder()).build();
              SecretsManagerClient sm = aws.configure(SecretsManagerClient.builder()).build()) {
-            var ctx = javax.net.ssl.SSLContext.getInstance("TLS");
-            var ks = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
-            ks.load(null, null);
-            int i = 0;
-            try (var in = Files.newInputStream(caBundle)) {
-                for (var c : java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(in)) {
-                    ks.setCertificateEntry("ca" + i++, c);
-                }
-            }
-            var tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
-            tmf.init(ks);
-            ctx.init(null, tmf.getTrustManagers(), null);
+            var ctx = trusting(caBundle);
             int accepts12 = 0;
             for (var e : instances.entrySet()) {
                 var db = rds.describeDBInstances(r -> r.dbInstanceIdentifier(e.getValue())).dbInstances().getFirst();
@@ -140,6 +129,23 @@ final class TopologySmoke {
                     + (accepts12 == 0 ? "; 1.2 rechazado"
                     : "; el emulador acepta 1.2 en " + accepts12 + " (no aplica ssl_min_protocol_version)");
         }
+    }
+
+    /** Un contexto TLS que confia solo en los certificados de {@code caBundle} (PEM, uno o varios). */
+    static javax.net.ssl.SSLContext trusting(Path caBundle) throws Exception {
+        var ks = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
+        ks.load(null, null);
+        int i = 0;
+        try (var in = Files.newInputStream(caBundle)) {
+            for (var c : java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+                ks.setCertificateEntry("ca" + i++, c);
+            }
+        }
+        var tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(ks);
+        var ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+        ctx.init(null, tmf.getTrustManagers(), null);
+        return ctx;
     }
 
     /** SSLRequest de Postgres (8 bytes) y, si el servidor responde 'S', el handshake con solo {@code protocol}. */

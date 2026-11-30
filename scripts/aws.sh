@@ -90,8 +90,8 @@ SMOKE_KMS_ALIAS=$(tf output -raw vault_kms_key_alias) SMOKE_VAULT_ROLE=$(tf outp
 
 # Destroy: todo se borra salvo las versiones retenidas del archivo de clearing (COMPLIANCE): ni Terraform ni la cuenta
 # pueden borrarlas antes de que venza la retencion. Eso tambien se verifica.
-# Antes del destroy: servicios a 0 y tareas paradas. El emulador nunca libera las interfaces de red de las tareas de
-# ECS (ni deja borrarlas): sus security groups, subredes y la VPC fallarian con DependencyViolation hasta el timeout
+# Antes del destroy: servicios a 0 y tareas paradas. El emulador no libera la interfaz de red de una tarea de ECS que
+# paro sola (no baja su imagen de un ECR vacio) ni deja borrarla: sus security groups, subredes y la VPC fallarian con DependencyViolation hasta el timeout
 # del provider (el destroy pasaba la hora). AwsCleanup los informa (`retenido <id>`) y salen del estado: mueren con el
 # emulador. Todo lo demas se destruye y se verifica abajo. En AWS ECS libera las interfaces solo.
 CLEANUP_ECS_CLUSTER=$(tf output -raw ecs_cluster) CLEANUP_VPC=$(tf output -raw vpc_id) aws_ops AwsCleanup \

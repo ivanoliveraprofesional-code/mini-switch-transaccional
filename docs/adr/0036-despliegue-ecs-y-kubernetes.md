@@ -60,9 +60,10 @@ plpgsql): el esquema del switch no puede correr ahí. MSK sí habla Kafka de ver
   usan la clave administrada.
 - `exec:java` de Maven pierde clases del SDK que se cargan tarde (`SdkDiagnostics`): las herramientas corren con
   `java -cp` (`scripts/aws-ops-java.sh`).
-- Nunca libera las interfaces de red de las tareas de ECS (`requester=amazon-ecs`, `DeleteOnTermination=true`), ni
-  con las tareas paradas ni con el servicio borrado, y no deja desadjuntarlas ni borrarlas (como AWS: son
-  administradas). Sus security groups, subredes y la VPC fallan con DependencyViolation y el provider reintenta cada
+- No libera la interfaz de red de una tarea de ECS que paró sola (`requester=amazon-ecs`, `DeleteOnTermination=true`;
+  las tareas paran a los ~30 s porque el ECR está vacío y el servicio lanza otras), ni con el servicio borrado, y no
+  deja desadjuntarla ni borrarla (como AWS: es administrada); la de una tarea parada con StopTask sí la libera
+  (`TopologySmokeIT` lo reproduce). Sus security groups, subredes y la VPC fallan con DependencyViolation y el provider reintenta cada
   uno hasta su timeout: el destroy pasaba la hora. `AwsCleanup` informa exactamente esos recursos y `aws.sh` los saca
   del estado antes del destroy (mueren con el emulador); todo lo demás se destruye y se verifica. En AWS ECS libera
   las interfaces solo y este paso no existe.
