@@ -28,6 +28,7 @@ el humano) → `Reemplazado por NNNN`. Índice completo en `arquitectura-punta-a
 | [0019](0019-fapi2-dpop-wallet.md) | FAPI 2.0 + DPoP para la API de la wallet (Keycloak, resource server en qr-service) | **Aceptado** |
 | [0034](0034-rate-limiting-wallet.md) | Rate limiting de la wallet en la aplicación, con Valkey y respaldo local | **Aceptado** |
 | [0035](0035-adaptadores-aws-y-terraform.md) | Adaptadores AWS (KMS, S3 Object Lock, ACM Private CA, ALB) y Terraform en aws-emulator | **Aceptado** |
+| [0036](0036-despliegue-ecs-y-kubernetes.md) | Despliegue: topología AWS completa (ECS) en Terraform y el switch en Kubernetes con Helm | Propuesto |
 
 Los ADR 0001, 0005, 0008–0010, 0012–0017 y 0020 quedan para cuando se implemente su parte (la infraestructura y la
 seguridad de red los define el humano).

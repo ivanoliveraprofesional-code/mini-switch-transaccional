@@ -1,0 +1,142 @@
+{{- /*
+Un componente del Compose = una carga de trabajo (Deployment, StatefulSet o Job) + su Service. Lo mismo que el
+Compose: imagen, entorno, secretos (del Secret mini-switch-env, que arma scripts/k8s.sh desde deploy/compose/.env),
+material mTLS (Secrets pki-*), configuracion (ConfigMaps cfg-*, desde deploy/compose/*) y redes (NetworkPolicy).
+*/ -}}
+{{- range $name, $c := .Values.components }}
+{{- if not $c.disabled }}
+{{- $ctx := dict "name" $name "c" $c "root" $ }}
+{{- $kind := $c.kind | default "Deployment" }}
+---
+apiVersion: {{ if eq $kind "Job" }}batch/v1{{ else }}apps/v1{{ end }}
+kind: {{ $kind }}
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ms.labels" $ctx | nindent 4 }}
+spec:
+  {{- if eq $kind "Job" }}
+  backoffLimit: {{ $c.backoffLimit | default 20 }}
+  {{- else }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ms.selector" $ctx | nindent 6 }}
+  {{- end }}
+  {{- if eq $kind "StatefulSet" }}
+  serviceName: {{ $name }}
+  {{- end }}
+  {{- if eq $kind "Deployment" }}
+  strategy:
+    type: Recreate   # una instancia con su estado (SAF, base): nunca dos a la vez
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "ms.labels" $ctx | nindent 8 }}
+    spec:
+      {{- if eq $kind "Job" }}
+      restartPolicy: OnFailure
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "ms.podSecurity" $ctx | nindent 8 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "ms.image" $ctx }}
+          imagePullPolicy: IfNotPresent
+          {{- with $c.command }}
+          command: {{ toJson . }}
+          {{- end }}
+          {{- with $c.args }}
+          args: {{ toJson . }}
+          {{- end }}
+          securityContext:
+            {{- include "ms.containerSecurity" $ctx | nindent 12 }}
+          env:
+            {{- /* primero los secretos: el resto puede referirlos con $(VAR) */}}
+            {{- range $env, $key := $c.secretEnv }}
+            - name: {{ $env }}
+              valueFrom:
+                secretKeyRef: { name: mini-switch-env, key: {{ $key }} }
+            {{- end }}
+            {{- range $env, $value := $.Values.commonEnv }}
+            {{- if $c.commonEnv }}
+            - name: {{ $env }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- range $env, $value := $c.env }}
+            - name: {{ $env }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- with $c.ports }}
+          ports:
+            {{- range . }}
+            - { name: {{ .name }}, containerPort: {{ .port }} }
+            {{- end }}
+          {{- end }}
+          {{- with $c.readiness }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+            periodSeconds: 5
+            failureThreshold: 60
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+            periodSeconds: 5
+            failureThreshold: 120   # disco lento: el primer arranque (initdb, migraciones) puede tardar minutos
+          {{- end }}
+          resources:
+            requests: { memory: {{ $c.memory | default "256Mi" }}, cpu: 50m }
+            limits: { memory: {{ $c.memory | default "256Mi" }} }
+          volumeMounts:
+            {{- range $i, $p := $c.writable }}
+            - { name: w{{ $i }}, mountPath: {{ $p }} }
+            {{- end }}
+            {{- with $c.pki }}
+            - { name: pki, mountPath: {{ .mountPath | default "/run/secrets/tls" }}, readOnly: true }
+            {{- end }}
+            {{- if $c.crl }}
+            - { name: crl, mountPath: /run/secrets/crl, readOnly: true }
+            {{- end }}
+            {{- range $c.config }}
+            - name: cfg-{{ .name }}
+              mountPath: {{ .path }}
+              readOnly: true
+              {{- with .subPath }}
+              subPath: {{ . }}
+              {{- end }}
+            {{- end }}
+      volumes:
+        {{- range $i, $p := $c.writable }}
+        - { name: w{{ $i }}, emptyDir: {} }
+        {{- end }}
+        {{- if $c.pki }}
+        {{- include "ms.pkiVolume" $ctx | nindent 8 }}
+        {{- end }}
+        {{- if $c.crl }}
+        - { name: crl, secret: { secretName: pki-crl, defaultMode: 0444 } }
+        {{- end }}
+        {{- range $c.config }}
+        - name: cfg-{{ .name }}
+          configMap: { name: cfg-{{ .configMap | default .name }}, defaultMode: 0555 }
+        {{- end }}
+{{- if and $c.ports (ne $kind "Job") }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ms.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "ms.selector" $ctx | nindent 4 }}
+  ports:
+    {{- range $c.ports }}
+    - { name: {{ .name }}, port: {{ .port }}, targetPort: {{ .port }} }
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

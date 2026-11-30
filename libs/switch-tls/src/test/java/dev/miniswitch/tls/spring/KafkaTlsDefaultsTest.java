@@ -36,6 +36,19 @@ class KafkaTlsDefaultsTest {
         assertThat(new KafkaTlsDefaults().getOrder()).isEqualTo(Ordered.LOWEST_PRECEDENCE);
     }
 
+    /** M6b: MSK autentica por certificado; sin SASL ni contrasena. */
+    @Test
+    void conMtlsSoloVaElCertificadoSinScramNiContrasena() {
+        StandardEnvironment env = env(Map.of("spring.application.name", "qr-service", "switch.kafka.auth", "mtls"));
+        assertThat(env.getProperty("spring.kafka.security.protocol")).isEqualTo("SSL");
+        assertThat(env.getProperty("spring.kafka.ssl.bundle")).isEqualTo(SwitchTlsAutoConfiguration.CLIENT_BUNDLE);
+        assertThat(env.getProperty("spring.kafka.properties.sasl.mechanism")).isNull();
+        assertThat(env.getProperty("spring.kafka.properties.sasl.jaas.config")).isNull();
+        KafkaTlsDefaults.verify(env);   // sin contrasena: no falla
+        assertThatThrownBy(() -> env(Map.of("switch.kafka.auth", "plaintext")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("scram o mtls");
+    }
+
     @Test
     void laIdentidadExplicitaGanaAlNombreDeLaAplicacion() {
         StandardEnvironment env = env(Map.of("spring.application.name", "x", "switch.tls.identity", "switch-router",

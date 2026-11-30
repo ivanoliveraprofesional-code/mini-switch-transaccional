@@ -1,0 +1,313 @@
+# El switch en Kubernetes (M6b, ADR 0036): la traduccion de deploy/compose/compose.yaml. Mismas imagenes, mismo
+# entorno, mismo material mTLS (scripts/dev-pki.sh) y las mismas redes (NetworkPolicy). Los secretos y la
+# configuracion NO van en el chart: scripts/k8s.sh crea el Secret mini-switch-env (desde deploy/compose/.env), los
+# Secrets pki-* (desde deploy/compose/pki) y los ConfigMaps cfg-* (desde deploy/compose/<dir>).
+# Sin la observabilidad del Compose (Grafana, Prometheus, Loki, Tempo): los servicios exportan si hay collector.
+registry: mini-switch
+tag: 0.1.0-SNAPSHOT
+
+# Entorno de los servicios Java (commonEnv: true)
+commonEnv:
+  DEPLOY_ENV: k8s
+  SWITCH_TLS_ENABLED: "true"
+  SWITCH_TLS_CERT: /run/secrets/tls/cert.pem
+  SWITCH_TLS_KEY: /run/secrets/tls/key.pem
+  SWITCH_TLS_CA: /run/secrets/tls/ca.pem
+  SWITCH_TLS_TERMINAL_CA: /run/secrets/tls/terminal-ca.pem
+  SWITCH_TLS_CRL: /run/secrets/crl/crl.pem
+  TRACING_SAMPLING_PROBABILITY: "0.0"
+  MANAGEMENT_OTLP_TRACING_EXPORT_ENABLED: "false"
+  MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "false"
+
+# Probes de los servicios: readiness del puerto de management (no lista hasta el warm-up, spec preparacion-m4)
+x-java-readiness: &javaReady
+  httpGet: { path: /actuator/health/readiness, port: 8081 }
+
+# JDBC por TLS con certificado del rol (ADR 0018 etapa 3), como en el Compose
+x-db: &db "sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory"
+
+# Postgres: el entrypoint TLS del Compose, como el usuario postgres (70) y con PGDATA en un subdirectorio (el emptyDir
+# es de root: initdb no puede cambiarle los permisos)
+x-pg: &pg
+  kind: StatefulSet
+  image: postgres:17-alpine
+  uid: 70
+  command: ["/bin/sh", "/etc/mini-switch/postgres/tls-entrypoint.sh"]
+  args: ["postgres"]
+  ports: [{ name: pg, port: 5432 }]
+  writable: [/var/lib/postgresql, /var/run/postgresql, /tmp]
+  readOnlyRoot: true
+  crl: true
+  memory: 512Mi   # el Compose no les pone limite; con 192Mi el provisionador los tumbaba (OOM)
+
+components:
+  # ---------------------------------------------------------------------------------------------- bases
+  postgres-issuer:
+    <<: *pg
+    networks: [admin, app]
+    pki: { identity: postgres-issuer }
+    config: [{ name: postgres, path: /etc/mini-switch/postgres },
+             { name: postgres-issuer-roles, configMap: postgres, path: /docker-entrypoint-initdb.d/10-roles.sh, subPath: issuer-roles.sh }]
+    env: { POSTGRES_DB: issuer, PGDATA: /var/lib/postgresql/data/pgdata }
+    secretEnv: { POSTGRES_USER: ISSUER_DB_OWNER, POSTGRES_PASSWORD: ISSUER_DB_OWNER_PASSWORD,
+                 ISSUER_APP_PASSWORD: ISSUER_DB_APP_PASSWORD, RECON_RO_PASSWORD: RECON_DB_PASSWORD }
+    readiness: { exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U $POSTGRES_USER -d issuer"] } }
+  postgres-vault:
+    <<: *pg
+    networks: [cde]
+    pki: { identity: postgres-vault }
+    config: [{ name: postgres, path: /etc/mini-switch/postgres }]
+    env: { POSTGRES_DB: vault, PGDATA: /var/lib/postgresql/data/pgdata }
+    secretEnv: { POSTGRES_USER: VAULT_DB_OWNER, POSTGRES_PASSWORD: VAULT_DB_OWNER_PASSWORD }
+    readiness: { exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U $POSTGRES_USER -d vault"] } }
+  postgres-qr:
+    <<: *pg
+    networks: [admin, qr]
+    pki: { identity: postgres-qr }
+    config: [{ name: postgres, path: /etc/mini-switch/postgres },
+             { name: postgres-qr-roles, configMap: postgres, path: /docker-entrypoint-initdb.d/10-roles.sh, subPath: qr-roles.sh }]
+    env: { POSTGRES_DB: qr, PGDATA: /var/lib/postgresql/data/pgdata }
+    secretEnv: { POSTGRES_USER: QR_DB_OWNER, POSTGRES_PASSWORD: QR_DB_OWNER_PASSWORD, QR_APP_PASSWORD: QR_DB_APP_PASSWORD }
+    readiness: { exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U $POSTGRES_USER -d qr"] } }
+  postgres-recon:
+    <<: *pg
+    networks: [recon]
+    pki: { identity: postgres-recon }
+    config: [{ name: postgres, path: /etc/mini-switch/postgres },
+             { name: postgres-recon-roles, configMap: postgres, path: /docker-entrypoint-initdb.d/10-roles.sh, subPath: recon-roles.sh }]
+    env: { POSTGRES_DB: recon, PGDATA: /var/lib/postgresql/data/pgdata }
+    secretEnv: { POSTGRES_USER: RECON_DB_OWNER, POSTGRES_PASSWORD: RECON_DB_OWNER_PASSWORD, RECON_APP_PASSWORD: RECON_DB_APP_PASSWORD }
+    readiness: { exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U $POSTGRES_USER -d recon"] } }
+  postgres-router:
+    <<: *pg
+    networks: [router]
+    pki: { identity: postgres-router }
+    config: [{ name: postgres, path: /etc/mini-switch/postgres },
+             { name: postgres-router-roles, configMap: postgres, path: /docker-entrypoint-initdb.d/10-roles.sh, subPath: router-roles.sh }]
+    env: { POSTGRES_DB: router, PGDATA: /var/lib/postgresql/data/pgdata }
+    secretEnv: { POSTGRES_USER: ROUTER_DB_OWNER, POSTGRES_PASSWORD: ROUTER_DB_OWNER_PASSWORD, ROUTER_APP_PASSWORD: ROUTER_DB_APP_PASSWORD }
+    readiness: { exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U $POSTGRES_USER -d router"] } }
+  postgres-keycloak:
+    <<: *pg
+    networks: [kcdb]
+    pki: { identity: postgres-keycloak }
+    config: [{ name: postgres, path: /etc/mini-switch/postgres }]
+    env: { POSTGRES_DB: keycloak, POSTGRES_USER: keycloak_owner, PGDATA: /var/lib/postgresql/data/pgdata }
+    memory: 192Mi   # como en el Compose
+    secretEnv: { POSTGRES_PASSWORD: KEYCLOAK_DB_PASSWORD }
+    readiness: { exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U keycloak_owner -d keycloak"] } }
+
+  # ---------------------------------------------------------------------------------------------- Kafka, Valkey
+  kafka:
+    kind: StatefulSet
+    image: mini-switch/kafka
+    uid: 1000
+    networks: [app]
+    command: ["/bin/bash", "/etc/mini-switch/kafka/tls-start.sh"]
+    ports: [{ name: clients, port: 9092 }]
+    writable: [/var/lib/kafka/data, /tmp]
+    readOnlyRoot: true
+    pki: { identity: kafka }
+    config: [{ name: kafka, path: /etc/mini-switch/kafka }]
+    secretEnv:
+      S_GATEWAY: KAFKA_SCRAM_ACQUIRER_GATEWAY
+      S_ROUTER: KAFKA_SCRAM_SWITCH_ROUTER
+      S_ISSUER: KAFKA_SCRAM_ISSUER_AUTHORIZER
+      S_RECON: KAFKA_SCRAM_CLEARING_RECON
+      S_QR: KAFKA_SCRAM_QR_SERVICE
+      S_ADMIN: KAFKA_SCRAM_KAFKA_ADMIN
+    env:
+      LOG_DIR: /tmp/kafka-logs   # kafka-run-class.sh escribe en /opt/kafka/logs: con la raiz de solo lectura, a /tmp
+      KAFKA_SCRAM_CREDENTIALS: "acquirer-gateway=$(S_GATEWAY) switch-router=$(S_ROUTER) issuer-authorizer=$(S_ISSUER) clearing-recon=$(S_RECON) qr-service=$(S_QR) kafka-admin=$(S_ADMIN)"
+    readiness: { tcpSocket: { port: 9092 } }
+    memory: 1Gi   # el Compose no le pone limite; con 768Mi lo mataba el OOM killer
+  kafka-init:
+    kind: Job
+    image: mini-switch/kafka
+    uid: 1000
+    networks: [app]
+    command: ["/bin/bash", "/etc/mini-switch/kafka/init.sh", "kafka:9092"]
+    writable: [/tmp]
+    readOnlyRoot: true
+    pki: { identity: kafka-admin }
+    env: { LOG_DIR: /tmp/kafka-logs }
+    config: [{ name: kafka, path: /etc/mini-switch/kafka }]
+    secretEnv: { KAFKA_ADMIN_PASSWORD: KAFKA_SCRAM_KAFKA_ADMIN }
+    memory: 384Mi
+  valkey:
+    image: valkey/valkey:9.2.1-alpine
+    uid: 999
+    gid: 1000
+    networks: [qr]
+    command: ["/bin/sh", "/etc/mini-switch/valkey/entrypoint.sh"]
+    ports: [{ name: valkey, port: 6379 }]
+    writable: [/tmp, /data]
+    readOnlyRoot: true
+    pki: { identity: valkey }
+    config: [{ name: valkey, path: /etc/mini-switch/valkey }]
+    secretEnv: { VALKEY_QR_PASSWORD: VALKEY_QR_PASSWORD }
+    readiness: { tcpSocket: { port: 6379 } }
+    memory: 96Mi
+
+  # ---------------------------------------------------------------------------------------------- wallet
+  keycloak:
+    exposed: 8443   # entrada publicada (como el puerto del Compose)
+    image: mini-switch/keycloak
+    uid: 1000
+    gid: 0
+    fsGroup: 1000
+    networks: [kcdb, public]
+    ports: [{ name: https, port: 8443 }]
+    writable: [/tmp, /opt/keycloak/data]
+    readOnlyRoot: true
+    pki: { identity: keycloak, dbRoles: [keycloak_owner] }
+    config: [{ name: keycloak, path: /opt/keycloak/data/import }]
+    env:
+      KC_HOSTNAME: https://localhost:8443
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTPS_CERTIFICATE_FILE: /run/secrets/tls/cert.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /run/secrets/tls/key.pem
+      KC_HTTPS_PROTOCOLS: TLSv1.3
+      KC_LOG_CONSOLE_OUTPUT: json
+      JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=60
+      KC_DB_URL: "jdbc:postgresql://postgres-keycloak:5432/keycloak?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslcert=/run/secrets/tls/db/keycloak_owner/cert.pem&sslkey=/tmp/kc-db/key.pk8"
+      KC_DB_USERNAME: keycloak_owner
+      KC_DB_CLIENT_KEY_SOURCE: /run/secrets/tls/db/keycloak_owner/key.pk8
+    secretEnv: { KC_DB_PASSWORD: KEYCLOAK_DB_PASSWORD, WALLET_DEMO_PASSWORD: WALLET_DEMO_PASSWORD,
+                 WALLET_CLIENT_CERT: WALLET_CLIENT_CERT }
+    readiness: { httpGet: { path: /health/ready, port: 9000 } }
+    memory: 768Mi
+
+  # ---------------------------------------------------------------------------------------------- servicios
+  token-vault:
+    image: mini-switch/token-vault
+    uid: 65532
+    networks: [cde, pin]
+    commonEnv: true
+    ports: [{ name: https, port: 8091 }, { name: mgmt, port: 8081 }]
+    writable: [/tmp]
+    readOnlyRoot: true
+    crl: true
+    pki: { identity: token-vault, dbRoles: [vault_owner] }
+    env:
+      VAULT_DB_URL: "jdbc:postgresql://postgres-vault:5432/vault?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/vault_owner/cert.pem&sslkey=/run/secrets/tls/db/vault_owner/key.pem"
+      VAULT_FLYWAY_ENABLED: "true"
+    secretEnv: { VAULT_DB_USER: VAULT_DB_OWNER, VAULT_DB_PASSWORD: VAULT_DB_OWNER_PASSWORD, VAULT_KEK: VAULT_KEK,
+                 VAULT_INDEX_KEY: VAULT_INDEX_KEY }
+    readiness: *javaReady
+    memory: 512Mi
+  issuer-authorizer:
+    image: mini-switch/issuer-authorizer
+    uid: 65532
+    networks: [app, pin]
+    commonEnv: true
+    ports: [{ name: grpc, port: 9090 }, { name: mgmt, port: 8081 }]
+    writable: [/tmp]
+    readOnlyRoot: true
+    crl: true
+    pki: { identity: issuer-authorizer, dbRoles: [issuer_app, issuer_owner] }
+    env:
+      ISSUER_DB_URL: "jdbc:postgresql://postgres-issuer:5432/issuer?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/issuer_app/cert.pem&sslkey=/run/secrets/tls/db/issuer_app/key.pem"
+      SPRING_FLYWAY_URL: "jdbc:postgresql://postgres-issuer:5432/issuer?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/issuer_owner/cert.pem&sslkey=/run/secrets/tls/db/issuer_owner/key.pem"
+      ISSUER_DB_USER: issuer_app
+      ISSUER_FLYWAY_ENABLED: "true"
+      ISSUER_OUTBOX_RELAY: "true"
+      ISSUER_PIN_VAULT_URL: https://token-vault:8091
+      KAFKA_BOOTSTRAP: kafka:9092
+    secretEnv: { ISSUER_DB_PASSWORD: ISSUER_DB_APP_PASSWORD, ISSUER_MIGRATOR_USER: ISSUER_DB_OWNER,
+                 ISSUER_MIGRATOR_PASSWORD: ISSUER_DB_OWNER_PASSWORD, SWITCH_KAFKA_PASSWORD: KAFKA_SCRAM_ISSUER_AUTHORIZER }
+    readiness: *javaReady
+    memory: 512Mi
+  switch-router:
+    image: mini-switch/switch-router
+    uid: 65532
+    networks: [app, router]
+    commonEnv: true
+    ports: [{ name: mgmt, port: 8081 }]
+    writable: [/tmp]
+    readOnlyRoot: true
+    crl: true
+    pki: { identity: switch-router, dbRoles: [router_app, router_owner] }
+    env:
+      ISSUER_A_TARGET: issuer-authorizer:9090
+      KAFKA_BOOTSTRAP: kafka:9092
+      ROUTER_DB_URL: "jdbc:postgresql://postgres-router:5432/router?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/router_app/cert.pem&sslkey=/run/secrets/tls/db/router_app/key.pem"
+      SPRING_FLYWAY_URL: "jdbc:postgresql://postgres-router:5432/router?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/router_owner/cert.pem&sslkey=/run/secrets/tls/db/router_owner/key.pem"
+      ROUTER_DB_USER: router_app
+      ROUTER_FLYWAY_ENABLED: "true"
+    secretEnv: { ROUTER_DB_PASSWORD: ROUTER_DB_APP_PASSWORD, ROUTER_MIGRATOR_USER: ROUTER_DB_OWNER,
+                 ROUTER_MIGRATOR_PASSWORD: ROUTER_DB_OWNER_PASSWORD, SWITCH_KAFKA_PASSWORD: KAFKA_SCRAM_SWITCH_ROUTER }
+    readiness: *javaReady
+    memory: 640Mi
+  acquirer-gateway:
+    exposed: 8583   # entrada publicada (como el puerto del Compose)
+    image: mini-switch/acquirer-gateway
+    uid: 65532
+    networks: [app, cde, edge]
+    commonEnv: true
+    ports: [{ name: iso8583, port: 8583 }, { name: mgmt, port: 8081 }]
+    writable: [/tmp, /var/lib/mini-switch/saf]
+    readOnlyRoot: true
+    crl: true
+    pki: { identity: acquirer-gateway }
+    env:
+      GATEWAY_SAF_DIR: /var/lib/mini-switch/saf
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOKEN_VAULT_URL: https://token-vault:8091
+    secretEnv: { SWITCH_KAFKA_PASSWORD: KAFKA_SCRAM_ACQUIRER_GATEWAY }
+    readiness: *javaReady
+    memory: 512Mi
+  qr-service:
+    exposed: 8092   # entrada publicada (como el puerto del Compose)
+    image: mini-switch/qr-service
+    uid: 65532
+    networks: [app, public, qr]
+    commonEnv: true
+    ports: [{ name: https, port: 8092 }, { name: mgmt, port: 8081 }]
+    writable: [/tmp]
+    readOnlyRoot: true
+    crl: true
+    pki: { identity: qr-service, dbRoles: [qr_app, qr_owner] }
+    env:
+      ISSUER_A_TARGET: issuer-authorizer:9090
+      KAFKA_BOOTSTRAP: kafka:9092
+      QR_DB_URL: "jdbc:postgresql://postgres-qr:5432/qr?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/qr_app/cert.pem&sslkey=/run/secrets/tls/db/qr_app/key.pem"
+      SPRING_FLYWAY_URL: "jdbc:postgresql://postgres-qr:5432/qr?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/qr_owner/cert.pem&sslkey=/run/secrets/tls/db/qr_owner/key.pem"
+      QR_DB_USER: qr_app
+      QR_FLYWAY_ENABLED: "true"
+      QR_WALLET_IP_PER_MINUTE: "60"
+      VALKEY_HOST: valkey
+      WALLET_ISSUER: https://localhost:8443/realms/mini-switch
+      WALLET_JWKS_URI: https://keycloak:8443/realms/mini-switch/protocol/openid-connect/certs
+    secretEnv: { QR_DB_PASSWORD: QR_DB_APP_PASSWORD, QR_MIGRATOR_USER: QR_DB_OWNER,
+                 QR_MIGRATOR_PASSWORD: QR_DB_OWNER_PASSWORD, QR_TOKEN_KEY: QR_TOKEN_KEY,
+                 SWITCH_KAFKA_PASSWORD: KAFKA_SCRAM_QR_SERVICE, VALKEY_PASSWORD: VALKEY_QR_PASSWORD }
+    readiness: *javaReady
+    memory: 512Mi
+  clearing-recon:
+    exposed: 8093   # entrada publicada (como el puerto del Compose)
+    image: mini-switch/clearing-recon
+    uid: 65532
+    networks: [app, recon]
+    commonEnv: true
+    ports: [{ name: https, port: 8093 }, { name: mgmt, port: 8081 }]
+    writable: [/tmp, /var/lib/mini-switch/clearing]
+    readOnlyRoot: true
+    crl: true
+    pki: { identity: clearing-recon, dbRoles: [recon_ro, recon_app, recon_owner] }
+    env:
+      ISSUER_A_TARGET: issuer-authorizer:9090
+      KAFKA_BOOTSTRAP: kafka:9092
+      QR_URL: https://qr-service:8092
+      RECON_CLEARING_DIR: /var/lib/mini-switch/clearing
+      RECON_DB_URL: "jdbc:postgresql://postgres-recon:5432/recon?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/recon_app/cert.pem&sslkey=/run/secrets/tls/db/recon_app/key.pem"
+      SPRING_FLYWAY_URL: "jdbc:postgresql://postgres-recon:5432/recon?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/recon_owner/cert.pem&sslkey=/run/secrets/tls/db/recon_owner/key.pem"
+      RECON_DB_USER: recon_app
+      RECON_FLYWAY_ENABLED: "true"
+      RECON_LEDGER_URL: "jdbc:postgresql://postgres-issuer:5432/issuer?sslmode=verify-full&sslrootcert=/run/secrets/tls/ca.pem&sslfactory=dev.miniswitch.tls.jdbc.PemSslSocketFactory&sslcert=/run/secrets/tls/db/recon_ro/cert.pem&sslkey=/run/secrets/tls/db/recon_ro/key.pem"
+      RECON_LEDGER_USER: recon_ro
+    secretEnv: { RECON_DB_PASSWORD: RECON_DB_APP_PASSWORD, RECON_MIGRATOR_USER: RECON_DB_OWNER,
+                 RECON_MIGRATOR_PASSWORD: RECON_DB_OWNER_PASSWORD, RECON_LEDGER_PASSWORD: RECON_DB_PASSWORD,
+                 SWITCH_KAFKA_PASSWORD: KAFKA_SCRAM_CLEARING_RECON }
+    readiness: *javaReady
+    memory: 512Mi

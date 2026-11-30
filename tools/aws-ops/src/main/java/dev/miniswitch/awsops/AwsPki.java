@@ -110,13 +110,7 @@ public final class AwsPki {
      * en DER en {@code crl/<id de la CA>.crl} del bucket de su configuracion de revocacion.
      */
     public String crlPem(String bucket, List<String> caArns) {
-        StringBuilder out = new StringBuilder();
-        for (String arn : caArns) {
-            String id = arn.substring(arn.lastIndexOf('/') + 1);
-            byte[] der = s3.getObjectAsBytes(r -> r.bucket(bucket).key("crl/" + id + ".crl")).asByteArray();
-            out.append(pem("X509 CRL", der));
-        }
-        return out.toString();
+        return new dev.miniswitch.aws.CrlFetcher(s3, bucket, caArns).pem();
     }
 
     /** Escribe el material como dev-pki.sh. Todo de solo lectura para el contenedor (nonroot). */
@@ -188,6 +182,35 @@ public final class AwsPki {
             System.out.println("CRL: " + crl);
         }
         System.out.println(n + " certificados en " + out);
+        // M6b (ADR 0036): el material de cada tarea de ECS a su secreto (pki-sync lo deja en archivos). Formato
+        // AWS_PKI_TLS_SECRETS="servicio=arn,servicio=arn".
+        String targets = System.getenv("AWS_PKI_TLS_SECRETS");
+        if (targets != null && !targets.isBlank()) {
+            var sm = AwsClients.of(System.getenv().getOrDefault("AWS_REGION", "us-east-1"),
+                    System.getenv("AWS_ENDPOINT_URL"), System.getenv("AWS_CA_BUNDLE"))
+                    .configure(software.amazon.awssdk.services.secretsmanager.SecretsManagerClient.builder()).build();
+            int up = 0;
+            for (String pair : targets.split(",")) {
+                String[] kv = pair.trim().split("=", 2);
+                if (kv.length != 2 || kv[0].contains("..")) {
+                    throw new IllegalArgumentException("AWS_PKI_TLS_SECRETS invalido");
+                }
+                String json = tlsSecret(out.resolve(kv[0]));
+                sm.putSecretValue(r -> r.secretId(kv[1]).secretString(json));
+                up++;
+            }
+            System.out.println(up + " secretos TLS de tareas subidos a Secrets Manager");
+        }
+    }
+
+    /** {@code {"cert","key","ca","terminalCa"}} del directorio de una identidad (lo que espera pki-sync). */
+    static String tlsSecret(Path dir) throws IOException {
+        var m = new java.util.LinkedHashMap<String, String>();
+        m.put("cert", Files.readString(dir.resolve("cert.pem")));
+        m.put("key", Files.readString(dir.resolve("key.pem")));
+        m.put("ca", Files.readString(dir.resolve("ca.pem")));
+        m.put("terminalCa", Files.readString(dir.resolve("terminal-ca.pem")));
+        return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(m);
     }
 
     /** Una identidad: {@code <dir> <services|terminals> <ruta-spiffe> <dias> <cn> [dns,...]}. */

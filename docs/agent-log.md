@@ -509,3 +509,50 @@ disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en 
   destroy), caos 7/7, carga 14,0 TPS y saturacion 24,8 TPS con 0 inesperados e I1-I6. La etapa secretos fallo por
   los comentarios que citaban el falso positivo; corregido en el commit siguiente (solo docs y `.gitleaksignore`) y
   re-corrida sola: OK.
+
+## 2026-11-30 — Sesión 15: M6b, la topología AWS completa y el switch en Kubernetes
+
+**Pedido humano:** "mergeá y en una nueva rama seguí con el resto de la implementación". Rama
+`feat/m6b-despliegue`. Spec `M6b-despliegue.md` (B1–B8), ADR 0036 (propuesto).
+
+- Spike del emulador antes de la spec: **su RDS es SQLite detrás del protocolo de Postgres** (sin secuencias,
+  triggers, `FOR UPDATE` ni advisory locks): el switch no puede correr ahí. **[DECISIÓN DEL AGENTE]** El emulador
+  prueba que la topología se despliega y la configuración de seguridad de lo desplegado; el switch corre en
+  Kubernetes (kind) con Helm. Es lo que ya decía el diseño (§3.16, §6).
+- Terraform (≈290 recursos): VPC de tres capas sin salida a internet para las tareas (endpoints de VPC), un SG por
+  componente con reglas por flujo desde una sola tabla, CMK por dominio, 6 RDS (TLS 1.3, contraseña del owner
+  administrada por RDS), MSK con mTLS de la CA privada (`switch.kafka.auth=mtls`), Valkey con TLS + AUTH write-only,
+  ECS (un rol de ejecución por servicio, secretos por ARN, solo lectura, no root, EFS para el SAF), Cloud Map, NLB y
+  ALB. Smoke S5–S9 leyendo lo desplegado.
+- **pki-sync** (`tools/pki-sync`, una imagen más): ECS inyecta secretos como variables y `switch-tls` lee archivos;
+  el sidecar escribe el certificado de la tarea y mantiene el CRL. `switch-tls` no cambió.
+- Helm: un template genérico y `values.yaml` como traducción del Compose (`HelmComposeDriftTest` falla si se
+  desalinean); NetworkPolicy por red del Compose; Pod Security `restricted` forzado.
+- Hallazgos (todos con su arreglo en el código y en el ADR 0036): el RDS del emulador no aplica
+  `ssl_min_protocol_version` (acepta 1.2) ni acepta el `application_name` de pgjdbc; `master_user_secret_kms_key_id`
+  cuelga 40 minutos la creación; Secrets Manager no usa una CMK propia; ACM falla con una raíz de 1 año
+  (`PCA_INVALID_DURATION`, igual en AWS); el emulador devuelve SG y puertos distintos (plan nunca vacío sin
+  `ignore_changes`); kind 1.37 no levanta en este entorno (1.34 sí); `kind load` falla con imágenes con atestaciones;
+  `kubectl port-forward` corta TLS a medio handshake (NodePort + `extraPortMappings`); Postgres y Kafka necesitaban
+  más memoria que los límites que les puse; `exec:java` pierde clases del SDK de AWS; el emulador nunca libera las
+  interfaces de red de las tareas de ECS y el destroy se colgaba más de una hora (`AwsCleanup` informa lo que retienen
+  y sale del estado; el resto se destruye y se verifica).
+- Etapa `aws` sola: apply (291 recursos), plan sin cambios, S1–S9 OK (S7a: TLS 1.3 en las 6 bases; S7b: MSK por mTLS
+  con certificado de servicio, topic, produce y consume), destroy verificado: 6 min.
+- Pipeline completo (corrida 20261130-121614, 81 min): 11 de 14 etapas OK (lean 56 teoremas sin `sorryAx`, sast,
+  sonar, dependencias, imagenes, fuzz, dast con ZAP sin riesgo medio o alto, **aws**, **k8s**: 15 pods, demo con 3
+  retiros por mTLS, QR y clearing, NetworkPolicy por la negativa). Fallaron y se corrigieron:
+  - **secretos**: el falso positivo del nombre del algoritmo de clave, ahora en el certificado del ALB (`lb.tf`):
+    `gitleaks:allow` y la huella del commit en `.gitleaksignore`.
+  - **config**: Trivy KSV014, Kafka y kafka-init con la raiz escribible en el chart: solo lectura con `LOG_DIR` en
+    `/tmp` (el broker escribia sus logs en `/opt/kafka/logs`). La etapa k8s lo confirma.
+  - **tests**: la cobertura de `switch-aws` (CrlFetcher sin tests: `CrlFetcherTest`) y, detras, la de `aws-ops`
+    (21 %, el smoke solo corre en `aws.sh`): S7a contra un Postgres falso con TLS y `TopologySmokeIT` contra el
+    emulador (B2, B5 y el cleanup). Ese IT mostro que el emulador solo pierde la interfaz de las tareas que **paran
+    solas** (las que para StopTask la liberan): el hallazgo del ADR 0036 quedo preciso.
+  - Un `KeycloakRealmIT` vencio su arranque (6 min) mientras la etapa k8s levantaba el cluster en el mismo disco; solo
+    paso: contencion, no regresion.
+- Resultado: re-corridas de las etapas que fallaron con el codigo final, todas OK: secretos, config y k8s (20261130-133942);
+  tests (725 tests sin fallas), sonar (quality gate OK, cobertura 88,9 %, 0 bugs, 0 vulnerabilidades, 0 code smells)
+  y aws (S1-S9, destroy verificado en 7 min) (20261130-142804). Caos y carga no se corrieron en esta sesion (M6b no
+  toca el Compose ni los servicios).

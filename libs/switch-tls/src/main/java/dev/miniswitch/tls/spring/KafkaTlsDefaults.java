@@ -19,6 +19,9 @@ import java.util.regex.Pattern;
  *   <li>SCRAM-SHA-512 con el usuario = identidad del servicio y la contrasena {@code switch.kafka.password}
  *   ({@code SWITCH_KAFKA_PASSWORD}). El broker exige que el usuario SCRAM sea el mismo servicio que el certificado.</li>
  * </ul>
+ * Con {@code switch.kafka.auth=mtls} (MSK en AWS, M6b): solo el certificado ({@code SSL}, sin SASL). MSK autentica por
+ * TLS de cliente <b>o</b> por SCRAM en listeners distintos, no por los dos en la misma conexion; en AWS se queda el
+ * certificado (la identidad es el certificado, ADR 0018) y las ACL van por su DN. El default sigue siendo {@code scram}.
  * La configuracion JAAS lleva <i>placeholders</i>: se resuelven al configurar Kafka, con el entorno completo (tambien
  * propiedades que llegan despues, como las de un test). Lo que el servicio configure explicitamente gana. Falla
  * cerrada: {@link #verify} (lo llama la auto-config si el servicio usa Kafka) no deja arrancar sin contrasena valida.
@@ -27,11 +30,18 @@ public final class KafkaTlsDefaults implements EnvironmentPostProcessor, Ordered
 
     static final String SOURCE = "switchTlsKafkaDefaults";
     static final String PASSWORD = "switch.kafka.password";
+    static final String AUTH = "switch.kafka.auth";
     private static final Pattern IDENTITY = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]{0,62}");
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication app) {
         if (!env.getProperty("switch.tls.enabled", Boolean.class, true)) {
+            return;
+        }
+        if (mtlsOnly(env)) {
+            env.getPropertySources().addLast(new MapPropertySource(SOURCE, Map.of(
+                    "spring.kafka.security.protocol", "SSL",
+                    "spring.kafka.ssl.bundle", SwitchTlsAutoConfiguration.CLIENT_BUNDLE)));
             return;
         }
         env.getPropertySources().addLast(new MapPropertySource(SOURCE, Map.of(
@@ -49,7 +59,7 @@ public final class KafkaTlsDefaults implements EnvironmentPostProcessor, Ordered
      * nada que rompa la configuracion JAAS). Los mensajes nunca incluyen la contrasena.
      */
     static void verify(Environment env) {
-        if (!env.getProperty("switch.tls.enabled", Boolean.class, true)) {
+        if (!env.getProperty("switch.tls.enabled", Boolean.class, true) || mtlsOnly(env)) {
             return;
         }
         String password = env.getProperty(PASSWORD);
@@ -64,6 +74,16 @@ public final class KafkaTlsDefaults implements EnvironmentPostProcessor, Ordered
         if (!IDENTITY.matcher(user).matches() || password.contains("\"") || password.contains("\\")) {
             throw new IllegalStateException("identidad o contrasena SCRAM invalidas para Kafka");
         }
+    }
+
+    /** {@code scram} (default) o {@code mtls}; otro valor no arranca (no se adivina un modo de autenticacion). */
+    static boolean mtlsOnly(Environment env) {
+        String auth = env.getProperty(AUTH, "scram");
+        return switch (auth) {
+            case "scram" -> false;
+            case "mtls" -> true;
+            default -> throw new IllegalStateException("switch.kafka.auth invalido (scram o mtls)");
+        };
     }
 
     /** Alguna fuente que no es la nuestra define el JAAS (sin resolverlo: el nuestro tiene placeholders). */

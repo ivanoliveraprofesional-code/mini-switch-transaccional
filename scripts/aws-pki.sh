@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 out=${1:-target/aws/pki}
 # shellcheck source=scripts/pki-identities.sh
 source scripts/pki-identities.sh
+# shellcheck source=scripts/aws-ops-java.sh
+source scripts/aws-ops-java.sh
 
 tf() { terraform -chdir=deploy/terraform output -raw "$1"; }
 export AWS_PKI_OUT="$out" AWS_PKI_SERVICES_CA="$(tf services_ca_arn)" AWS_PKI_TERMINALS_CA="$(tf terminals_ca_arn)" \
@@ -18,13 +20,20 @@ export AWS_PKI_OUT="$out" AWS_PKI_SERVICES_CA="$(tf services_ca_arn)" AWS_PKI_TE
 umask 077
 mkdir -p "$out"
 
+# Nombre interno de cada servicio en AWS (Cloud Map, M6b): <servicio>.<namespace>, ademas del corto.
+ns=$(tf namespace 2>/dev/null || true)
+# El material de cada tarea de ECS a su secreto (M6b): "servicio=arn,..."
+AWS_PKI_TLS_SECRETS=$(terraform -chdir=deploy/terraform output -json tls_secret_arns 2>/dev/null \
+  | tr -d '{}" \n\r' | sed 's/:arn/=arn/g' || true)
+export AWS_PKI_TLS_SECRETS
+
 identities() {
   local s t role
-  for s in "${services[@]}"; do echo "$s services svc/$s 30 $s $s,localhost"; done
+  for s in "${services[@]}"; do echo "$s services svc/$s 30 $s $s,${ns:+$s.$ns,}localhost"; done
   for t in "${terminals[@]}"; do echo "$t terminals terminal/$t 90 $t localhost"; done
   for s in "${!db_roles[@]}"; do
     for role in ${db_roles[$s]}; do echo "$s/db/$role services svc/$s 30 $role localhost"; done
   done
 }
 
-identities | ./mvnw -q -B -o -pl tools/aws-ops exec:java -Dexec.mainClass=dev.miniswitch.awsops.AwsPki
+identities | aws_ops AwsPki

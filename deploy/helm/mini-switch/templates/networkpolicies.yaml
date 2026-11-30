@@ -1,0 +1,85 @@
+{{- /*
+La segmentacion del Compose (arquitectura §6: "las redes del Compose son la segmentacion real") como NetworkPolicy:
+todo denegado (entrada y salida) y, por cada red, sus miembros se hablan entre si. Un pod en dos redes habla con los
+miembros de las dos, igual que un contenedor en dos redes de Docker. DNS del cluster permitido para todos.
+*/ -}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: mini-switch
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: mini-switch
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+{{- $nets := list }}
+{{- range $name, $c := .Values.components }}
+{{- if not $c.disabled }}
+{{- range $c.networks }}{{ $nets = append $nets . }}{{ end }}
+{{- end }}
+{{- end }}
+{{- range ($nets | uniq | sortAlpha) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: red-{{ . }}
+spec:
+  podSelector:
+    matchLabels:
+      net.mini-switch.dev/{{ . }}: "true"
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              net.mini-switch.dev/{{ . }}: "true"
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              net.mini-switch.dev/{{ . }}: "true"
+{{- end }}
+{{- /*
+Entradas: lo que el Compose publica hacia afuera (terminales, wallet, journal). Desde cualquier origen, solo a ese
+puerto: detras, cada servicio exige su mTLS o su token DPoP (como en el Compose y en el NLB/ALB de AWS).
+*/}}
+{{- range $name, $c := .Values.components }}
+{{- if and (not $c.disabled) $c.exposed }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: entrada-{{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: {{ $c.exposed }} }
+{{- end }}
+{{- end }}

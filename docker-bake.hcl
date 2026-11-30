@@ -8,7 +8,7 @@ variable "APK_SEMANA" { default = "" }   // scripts/pipeline.sh: anio + semana I
 
 group "default" {
   targets = ["acquirer-gateway", "token-vault", "switch-router", "issuer-authorizer", "qr-service", "clearing-recon",
-             "kafka", "keycloak"]
+             "kafka", "keycloak", "pki-sync"]
 }
 
 target "_base" {
@@ -60,6 +60,13 @@ target "kafka" {
   attest     = ["type=provenance,mode=max", "type=sbom"]
   args       = { APK_SEMANA = APK_SEMANA }
   tags       = ["${REGISTRY}/kafka:${VERSION}"]
+}
+
+// Sidecar de las tareas de ECS (M6b, ADR 0036): certificado de la tarea y CRL de las CA privadas. Solo management.
+target "pki-sync" {
+  inherits = ["_base"]
+  args     = { SERVICE = "pki-sync", PORTS = "8081" }
+  tags     = ["${REGISTRY}/pki-sync:${VERSION}"]
 }
 
 // Emisor de identidad de la wallet (ADR 0019): Keycloak con el build hecho en la imagen (arranca --optimized).

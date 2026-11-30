@@ -7,9 +7,11 @@ terraform {
 
 variable "common_name" { type = string }
 variable "crl_bucket" { type = string }
+# Raiz de 10 anios: ACM emite hojas de 13 meses y la CA tiene que durar mas que ellas (con 1 anio, ACM falla con
+# PCA_INVALID_DURATION, en el emulador y en AWS). Las hojas mTLS de los servicios siguen siendo de 30/90 dias.
 variable "validity_years" {
   type    = number
-  default = 1
+  default = 10
 }
 
 resource "aws_acmpca_certificate_authority" "this" {
@@ -47,6 +49,13 @@ resource "aws_acmpca_certificate_authority_certificate" "this" {
   certificate_authority_arn = aws_acmpca_certificate_authority.this.arn
   certificate               = aws_acmpca_certificate.root.certificate
   certificate_chain         = aws_acmpca_certificate.root.certificate_chain
+}
+
+# ACM emite y renueva certificados de esta CA (el del ALB de la wallet).
+resource "aws_acmpca_permission" "acm" {
+  certificate_authority_arn = aws_acmpca_certificate_authority.this.arn
+  principal                 = "acm.amazonaws.com"
+  actions                   = ["IssueCertificate", "GetCertificate", "ListPermissions"]
 }
 
 output "arn" {

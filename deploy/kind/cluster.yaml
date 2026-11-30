@@ -1,0 +1,18 @@
+# Cluster de prueba de M6b (scripts/k8s.sh): un nodo, efimero (se borra al final de la prueba).
+# Imagen del nodo fijada por digest: Kubernetes 1.34. La que trae kind 0.33 por defecto (1.37) no levanta el control
+# plane en este entorno (Docker Desktop con el disco de datos mecanico): etcd se recrea y kubeadm vence a los 90 s.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a
+    # Los puertos que el Compose publica en 127.0.0.1 (scripts/demo.sh los usa): Docker los publica al nodo y un
+    # Service NodePort (scripts/k8s.sh) los lleva al pod. No kubectl port-forward: corta conexiones TLS a medio handshake.
+    extraPortMappings:
+      - { containerPort: 30583, hostPort: 8583, listenAddress: "127.0.0.1" }   # acquirer-gateway
+      - { containerPort: 30092, hostPort: 8092, listenAddress: "127.0.0.1" }   # qr-service
+      - { containerPort: 30093, hostPort: 8093, listenAddress: "127.0.0.1" }   # clearing-recon
+      - { containerPort: 30443, hostPort: 8443, listenAddress: "127.0.0.1" }   # keycloak
+      - { containerPort: 30091, hostPort: 18091, listenAddress: "127.0.0.1" }  # token-vault (alta de tarjetas demo)
+      - { containerPort: 30432, hostPort: 15432, listenAddress: "127.0.0.1" }  # postgres-issuer (alta demo)
+      - { containerPort: 30433, hostPort: 15433, listenAddress: "127.0.0.1" }  # postgres-qr (alta demo)
