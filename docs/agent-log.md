@@ -275,7 +275,7 @@ regresión y lo formal comprobado en Lean. Rama `feat/tls-datos-y-pipeline`.
 
 ## 2026-11-28 — Sesión 8: dos factores en los datos, revocación, terminal comprometida y pipeline ampliado
 
-**Pedido humano:** mergear `feat/tls-datos-y-pipeline` (hecho, 68e1858) y en una rama nueva: Kafka seguro por
+**Pedido humano:** mergear `feat/tls-datos-y-pipeline` (hecho, 9d87d7e) y en una rama nueva: Kafka seguro por
 certificado y con su propia autenticación, Postgres con certificado, una terminal comprometida completamente aislada y
 revocada (y cómo se detecta: el humano eligió cuarentena automática + revocación humana), Sonar optimizado y apagado al
 terminar, ZAP activo con las APIs internas y OpenAPI, fuzzing del 8583 y lo que haga falta para gRPC. ADR 0018 y 0028
@@ -574,3 +574,7 @@ repo a un remoto nuevo en GitHub, antes revisando que no haya nada comprometido 
   entidades del rubro y marcas de confidencialidad, y los mensajes de commit. Ningún `.env`, clave, estado de
   Terraform ni configuración local entró nunca a git. **Ningún commit compromete nada; no hubo que borrar ninguno.**
   El único dato personal expuesto es el email de autor de los commits (decisión del humano antes de publicar).
+- Antes de publicar (decisión del humano): el email de autor y committer de los 111 commits pasó a la dirección
+  noreply de GitHub (`git filter-branch --env-filter`; el árbol final es idéntico, solo cambian los hashes). Las
+  huellas de `.gitleaksignore` y los hashes citados se actualizaron al historial nuevo. Respaldo del historial
+  anterior en un bundle fuera del repo. Repo público nuevo en GitHub.
