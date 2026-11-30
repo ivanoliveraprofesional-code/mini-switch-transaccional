@@ -53,7 +53,7 @@ resource "aws_acm_certificate" "wallet" {
   domain_name               = "wallet.${var.public_domain}"
   subject_alternative_names = ["auth.${var.public_domain}"]
   certificate_authority_arn = module.services_ca.arn
-  key_algorithm             = "EC_prime256v1"
+  key_algorithm             = "EC_prime256v1" # gitleaks:allow (nombre del algoritmo, no una clave)
 }
 
 resource "aws_lb_listener" "alb" {

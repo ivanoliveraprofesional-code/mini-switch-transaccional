@@ -106,6 +106,7 @@ components:
     command: ["/bin/bash", "/etc/mini-switch/kafka/tls-start.sh"]
     ports: [{ name: clients, port: 9092 }]
     writable: [/var/lib/kafka/data, /tmp]
+    readOnlyRoot: true
     pki: { identity: kafka }
     config: [{ name: kafka, path: /etc/mini-switch/kafka }]
     secretEnv:
@@ -116,6 +117,7 @@ components:
       S_QR: KAFKA_SCRAM_QR_SERVICE
       S_ADMIN: KAFKA_SCRAM_KAFKA_ADMIN
     env:
+      LOG_DIR: /tmp/kafka-logs   # kafka-run-class.sh escribe en /opt/kafka/logs: con la raiz de solo lectura, a /tmp
       KAFKA_SCRAM_CREDENTIALS: "acquirer-gateway=$(S_GATEWAY) switch-router=$(S_ROUTER) issuer-authorizer=$(S_ISSUER) clearing-recon=$(S_RECON) qr-service=$(S_QR) kafka-admin=$(S_ADMIN)"
     readiness: { tcpSocket: { port: 9092 } }
     memory: 1Gi   # el Compose no le pone limite; con 768Mi lo mataba el OOM killer
@@ -126,7 +128,9 @@ components:
     networks: [app]
     command: ["/bin/bash", "/etc/mini-switch/kafka/init.sh", "kafka:9092"]
     writable: [/tmp]
+    readOnlyRoot: true
     pki: { identity: kafka-admin }
+    env: { LOG_DIR: /tmp/kafka-logs }
     config: [{ name: kafka, path: /etc/mini-switch/kafka }]
     secretEnv: { KAFKA_ADMIN_PASSWORD: KAFKA_SCRAM_KAFKA_ADMIN }
     memory: 384Mi

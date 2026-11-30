@@ -13,3 +13,5 @@ a800718f5c19273f921f7eeb35d1451e5db3e7d4:scripts/pipeline.sh:curl-auth-user:110
 454b27e6813dfb59b75a233d7613578eb6d6c937:deploy/terraform/modules/private-ca/main.tf:generic-api-key:19
 2a5a2e6c4e9bef858bff6b0f11cd37cfffe4e5b3:.gitleaksignore:generic-api-key:11
 2a5a2e6c4e9bef858bff6b0f11cd37cfffe4e5b3:docs/agent-log.md:generic-api-key:498
+# Lo mismo en el certificado del ALB (M6b, commit da200c9); el archivo actual lleva "gitleaks:allow".
+da200c93ae6f5fb9d994c940f981d514a7c0926e:deploy/terraform/lb.tf:generic-api-key:56
