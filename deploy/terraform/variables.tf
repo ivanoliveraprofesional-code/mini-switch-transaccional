@@ -36,3 +36,27 @@ variable "account_id" {
   type        = string
   default     = "000000000000"
 }
+
+variable "image_tag" {
+  description = "Tag de las imagenes en ECR (inmutable)"
+  type        = string
+  default     = "0.1.0-SNAPSHOT"
+}
+
+variable "image_digests" {
+  description = "Digest por imagen (sha256:...): si esta, la tarea pide <tag>@<digest>"
+  type        = map(string)
+  default     = {}
+}
+
+variable "public_domain" {
+  description = "Dominio publico de la wallet: wallet.<dominio> (qr-service) y auth.<dominio> (Keycloak)"
+  type        = string
+  default     = "mini-switch.example"
+}
+
+variable "desired_count" {
+  description = "Tareas por servicio (arquitectura §4: dos)"
+  type        = number
+  default     = 2
+}

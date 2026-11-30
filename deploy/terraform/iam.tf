@@ -4,7 +4,7 @@
 # smoke_principal_arn: quien hace de la tarea en los smoke tests (en el emulador, su unico usuario) puede asumir el
 # rol, como lo haria ECS. Vacio en una cuenta real.
 locals {
-  tasks = ["token-vault", "clearing-recon"]
+  tasks = keys(local.services)
 }
 
 resource "aws_iam_role" "task" {

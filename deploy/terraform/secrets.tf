@@ -6,6 +6,12 @@ locals {
     "token-vault/index-key"      = { length = 44, special = true, override = "+/" } # HMAC del indice de PAN
     "keycloak/db-password"       = { length = 32, special = false, override = "" }
     "valkey/qr-service-password" = { length = 32, special = false, override = "" }
+    # Usuarios de aplicacion de las bases (M6b): los crean las migraciones de cada owner (mismo nombre que el Compose)
+    "db/issuer_app" = { length = 32, special = false, override = "" }
+    "db/recon_ro"   = { length = 32, special = false, override = "" }
+    "db/recon_app"  = { length = 32, special = false, override = "" }
+    "db/qr_app"     = { length = 32, special = false, override = "" }
+    "db/router_app" = { length = 32, special = false, override = "" }
   }
   secret_version = 1
 }
@@ -15,6 +21,16 @@ ephemeral "random_password" "secret" {
   length           = each.value.length
   special          = each.value.special
   override_special = each.value.override
+}
+
+# Certificado mTLS de cada tarea (M6b, ADR 0036): JSON {cert, key, ca, terminalCa} que sube scripts/aws-pki.sh (la
+# clave se genera fuera de Terraform y nunca pasa por el estado). Solo el rol de ejecucion de esa tarea lo lee; lo
+# entrega a pki-sync, que lo deja en archivos para switch-tls.
+resource "aws_secretsmanager_secret" "tls" {
+  for_each                = local.services
+  name                    = "${var.name}/tls/${each.key}"
+  kms_key_id              = aws_kms_key.domain["data"].arn
+  recovery_window_in_days = var.emulator ? 0 : 30
 }
 
 resource "aws_secretsmanager_secret" "this" {

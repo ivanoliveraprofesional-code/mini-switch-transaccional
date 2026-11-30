@@ -39,21 +39,22 @@ resource "aws_db_instance" "this" {
   kms_key_id                  = aws_kms_key.domain[each.value.cde ? "cde" : "data"].arn
   username                    = "${each.key}_owner"
   manage_master_user_password = true # la contrasena la genera y rota RDS en Secrets Manager: no pasa por Terraform
-  master_user_secret_kms_key_id = aws_kms_key.domain["data"].arn
-  db_subnet_group_name        = aws_db_subnet_group.this[each.value.cde ? "cde" : "data"].name
-  vpc_security_group_ids      = [aws_security_group.this["db-${each.key}"].id]
-  parameter_group_name        = aws_db_parameter_group.pg17.name
-  publicly_accessible         = false
+  # master_user_secret_kms_key_id: con la CMK de datos, aws-emulator 1.0.826 no crea el secreto (InternalFailure, M6b):
+  # el secreto queda con la clave administrada de Secrets Manager.
+  db_subnet_group_name                = aws_db_subnet_group.this[each.value.cde ? "cde" : "data"].name
+  vpc_security_group_ids              = [aws_security_group.this["db-${each.key}"].id]
+  parameter_group_name                = aws_db_parameter_group.pg17.name
+  publicly_accessible                 = false
   iam_database_authentication_enabled = true
-  backup_retention_period     = 7
-  copy_tags_to_snapshot       = true
-  deletion_protection         = !var.emulator
-  skip_final_snapshot         = var.emulator
-  final_snapshot_identifier   = var.emulator ? null : "${var.name}-${each.key}-final"
-  performance_insights_enabled = !var.emulator
-  performance_insights_kms_key_id = var.emulator ? null : aws_kms_key.domain["data"].arn
-  auto_minor_version_upgrade  = true
-  enabled_cloudwatch_logs_exports = ["postgresql"]
+  backup_retention_period             = 7
+  copy_tags_to_snapshot               = true
+  deletion_protection                 = !var.emulator
+  skip_final_snapshot                 = var.emulator
+  final_snapshot_identifier           = var.emulator ? null : "${var.name}-${each.key}-final"
+  performance_insights_enabled        = !var.emulator
+  performance_insights_kms_key_id     = var.emulator ? null : aws_kms_key.domain["data"].arn
+  auto_minor_version_upgrade          = true
+  enabled_cloudwatch_logs_exports     = ["postgresql"]
 }
 
 # ------------------------------------------------------------------------------------------------ MSK
@@ -143,4 +144,6 @@ resource "aws_elasticache_replication_group" "valkey" {
   auth_token_wo_version      = local.secret_version
   snapshot_retention_limit   = 0 # sin persistencia: todo es de vida corta (ADR 0034)
   automatic_failover_enabled = false
+  # aws-emulator devuelve el puerto de su listener (no 6379) y forzaria reemplazarlo en cada plan.
+  lifecycle { ignore_changes = [port] }
 }

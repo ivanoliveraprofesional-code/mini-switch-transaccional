@@ -1,0 +1,6 @@
+apiVersion: v2
+name: mini-switch
+description: El switch completo en Kubernetes (M6b, ADR 0036) con las mismas imagenes y la misma configuracion que el Compose
+type: application
+version: 0.1.0
+appVersion: "0.1.0-SNAPSHOT"

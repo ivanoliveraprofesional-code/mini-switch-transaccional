@@ -44,13 +44,20 @@ locals {
     { from = "qr-service", to = "db-qr", port = 5432 },
     { from = "switch-router", to = "db-router", port = 5432 },
     { from = "keycloak", to = "db-keycloak", port = 5432 },
+    { from = "acquirer-gateway", to = "efs", port = 2049 }, # SAF durable del gateway (ADR 0007)
   ]
   kafka_flows = [for s, v in local.services : { from = s, to = "kafka", port = 9094 } if v.kafka]
   all_flows   = concat(local.flows, local.kafka_flows)
 
   # Grupos de seguridad: uno por servicio, por base, Kafka, Valkey, cada balanceador y los endpoints de AWS.
   sg_names = concat(keys(local.services), [for d in keys(local.databases) : "db-${d}"],
-  ["kafka", "valkey", "alb", "nlb", "endpoints"])
+  ["kafka", "valkey", "alb", "nlb", "endpoints", "efs"])
 
   azs = ["${var.region}a", "${var.region}b"]
+
+  # Imagenes: los servicios, Keycloak y el sidecar. En ECR con tags inmutables; las tareas las piden por tag+digest
+  # cuando var.image_digests lo trae (despliegue por digest, arquitectura §4).
+  images = concat(keys(local.services), ["pki-sync"])
+  # Nombres internos (Cloud Map): <servicio>.<namespace>; los certificados llevan ese DNS (scripts/aws-pki.sh).
+  namespace = "internal.${var.name}"
 }

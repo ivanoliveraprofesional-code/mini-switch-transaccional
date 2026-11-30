@@ -20,6 +20,9 @@ resource "aws_vpc_security_group_ingress_rule" "flow" {
   from_port                    = each.value.port
   to_port                      = each.value.port
   description                  = "desde ${each.value.from}"
+  # aws-emulator 1.0.826 devuelve la referencia como "<cuenta>/sg-..." y el plan nunca queda vacio. Ignorarla no oculta
+  # cambios: el origen y el destino estan en la clave del for_each (cambiar un flujo es otro recurso).
+  lifecycle { ignore_changes = [referenced_security_group_id] }
 }
 
 resource "aws_vpc_security_group_egress_rule" "flow" {
@@ -30,6 +33,9 @@ resource "aws_vpc_security_group_egress_rule" "flow" {
   from_port                    = each.value.port
   to_port                      = each.value.port
   description                  = "hacia ${each.value.to}"
+  # aws-emulator 1.0.826 devuelve la referencia como "<cuenta>/sg-..." y el plan nunca queda vacio. Ignorarla no oculta
+  # cambios: el origen y el destino estan en la clave del for_each (cambiar un flujo es otro recurso).
+  lifecycle { ignore_changes = [referenced_security_group_id] }
 }
 
 # Health checks de los balanceadores al puerto de management de sus destinos.
@@ -48,6 +54,9 @@ resource "aws_vpc_security_group_ingress_rule" "health" {
   from_port                    = each.value.port
   to_port                      = each.value.port
   description                  = "health check desde ${each.value.from}"
+  # aws-emulator 1.0.826 devuelve la referencia como "<cuenta>/sg-..." y el plan nunca queda vacio. Ignorarla no oculta
+  # cambios: el origen y el destino estan en la clave del for_each (cambiar un flujo es otro recurso).
+  lifecycle { ignore_changes = [referenced_security_group_id] }
 }
 
 resource "aws_vpc_security_group_egress_rule" "health" {
@@ -58,6 +67,9 @@ resource "aws_vpc_security_group_egress_rule" "health" {
   from_port                    = each.value.port
   to_port                      = each.value.port
   description                  = "health check hacia ${each.value.to}"
+  # aws-emulator 1.0.826 devuelve la referencia como "<cuenta>/sg-..." y el plan nunca queda vacio. Ignorarla no oculta
+  # cambios: el origen y el destino estan en la clave del for_each (cambiar un flujo es otro recurso).
+  lifecycle { ignore_changes = [referenced_security_group_id] }
 }
 
 # Tareas -> endpoints de AWS (443) y S3 por el endpoint de gateway (prefix list).
@@ -69,6 +81,9 @@ resource "aws_vpc_security_group_ingress_rule" "endpoints" {
   from_port                    = 443
   to_port                      = 443
   description                  = "APIs de AWS desde ${each.key}"
+  # aws-emulator 1.0.826 devuelve la referencia como "<cuenta>/sg-..." y el plan nunca queda vacio. Ignorarla no oculta
+  # cambios: el origen y el destino estan en la clave del for_each (cambiar un flujo es otro recurso).
+  lifecycle { ignore_changes = [referenced_security_group_id] }
 }
 
 resource "aws_vpc_security_group_egress_rule" "endpoints" {
@@ -79,6 +94,9 @@ resource "aws_vpc_security_group_egress_rule" "endpoints" {
   from_port                    = 443
   to_port                      = 443
   description                  = "APIs de AWS"
+  # aws-emulator 1.0.826 devuelve la referencia como "<cuenta>/sg-..." y el plan nunca queda vacio. Ignorarla no oculta
+  # cambios: el origen y el destino estan en la clave del for_each (cambiar un flujo es otro recurso).
+  lifecycle { ignore_changes = [referenced_security_group_id] }
 }
 
 resource "aws_vpc_security_group_egress_rule" "s3" {

@@ -32,8 +32,10 @@ public final class PkiSync {
     private static final Logger log = LoggerFactory.getLogger(PkiSync.class);
     /** Archivos del secreto TLS (JSON) y donde quedan: los mismos nombres que scripts/dev-pki.sh. */
     static final Map<String, String> TLS_FILES = Map.of("cert", "cert.pem", "key", "key.pem", "ca", "ca.pem",
-            "terminalCa", "terminal-ca.pem");
-    static final java.util.List<String> FIELDS = java.util.List.of("cert", "key", "ca", "terminalCa");
+            "terminalCa", "terminal-ca.pem", "rdsCa", "rds-ca.pem");
+    static final java.util.List<String> FIELDS = java.util.List.of("cert", "key", "ca", "terminalCa", "rdsCa");
+    /** Opcionales: la CA de terminales (solo quien las atiende) y la de RDS (solo quien tiene base en AWS). */
+    static final java.util.Set<String> OPTIONAL = java.util.Set.of("terminalCa", "rdsCa");
 
     private final Path tlsDir;
     private final Path crlFile;
@@ -51,7 +53,7 @@ public final class PkiSync {
         this.clock = clock;
     }
 
-    /** El secreto TLS de la tarea: {@code {"cert","key","ca","terminalCa"}} en PEM (terminalCa es opcional). */
+    /** El secreto TLS de la tarea: {@code {"cert","key","ca","terminalCa","rdsCa"}} en PEM (los dos ultimos opcionales). */
     public void writeTls(String json) {
         if (json == null || json.isBlank()) {
             throw new IllegalStateException("falta el secreto TLS de la tarea (PKI_SYNC_TLS_JSON)");
@@ -67,7 +69,7 @@ public final class PkiSync {
         for (String field : FIELDS) {
             JsonNode v = node.get(field);
             if (v == null || !v.isString()) {
-                if (field.equals("terminalCa")) {
+                if (OPTIONAL.contains(field)) {
                     continue;
                 }
                 throw new IllegalStateException("al secreto TLS le falta " + field);

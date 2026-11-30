@@ -17,6 +17,13 @@ curl_as() {
   local who=$1; shift
   local auth=(--cacert /pki/ca/services-ca.crt)
   [[ $who != wallet ]] && auth+=(--cert "/pki/$who/cert.pem" --key "/pki/$who/key.pem")
+  if [[ "${DEMO_K8S:-0}" == 1 ]]; then
+    # En Kubernetes (scripts/k8s.sh): el pod toolbox, en las redes de las terminales y de ops, con su material
+    # montado en /pki/<identidad> (sin las claves de las CA).
+    auth[1]=/pki/ops/ca.pem
+    MSYS_NO_PATHCONV=1 kubectl -n mini-switch exec -i toolbox -- curl "${auth[@]}" "$@"
+    return
+  fi
   MSYS_NO_PATHCONV=1 docker run --rm -i --network mini-switch_app -v "$pki_dir:/pki:ro" curlimages/curl:8.11.1 \
     "${auth[@]}" "$@"
 }

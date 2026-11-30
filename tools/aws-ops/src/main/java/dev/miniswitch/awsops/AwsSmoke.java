@@ -47,6 +47,23 @@ public final class AwsSmoke {
                 Path.of(env("SMOKE_PKI_DIR"))));
         smoke.run("S4 Secrets Manager: los secretos existen y no estan vacios", () -> smoke.secrets(
                 clients.configure(SecretsManagerClient.builder()).build(), env("SMOKE_SECRETS").split(",")));
+        // M6b (spec M6b-despliegue B2-B5): la topologia completa, si esta aplicada
+        String cluster = System.getenv("SMOKE_ECS_CLUSTER");
+        if (cluster != null && !cluster.isBlank()) {
+            TopologySmoke topo = new TopologySmoke(clients);
+            smoke.run("S5 ECS: secretos solo por ARN, solo lectura, no root, dos tareas", () -> topo.taskDefinitions(
+                    cluster));
+            smoke.run("S6 RDS: cifradas, TLS forzado, privadas, el vault en la CDE", () -> topo.databases(
+                    json("SMOKE_DB_INSTANCES")));
+            smoke.run("S7a RDS por TLS 1.3", () -> topo.rdsTls(json("SMOKE_DB_INSTANCES"),
+                    json("SMOKE_DB_MASTER_SECRETS")));
+            smoke.run("S7b MSK por TLS", () -> topo.kafkaTls(env("SMOKE_KAFKA_BOOTSTRAP"),
+                    Path.of(env("SMOKE_PKI_DIR"), "qr-service"), Path.of(env("AWS_CA_BUNDLE"))));
+            smoke.run("S8 security groups: lo publico son solo los balanceadores", () -> topo.securityGroups(
+                    env("SMOKE_VPC"), List.of(env("SMOKE_PUBLIC_SGS").split(","))));
+            smoke.run("S9 cada tarea lee solo su certificado", () -> topo.tlsSecretsIsolation(clients,
+                    json("SMOKE_EXECUTION_ROLES"), json("SMOKE_TLS_SECRETS")));
+        }
         if (!smoke.failures.isEmpty()) {
             System.out.println("SMOKE FALLA: " + smoke.failures);
             System.exit(1);
@@ -182,6 +199,14 @@ public final class AwsSmoke {
         if (!ok) {
             throw new AssertionError(message);
         }
+    }
+
+    /** Un {@code terraform output -json} de un mapa de texto. */
+    static java.util.Map<String, String> json(String name) {
+        var node = tools.jackson.databind.json.JsonMapper.builder().build().readTree(env(name));
+        var out = new java.util.LinkedHashMap<String, String>();
+        node.properties().forEach(e -> out.put(e.getKey(), e.getValue().asString()));
+        return out;
     }
 
     private static String env(String name) {
