@@ -539,4 +539,20 @@ disco D". El pentest y Renovate/Dependabot quedan para después ("ni pienses en 
   y sale del estado; el resto se destruye y se verifica).
 - Etapa `aws` sola: apply (291 recursos), plan sin cambios, S1–S9 OK (S7a: TLS 1.3 en las 6 bases; S7b: MSK por mTLS
   con certificado de servicio, topic, produce y consume), destroy verificado: 6 min.
-- Resultado (pipeline completo): RESULTADO_PENDIENTE
+- Pipeline completo (corrida 20261130-121614, 81 min): 11 de 14 etapas OK (lean 56 teoremas sin `sorryAx`, sast,
+  sonar, dependencias, imagenes, fuzz, dast con ZAP sin riesgo medio o alto, **aws**, **k8s**: 15 pods, demo con 3
+  retiros por mTLS, QR y clearing, NetworkPolicy por la negativa). Fallaron y se corrigieron:
+  - **secretos**: el falso positivo del nombre del algoritmo de clave, ahora en el certificado del ALB (`lb.tf`):
+    `gitleaks:allow` y la huella del commit en `.gitleaksignore`.
+  - **config**: Trivy KSV014, Kafka y kafka-init con la raiz escribible en el chart: solo lectura con `LOG_DIR` en
+    `/tmp` (el broker escribia sus logs en `/opt/kafka/logs`). La etapa k8s lo confirma.
+  - **tests**: la cobertura de `switch-aws` (CrlFetcher sin tests: `CrlFetcherTest`) y, detras, la de `aws-ops`
+    (21 %, el smoke solo corre en `aws.sh`): S7a contra un Postgres falso con TLS y `TopologySmokeIT` contra el
+    emulador (B2, B5 y el cleanup). Ese IT mostro que el emulador solo pierde la interfaz de las tareas que **paran
+    solas** (las que para StopTask la liberan): el hallazgo del ADR 0036 quedo preciso.
+  - Un `KeycloakRealmIT` vencio su arranque (6 min) mientras la etapa k8s levantaba el cluster en el mismo disco; solo
+    paso: contencion, no regresion.
+- Resultado: re-corridas de las etapas que fallaron con el codigo final, todas OK: secretos, config y k8s (20261130-133942);
+  tests (725 tests sin fallas), sonar (quality gate OK, cobertura 88,9 %, 0 bugs, 0 vulnerabilidades, 0 code smells)
+  y aws (S1-S9, destroy verificado en 7 min) (20261130-142804). Caos y carga no se corrieron en esta sesion (M6b no
+  toca el Compose ni los servicios).
