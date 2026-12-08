@@ -66,7 +66,7 @@ jobs:
           name: switch-model
           path: formal/.lake/build/bin
       - run: chmod +x formal/.lake/build/bin/switch-model
-      - name: verify (el modelo Lean es obligatorio: Java y Lean tienen que coincidir)
+      - name: "verify (el modelo Lean es obligatorio: Java y Lean tienen que coincidir)"
         run: ./mvnw -B -ntp verify -Dlean.model.required=true
       - uses: actions/upload-artifact@v4
         if: always()
