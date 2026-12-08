@@ -22,7 +22,7 @@ jobs:
     name: gitleaks (secretos en todo el historial)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
       - name: gitleaks
         run: |
@@ -32,7 +32,7 @@ jobs:
     name: Lean 4 (teoremas + modelo ejecutable)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: instalar elan (version de formal/lean-toolchain)
         run: |
@@ -57,7 +57,7 @@ jobs:
     needs: [teoremas]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21", cache: maven }
@@ -81,7 +81,7 @@ jobs:
     name: Semgrep (SAST)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: semgrep
         run: |
@@ -94,7 +94,7 @@ jobs:
     needs: [verify]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21', cache: maven }
