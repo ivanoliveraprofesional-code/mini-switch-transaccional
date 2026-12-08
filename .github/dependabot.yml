@@ -1,0 +1,68 @@
+# Dependabot — actualizaciones de dependencias del mini-switch-transaccional.
+# Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates
+version: 2
+updates:
+  # --- Java / Maven (reactor multi-módulo: raíz + libs/*, services/*, tools/*, e2e-tests) ---
+  - package-ecosystem: "maven"
+    directories:
+      - "/"
+      - "/libs/*"
+      - "/services/*"
+      - "/tools/*"
+      - "/e2e-tests"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Argentina/Buenos_Aires"
+    open-pull-requests-limit: 10
+    # Agrupar minor+patch en un solo PR por tanda para bajar el ruido;
+    # los major quedan sueltos para revisarse de a uno.
+    groups:
+      maven-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    labels:
+      - "dependencies"
+      - "java"
+    commit-message:
+      prefix: "build(deps)"
+      prefix-development: "build(deps-dev)"
+
+  # --- Imágenes base de contenedores ---
+  - package-ecosystem: "docker"
+    directories:
+      - "/"
+      - "/deploy/aws-emulator"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Argentina/Buenos_Aires"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+    commit-message:
+      prefix: "build(deps)"
+
+  # --- GitHub Actions (workflows de CI) ---
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Argentina/Buenos_Aires"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        update-types:
+          - "minor"
+          - "patch"
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "ci(deps)"
