@@ -15,7 +15,7 @@
 
   <properties>
     <!-- Corre DENTRO del broker: se compila contra la version de kafka-clients de la imagen (apache/kafka:4.3.0, docker/kafka.Dockerfile). -->
-    <kafka-broker.version>4.3.0</kafka-broker.version>
+    <kafka-broker.version>4.4.0</kafka-broker.version>
   </properties>
 
   <dependencies>
