@@ -2,14 +2,13 @@
 # Docs: https://docs.github.com/code-security/dependabot/dependabot-version-updates
 version: 2
 updates:
-  # --- Java / Maven (reactor multi-módulo: raíz + libs/*, services/*, tools/*, e2e-tests) ---
+  # --- Java / Maven ---
+  # Reactor multi-módulo: TODAS las versiones de terceros están centralizadas en el pom
+  # raíz (<properties> y <dependencyManagement>); los módulos hijos no declaran versiones
+  # propias. Por eso apuntamos solo a "/": cubre todos los bumps y evita el timeout de
+  # Dependabot que provocaba escanear los 28 poms como proyectos independientes.
   - package-ecosystem: "maven"
-    directories:
-      - "/"
-      - "/libs/*"
-      - "/services/*"
-      - "/tools/*"
-      - "/e2e-tests"
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
